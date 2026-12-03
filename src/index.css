@@ -1,0 +1,570 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-display: 'Chakra Petch', 'Be Vietnam Pro', system-ui, sans-serif;
+    --font-sans: 'Be Vietnam Pro', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+    --font-pixel-ascii: 'Press Start 2P', monospace;
+    --bg-void: #090a0d;
+    --iron-dark: #111317;
+    --iron-mid: #1a1d23;
+    --iron-light: #2b303a;
+    --iron-highlight: #464e5e;
+    --gold-dim: #7c5318;
+    --gold-main: #d99b26;
+    --gold-bright: #ffcb57;
+    --crimson: #a82424;
+  }
+
+  * {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  *::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background-color: var(--bg-void);
+    color: #f8fafc;
+    font-family: var(--font-sans);
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+}
+
+.font-pixel {
+  font-family: var(--font-display);
+  letter-spacing: 0.03em;
+}
+
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* =========================================================================
+   ORNATE DUNGEON SHELL (Forged Dark-Iron & Gold Bevel UI System)
+   ========================================================================= */
+.ornate-frame {
+  position: relative;
+  background: linear-gradient(180deg, rgba(29, 32, 39, 0.96) 0%, rgba(19, 21, 26, 0.98) 100%);
+  border: 2px solid #090a0c;
+  box-shadow:
+    inset 0 0 0 2px var(--iron-light),
+    inset 0 0 0 4px #0e1014,
+    0 8px 22px rgba(0, 0, 0, 0.85);
+  border-radius: 2px;
+}
+
+.ornate-gold {
+  position: relative;
+  background: linear-gradient(180deg, rgba(33, 36, 44, 0.97) 0%, rgba(19, 21, 26, 0.99) 100%);
+  border: 2px solid #08090b;
+  box-shadow:
+    inset 0 0 0 2px var(--gold-main),
+    inset 0 0 0 4px #111318,
+    0 10px 28px rgba(0, 0, 0, 0.9);
+  border-radius: 2px;
+}
+
+/* 4 Corner Metallic Rivets */
+.rivets::before,
+.rivets::after {
+  content: '';
+  position: absolute;
+  top: 5px;
+  bottom: 5px;
+  width: 4px;
+  background:
+    linear-gradient(#64748b, #64748b) top / 4px 4px no-repeat,
+    linear-gradient(#64748b, #64748b) bottom / 4px 4px no-repeat;
+  filter: drop-shadow(1px 1px 0 #090a0d);
+  pointer-events: none;
+  z-index: 3;
+}
+
+.rivets::before {
+  left: 5px;
+}
+
+.rivets::after {
+  right: 5px;
+}
+
+/* =========================================================================
+   FROSTED GLASS HOVER SHEEN & GPU-COMPOSITED MODAL TRANSITIONS (60fps+)
+   ========================================================================= */
+.glass-hover {
+  position: relative;
+  overflow: hidden;
+}
+
+.glass-hover::after {
+  content: '';
+  position: absolute;
+  inset: -40% -80%;
+  background: linear-gradient(
+    115deg,
+    transparent 24%,
+    rgba(255, 255, 255, 0.14) 45%,
+    rgba(255, 232, 165, 0.28) 51%,
+    rgba(255, 255, 255, 0.08) 57%,
+    transparent 74%
+  );
+  transform: translate3d(-115%, 0, 0);
+  transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.glass-hover:hover:not(:disabled)::after {
+  transform: translate3d(115%, 0, 0);
+  opacity: 1;
+}
+
+@keyframes modal-backdrop-in {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes modal-panel-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 16px, 0) scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes stage-banner-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -14px, 0) scale(0.92);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.modal-backdrop-enter {
+  animation: modal-backdrop-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: opacity;
+}
+
+.modal-panel-enter {
+  animation: modal-panel-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.stage-banner-enter {
+  animation: stage-banner-in 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+/* Primary Forged Gold CTA Button */
+.btn-forge-start {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(180deg, #f5b038 0%, #c47412 100%);
+  border: 2px solid #090a0d;
+  box-shadow:
+    inset 0 0 0 2px #ffe08a,
+    inset 0 -4px 0 #7c4306,
+    0 6px 20px rgba(217, 155, 38, 0.38);
+  color: #140e06;
+  font-weight: 700;
+  text-shadow: 0 1px 0 rgba(255, 244, 198, 0.45);
+  transition: transform 110ms cubic-bezier(0.22, 1, 0.36, 1), filter 120ms ease, box-shadow 140ms ease;
+}
+
+.btn-forge-start::after {
+  content: '';
+  position: absolute;
+  inset: -40% -80%;
+  background: linear-gradient(
+    115deg,
+    transparent 26%,
+    rgba(255, 255, 255, 0.35) 50%,
+    transparent 74%
+  );
+  transform: translate3d(-115%, 0, 0);
+  transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
+.btn-forge-start:hover:not(:disabled)::after {
+  transform: translate3d(115%, 0, 0);
+}
+
+.btn-forge-start:hover:not(:disabled) {
+  filter: brightness(1.08);
+  transform: translateY(-2px);
+  box-shadow:
+    inset 0 0 0 2px #fff2b2,
+    inset 0 -4px 0 #7c4306,
+    0 0 24px rgba(255, 203, 87, 0.72);
+}
+
+.btn-forge-start:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+/* Secondary Forged Iron Nav Button */
+.btn-iron-nav {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(180deg, rgba(35, 40, 50, 0.94) 0%, rgba(20, 23, 29, 0.96) 100%);
+  border: 2px solid #090a0c;
+  box-shadow:
+    inset 0 0 0 2px #343b48,
+    inset 0 -3px 0 #0c0e12;
+  color: #f8fafc;
+  transition:
+    transform 110ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 130ms ease,
+    color 120ms ease,
+    background 140ms ease;
+}
+
+.btn-iron-nav::after {
+  content: '';
+  position: absolute;
+  inset: -40% -80%;
+  background: linear-gradient(
+    115deg,
+    transparent 28%,
+    rgba(255, 255, 255, 0.16) 48%,
+    rgba(255, 203, 87, 0.22) 53%,
+    transparent 72%
+  );
+  transform: translate3d(-115%, 0, 0);
+  transition: transform 400ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
+.btn-iron-nav:hover:not(:disabled)::after {
+  transform: translate3d(115%, 0, 0);
+}
+
+.btn-iron-nav:hover:not(:disabled) {
+  background: linear-gradient(180deg, rgba(50, 57, 71, 0.96) 0%, rgba(26, 30, 39, 0.98) 100%);
+  box-shadow:
+    inset 0 0 0 2px var(--gold-main),
+    inset 0 -3px 0 #0c0e12,
+    0 6px 16px rgba(0, 0, 0, 0.65);
+  color: #fff8e6;
+}
+
+.btn-iron-nav:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.close-x-btn {
+  background: #1d2129;
+  border: 2px solid #090a0c;
+  box-shadow: inset 0 0 0 2px #3b4252;
+  color: #f8fafc;
+  transition: box-shadow 120ms ease, color 120ms ease, transform 100ms ease;
+}
+
+.close-x-btn:hover {
+  transform: scale(1.04);
+  box-shadow:
+    inset 0 0 0 2px var(--gold-bright),
+    0 0 12px rgba(255, 203, 87, 0.4);
+  color: var(--gold-bright);
+}
+
+/* Hero Slot Cards */
+.hero-slot {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(180deg, #1b1e25 0%, #111318 100%);
+  border: 2px solid #090a0c;
+  box-shadow:
+    inset 0 0 0 2px #2f3542,
+    0 5px 12px rgba(0, 0, 0, 0.8);
+  transition: transform 130ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 150ms ease;
+}
+
+.hero-slot::after {
+  content: '';
+  position: absolute;
+  inset: -40% -80%;
+  background: linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, 0.16) 50%, transparent 70%);
+  transform: translate3d(-115%, 0, 0);
+  transition: transform 380ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
+.hero-slot:hover::after {
+  transform: translate3d(115%, 0, 0);
+}
+
+.hero-slot:hover {
+  transform: translateY(-2px);
+  box-shadow:
+    inset 0 0 0 2px #64748b,
+    0 6px 16px rgba(0, 0, 0, 0.9);
+}
+
+.hero-slot.active {
+  transform: translateY(-3px);
+  background: linear-gradient(180deg, #2b2316 0%, #15171c 100%);
+  box-shadow:
+    inset 0 0 0 2px var(--gold-bright),
+    0 0 16px rgba(217, 155, 38, 0.48);
+}
+
+/* Arena Selection Cards */
+.arena-card {
+  position: relative;
+  overflow: hidden;
+  background: rgba(19, 22, 28, 0.92);
+  border: 1px solid #2b303b;
+  transition: transform 120ms ease, border-color 120ms ease, background 140ms ease;
+}
+
+.arena-card:hover {
+  border-color: #6b768b;
+  background: rgba(29, 34, 44, 0.96);
+}
+
+.arena-card.active {
+  border-color: var(--gold-main);
+  background: linear-gradient(90deg, rgba(217, 155, 38, 0.22) 0%, #15181f 100%);
+  box-shadow: inset 3px 0 0 var(--gold-bright);
+}
+
+/* Armory Socket Cards & Pips */
+.forge-socket-card {
+  background: linear-gradient(180deg, #181b22 0%, #111318 100%);
+  border: 2px solid #090a0c;
+  box-shadow: inset 0 0 0 2px #2c323e;
+  transition: box-shadow 140ms ease, transform 140ms ease, background 140ms ease;
+}
+
+.forge-socket-card:hover {
+  box-shadow: inset 0 0 0 2px #444d5e;
+}
+
+.forge-socket-tile {
+  background: linear-gradient(180deg, #171a21 0%, #101217 100%);
+  border: 2px solid #090a0c;
+  box-shadow: inset 0 0 0 2px #2b313d;
+  transition: transform 120ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 140ms ease, background 140ms ease;
+}
+
+.forge-socket-tile:hover {
+  transform: translateY(-1px);
+  box-shadow: inset 0 0 0 2px #64748b;
+}
+
+.forge-socket-tile.active {
+  background: linear-gradient(180deg, #2b2316 0%, #14161c 100%);
+  box-shadow:
+    inset 0 0 0 2px var(--gold-bright),
+    0 0 14px rgba(217, 155, 38, 0.42);
+}
+
+.loading-reveal-exit {
+  opacity: 0;
+  transform: scale(1.035);
+  transition: opacity 380ms cubic-bezier(0.22, 1, 0.36, 1), transform 380ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
+.icon-recess {
+  background: #0b0c10;
+  border: 2px solid #2f3542;
+  box-shadow: inset 0 3px 8px rgba(0, 0, 0, 0.9);
+}
+
+.pips-row {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
+}
+
+.pip {
+  height: 6px;
+  background: #0a0b0e;
+  border: 1px solid #2b303c;
+}
+
+.pip.filled {
+  background: var(--gold-main);
+  border-color: #ffe08a;
+  box-shadow: 0 0 6px rgba(217, 155, 38, 0.45);
+}
+
+/* Bottom Controls Ribbon */
+.bottom-ribbon {
+  background: linear-gradient(180deg, rgba(16, 18, 23, 0.92), rgba(9, 10, 13, 0.98));
+  border-top: 2px solid #262b35;
+}
+
+/* =========================================================================
+   ANIMATED VITALITY, STAMINA & MINECRAFT-STYLE BOSS BARS
+   ========================================================================= */
+@keyframes bar-shimmer-sweep {
+  0% {
+    transform: translate3d(-100%, 0, 0);
+  }
+  100% {
+    transform: translate3d(220%, 0, 0);
+  }
+}
+
+@keyframes bar-stripe-scroll {
+  0% {
+    background-position: 0 0;
+  }
+  100% {
+    background-position: 28px 0;
+  }
+}
+
+@keyframes danger-glow-pulse {
+  0%, 100% {
+    box-shadow:
+      0 0 0 2px #090a0d,
+      0 0 6px rgba(239, 68, 68, 0.45);
+  }
+  50% {
+    box-shadow:
+      0 0 0 2px #090a0d,
+      0 0 16px rgba(248, 113, 113, 0.95);
+  }
+}
+
+.hp-bar-shimmer::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 45%;
+  background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.28) 50%, transparent 100%);
+  animation: bar-shimmer-sweep 2.6s linear infinite;
+  pointer-events: none;
+}
+
+.bar-danger-pulse {
+  animation: danger-glow-pulse 0.85s ease-in-out infinite;
+}
+
+.sprint-flow-bar {
+  background-image: repeating-linear-gradient(
+    -55deg,
+    #f59e0b 0px,
+    #f59e0b 7px,
+    #fef08a 7px,
+    #fef08a 14px
+  );
+  background-size: 28px 100%;
+  animation: bar-stripe-scroll 0.45s linear infinite;
+}
+
+.stamina-locked-bar {
+  background-image: repeating-linear-gradient(
+    -55deg,
+    #7f1d1d 0px,
+    #7f1d1d 7px,
+    #ef4444 7px,
+    #ef4444 14px
+  );
+  background-size: 28px 100%;
+  animation: bar-stripe-scroll 0.9s linear infinite;
+}
+
+.mc-bossbar-segments {
+  background-image: repeating-linear-gradient(
+    90deg,
+    transparent 0%,
+    transparent calc(10% - 2px),
+    rgba(6, 7, 10, 0.88) calc(10% - 2px),
+    rgba(6, 7, 10, 0.88) 10%
+  );
+}
+
+.xp-trough {
+  position: relative;
+  background: linear-gradient(180deg, #090a0d 0%, #13161c 100%);
+  border: 2px solid #343b48;
+  box-shadow:
+    inset 0 2px 4px rgba(0, 0, 0, 0.9),
+    0 0 0 2px #090a0c;
+}
+
+.xp-fill {
+  background: linear-gradient(90deg, #3e7528 0%, #6aa834 55%, #b5de5a 100%);
+  box-shadow:
+    inset 0 2px 0 rgba(236, 255, 198, 0.55),
+    inset 0 -2px 0 rgba(26, 54, 14, 0.65);
+}
+
+.hud-text-stroke {
+  text-shadow:
+    -1px -1px 0 #090a0d,
+     1px -1px 0 #090a0d,
+    -1px  1px 0 #090a0d,
+     1px  1px 0 #090a0d,
+     0px  2px 0 #090a0d;
+}
+
+@keyframes pixel-bob {
+  0%, 100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-5px);
+  }
+}
+
+@keyframes pip-blink {
+  50% {
+    opacity: 0.38;
+  }
+}
+
+.animate-pixel-bob {
+  animation: pixel-bob 1.4s ease-in-out infinite;
+}
+
+.animate-pip-blink {
+  animation: pip-blink 1s steps(2) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-pixel-bob,
+  .animate-pip-blink,
+  .hp-bar-shimmer::after,
+  .sprint-flow-bar,
+  .stamina-locked-bar,
+  .bar-danger-pulse,
+  .modal-backdrop-enter,
+  .modal-panel-enter,
+  .stage-banner-enter {
+    animation: none;
+  }
+}

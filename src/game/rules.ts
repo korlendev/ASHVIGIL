@@ -1,0 +1,776 @@
+import type {
+  DifficultyConfig,
+  DifficultyId,
+  GameMode,
+  HeroDefinition,
+  HeroId,
+  MapId,
+  MetaSaveData,
+  MetaUpgradeId,
+  MetaUpgrades,
+  PassiveId,
+  PassiveLevels,
+  UpgradeOption,
+  WaveDifficulty,
+  WeaponComputedStats,
+  WeaponId,
+  WeaponState,
+} from './types';
+
+export const RUN_TARGET_SECONDS = 180;
+export const MINI_BOSS_1_SECONDS = 48;
+export const MINI_BOSS_2_SECONDS = 88;
+export const OVERLORD_SPAWN_SECONDS = 122;
+export const BOSS_SPAWN_SECONDS = 152;
+export const MAX_WEAPON_LEVEL = 5;
+export const MAX_PASSIVE_LEVEL = 5;
+export const MAX_WEAPON_SLOTS = 5;
+export const MAX_PASSIVE_SLOTS = 5;
+export const MAX_META_RANK = 5;
+
+export const MAX_STAMINA = 100;
+export const DASH_STAMINA_COST = 36;
+export const SPRINT_DRAIN_PER_SEC = 34;
+export const STAMINA_REGEN_PER_SEC = 23;
+export const SPRINT_SPEED_MULT = 1.48;
+export const SPRINT_UNLOCK_THRESHOLD = 50;
+
+export const CAMPAIGN_STAGE_ORDER: MapId[] = [
+  'courtyard',
+  'cathedral',
+  'caverns',
+  'foundry',
+  'tundra',
+];
+
+export const DIFFICULTY_CONFIGS: Record<DifficultyId, DifficultyConfig> = {
+  easy: {
+    id: 'easy',
+    enemyHpMult: 0.78,
+    enemySpeedMult: 0.9,
+    enemyDamageMult: 0.75,
+    spawnIntervalMult: 1.18,
+    maxEnemiesMult: 0.85,
+    goldMult: 0.85,
+    scoreMult: 0.85,
+    accentColor: '#6ac060',
+  },
+  medium: {
+    id: 'medium',
+    enemyHpMult: 1.0,
+    enemySpeedMult: 1.0,
+    enemyDamageMult: 1.0,
+    spawnIntervalMult: 1.0,
+    maxEnemiesMult: 1.0,
+    goldMult: 1.0,
+    scoreMult: 1.0,
+    accentColor: '#e8b954',
+  },
+  hard: {
+    id: 'hard',
+    enemyHpMult: 1.45,
+    enemySpeedMult: 1.12,
+    enemyDamageMult: 1.35,
+    spawnIntervalMult: 0.84,
+    maxEnemiesMult: 1.2,
+    goldMult: 1.35,
+    scoreMult: 1.35,
+    accentColor: '#d9534f',
+  },
+};
+
+export const ALL_META_UPGRADE_IDS: MetaUpgradeId[] = [
+  'armor',
+  'edge',
+  'stride',
+  'greed',
+  'fang',
+  'hourglass',
+  'crown',
+  'bell',
+  'soulLamp',
+  'skull',
+  'feather',
+  'shield',
+];
+
+export function createZeroPassives(): PassiveLevels {
+  return {
+    haste: 0,
+    magnet: 0,
+    might: 0,
+    vitality: 0,
+    ward: 0,
+    eye: 0,
+    horn: 0,
+    regen: 0,
+    clover: 0,
+  };
+}
+
+export function createDefaultMetaUpgrades(): MetaUpgrades {
+  return {
+    armor: 0,
+    edge: 0,
+    stride: 0,
+    greed: 0,
+    fang: 0,
+    hourglass: 0,
+    crown: 0,
+    bell: 0,
+    soulLamp: 0,
+    skull: 0,
+    feather: 0,
+    shield: 0,
+  };
+}
+
+export function updateSprintExhausted(stamina: number, wasExhausted: boolean): boolean {
+  if (stamina <= 1.5) return true;
+  if (wasExhausted && stamina < SPRINT_UNLOCK_THRESHOLD) return true;
+  return false;
+}
+
+export function canTriggerDash(
+  stamina: number,
+  dashCooldownTimer: number,
+  dashTimer: number
+): boolean {
+  return stamina >= DASH_STAMINA_COST && dashCooldownTimer <= 0 && dashTimer <= 0;
+}
+
+export function getCampaignBossHpMult(stage: number): number {
+  const safeStage = Math.max(1, Math.floor(stage));
+  return Number((1 + (safeStage - 1) * 1.45 + Math.max(0, safeStage - 2) * 0.45).toFixed(2));
+}
+
+export function isBossKind(
+  kind: string
+): kind is 'treantBoss' | 'crimsonBoss' | 'boss' | 'overlord' {
+  return (
+    kind === 'boss' ||
+    kind === 'treantBoss' ||
+    kind === 'crimsonBoss' ||
+    kind === 'overlord'
+  );
+}
+
+export function getEndlessBossForCycle(
+  cycleIndex: number
+): 'treantBoss' | 'crimsonBoss' | 'overlord' | 'boss' {
+  const order: Array<'treantBoss' | 'crimsonBoss' | 'overlord' | 'boss'> = [
+    'treantBoss',
+    'crimsonBoss',
+    'overlord',
+    'boss',
+  ];
+  return order[Math.abs(cycleIndex) % order.length];
+}
+
+export const DEFAULT_META_SAVE: MetaSaveData = {
+  gold: 0,
+  bestScore: 0,
+  upgrades: createDefaultMetaUpgrades(),
+};
+
+export const HEROES: Record<HeroId, HeroDefinition> = {
+  ranger: {
+    id: 'ranger',
+    startingWeapon: 'pulse',
+    maxHp: 100,
+    moveSpeed: 215,
+    damageMult: 1.06,
+    critChance: 0.14,
+    accentColor: '#7ca967',
+    cloakColor: '#3f5e36',
+  },
+  pyro: {
+    id: 'pyro',
+    startingWeapon: 'nova',
+    maxHp: 130,
+    moveSpeed: 195,
+    damageMult: 1.04,
+    critChance: 0.08,
+    accentColor: '#d97b38',
+    cloakColor: '#8c3b20',
+  },
+  volt: {
+    id: 'volt',
+    startingWeapon: 'arc',
+    maxHp: 92,
+    moveSpeed: 235,
+    damageMult: 1.12,
+    critChance: 0.18,
+    accentColor: '#6999b8',
+    cloakColor: '#2d4f69',
+  },
+  reaper: {
+    id: 'reaper',
+    startingWeapon: 'seeker',
+    maxHp: 96,
+    moveSpeed: 225,
+    damageMult: 1.18,
+    critChance: 0.22,
+    accentColor: '#b788e6',
+    cloakColor: '#542670',
+  },
+  paladin: {
+    id: 'paladin',
+    startingWeapon: 'blades',
+    maxHp: 140,
+    moveSpeed: 192,
+    damageMult: 1.14,
+    critChance: 0.12,
+    accentColor: '#f2cf7e',
+    cloakColor: '#856022',
+  },
+};
+
+export const WEAPON_EVOLUTION_PAIRS: Record<WeaponId, PassiveId> = {
+  pulse: 'haste',
+  blades: 'might',
+  arc: 'magnet',
+  nova: 'vitality',
+  seeker: 'eye',
+  cleaver: 'ward',
+  mine: 'horn',
+  lance: 'haste',
+  flail: 'might',
+  lamp: 'regen',
+};
+
+export const WEAPON_COLORS: Record<WeaponId, string> = {
+  pulse: '#8dbb74',
+  blades: '#d99b38',
+  arc: '#7bb5d4',
+  nova: '#d97b38',
+  seeker: '#a783c9',
+  cleaver: '#e0604c',
+  mine: '#f97316',
+  lance: '#e2e8f0',
+  flail: '#94a3b8',
+  lamp: '#ffcf6e',
+};
+
+export const PASSIVE_COLORS: Record<PassiveId, string> = {
+  haste: '#7bb5d4',
+  magnet: '#8dbb74',
+  might: '#c95656',
+  vitality: '#d99b38',
+  ward: '#aeb5b0',
+  eye: '#f2cf7e',
+  horn: '#e8802a',
+  regen: '#6ac060',
+  clover: '#4ade80',
+};
+
+export interface MapConfig {
+  goldMultiplier: number;
+  speedMultiplier: number;
+  ambientColor: string;
+  ambientAlpha: number;
+  hasTraps: boolean;
+  hasVents: boolean;
+  hasSnow: boolean;
+  hasEmbers: boolean;
+}
+
+export const MAP_CONFIGS: Record<MapId, MapConfig> = {
+  courtyard: {
+    goldMultiplier: 1.0,
+    speedMultiplier: 1.0,
+    ambientColor: '#080b12',
+    ambientAlpha: 0.54,
+    hasTraps: false,
+    hasVents: false,
+    hasSnow: false,
+    hasEmbers: false,
+  },
+  cathedral: {
+    goldMultiplier: 1.2,
+    speedMultiplier: 1.06,
+    ambientColor: '#0a0c1c',
+    ambientAlpha: 0.64,
+    hasTraps: true,
+    hasVents: false,
+    hasSnow: false,
+    hasEmbers: false,
+  },
+  caverns: {
+    goldMultiplier: 1.3,
+    speedMultiplier: 1.1,
+    ambientColor: '#05080a',
+    ambientAlpha: 0.76,
+    hasTraps: false,
+    hasVents: false,
+    hasSnow: false,
+    hasEmbers: true,
+  },
+  foundry: {
+    goldMultiplier: 1.4,
+    speedMultiplier: 1.12,
+    ambientColor: '#120604',
+    ambientAlpha: 0.6,
+    hasTraps: false,
+    hasVents: true,
+    hasSnow: false,
+    hasEmbers: true,
+  },
+  tundra: {
+    goldMultiplier: 1.5,
+    speedMultiplier: 1.15,
+    ambientColor: '#08101a',
+    ambientAlpha: 0.62,
+    hasTraps: false,
+    hasVents: false,
+    hasSnow: true,
+    hasEmbers: false,
+  },
+};
+
+export function getMetaUpgradeCost(id: MetaUpgradeId, currentRank: number): number {
+  const baseCostMap: Record<MetaUpgradeId, number> = {
+    armor: 35,
+    edge: 40,
+    stride: 35,
+    greed: 45,
+    fang: 50,
+    hourglass: 50,
+    crown: 65,
+    bell: 45,
+    soulLamp: 45,
+    skull: 55,
+    feather: 45,
+    shield: 40,
+  };
+  return baseCostMap[id] + currentRank * 32;
+}
+
+export function computeHeroMaxHp(heroId: HeroId, meta: MetaUpgrades): number {
+  return HEROES[heroId].maxHp + meta.armor * 15;
+}
+
+export function computeHeroStartingDamage(heroId: HeroId, meta: MetaUpgrades): number {
+  const hero = HEROES[heroId];
+  const zeroPassives = createZeroPassives();
+  return computeWeaponStats(
+    hero.startingWeapon,
+    1,
+    zeroPassives,
+    false,
+    meta.edge,
+    hero.damageMult,
+    meta.crown
+  ).damage;
+}
+
+export function xpRequiredForLevel(level: number): number {
+  const safeLevel = Math.max(1, Math.floor(level));
+  return Math.round(22 + (safeLevel - 1) * 26 + Math.pow(safeLevel - 1, 1.76) * 12);
+}
+
+export function computeWeaponStats(
+  id: WeaponId,
+  level: number,
+  passives: PassiveLevels,
+  evolved = false,
+  metaEdgeRank = 0,
+  heroDamageMult = 1,
+  metaCrownRank = 0,
+  metaHourglassRank = 0
+): WeaponComputedStats {
+  const lv = Math.max(1, Math.min(MAX_WEAPON_LEVEL, level));
+  // Tempered player Might scaling so late-game evolutions stay impactful without melting bosses
+  const mightMult =
+    (1 + passives.might * 0.14) *
+    (1 + metaEdgeRank * 0.06 + metaCrownRank * 0.05) *
+    heroDamageMult;
+  const hasteMult = Math.max(
+    0.42,
+    1 - passives.haste * 0.08 - metaHourglassRank * 0.04
+  );
+
+  if (evolved) {
+    switch (id) {
+      case 'pulse':
+        return {
+          damage: Math.round(31 * mightMult),
+          cooldown: Number((0.18 * hasteMult).toFixed(2)),
+          count: 5,
+          range: 560,
+          pierce: 3,
+          burstCount: 2,
+        };
+      case 'blades':
+        return {
+          damage: Math.round(42 * mightMult),
+          cooldown: 0.21,
+          count: 6,
+          range: 124,
+          pierce: 99,
+        };
+      case 'arc':
+        return {
+          damage: Math.round(58 * mightMult),
+          cooldown: Number((0.56 * hasteMult).toFixed(2)),
+          count: 9,
+          range: 420,
+          pierce: 1,
+        };
+      case 'nova':
+        return {
+          damage: Math.round(64 * mightMult),
+          cooldown: Number((0.92 * hasteMult).toFixed(2)),
+          count: 1,
+          range: 270,
+          pierce: 99,
+        };
+      case 'seeker':
+        return {
+          damage: Math.round(74 * mightMult),
+          cooldown: Number((0.62 * hasteMult).toFixed(2)),
+          count: 5,
+          range: 640,
+          pierce: 1,
+        };
+      case 'cleaver':
+        return {
+          damage: Math.round(82 * mightMult),
+          cooldown: Number((0.52 * hasteMult).toFixed(2)),
+          count: 3,
+          range: 245,
+          pierce: 99,
+        };
+      case 'mine':
+        return {
+          damage: Math.round(88 * mightMult),
+          cooldown: Number((1.15 * hasteMult).toFixed(2)),
+          count: 3,
+          range: 150,
+          pierce: 99,
+        };
+      case 'lance':
+        return {
+          damage: Math.round(66 * mightMult),
+          cooldown: Number((0.46 * hasteMult).toFixed(2)),
+          count: 4,
+          range: 580,
+          pierce: 6,
+        };
+      case 'flail':
+        return {
+          damage: Math.round(78 * mightMult),
+          cooldown: Number((0.74 * hasteMult).toFixed(2)),
+          count: 2,
+          range: 195,
+          pierce: 99,
+        };
+      case 'lamp':
+        return {
+          damage: Math.round(36 * mightMult),
+          cooldown: Number((0.35 * hasteMult).toFixed(2)),
+          count: 3,
+          range: 175,
+          pierce: 99,
+        };
+    }
+  }
+
+  switch (id) {
+    case 'pulse':
+      return {
+        damage: Math.round((14 + (lv - 1) * 4) * mightMult),
+        cooldown: Number((Math.max(0.21, 0.45 - (lv - 1) * 0.05) * hasteMult).toFixed(2)),
+        count: Math.min(5, 1 + lv),
+        range: 480 + (lv - 1) * 18,
+        pierce: lv >= 3 ? 2 : 1,
+        burstCount: lv >= 3 ? 2 : 1,
+      };
+    case 'blades':
+      return {
+        damage: Math.round((17 + (lv - 1) * 5.5) * mightMult),
+        cooldown: 0.25,
+        count: Math.min(5, 1 + lv),
+        range: 80 + (lv - 1) * 8,
+        pierce: 99,
+      };
+    case 'arc':
+      return {
+        damage: Math.round((22 + (lv - 1) * 7.5) * mightMult),
+        cooldown: Number((Math.max(0.62, 1.32 - (lv - 1) * 0.13) * hasteMult).toFixed(2)),
+        count: 2 + lv,
+        range: 300 + (lv - 1) * 20,
+        pierce: 1,
+      };
+    case 'nova':
+      return {
+        damage: Math.round((24 + (lv - 1) * 8) * mightMult),
+        cooldown: Number((Math.max(0.96, 2.1 - (lv - 1) * 0.2) * hasteMult).toFixed(2)),
+        count: 1,
+        range: 140 + (lv - 1) * 22,
+        pierce: 99,
+      };
+    case 'seeker':
+      return {
+        damage: Math.round((28 + (lv - 1) * 9.5) * mightMult),
+        cooldown: Number((Math.max(0.68, 1.5 - (lv - 1) * 0.14) * hasteMult).toFixed(2)),
+        count: lv >= 5 ? 4 : lv >= 3 ? 3 : lv >= 2 ? 2 : 1,
+        range: 560,
+        pierce: 1,
+      };
+    case 'cleaver':
+      return {
+        damage: Math.round((30 + (lv - 1) * 10) * mightMult),
+        cooldown: Number((Math.max(0.6, 1.08 - (lv - 1) * 0.1) * hasteMult).toFixed(2)),
+        count: lv >= 4 ? 2 : 1,
+        range: 155 + (lv - 1) * 16,
+        pierce: 99,
+      };
+    case 'mine':
+      return {
+        damage: Math.round((36 + (lv - 1) * 11) * mightMult),
+        cooldown: Number((Math.max(1.3, 2.2 - (lv - 1) * 0.18) * hasteMult).toFixed(2)),
+        count: lv >= 4 ? 2 : 1,
+        range: 92 + (lv - 1) * 12,
+        pierce: 99,
+      };
+    case 'lance':
+      return {
+        damage: Math.round((27 + (lv - 1) * 8.5) * mightMult),
+        cooldown: Number((Math.max(0.54, 0.96 - (lv - 1) * 0.08) * hasteMult).toFixed(2)),
+        count: lv >= 4 ? 3 : lv >= 2 ? 2 : 1,
+        range: 460 + (lv - 1) * 22,
+        pierce: 3 + Math.floor(lv / 2),
+      };
+    case 'flail':
+      return {
+        damage: Math.round((31 + (lv - 1) * 10) * mightMult),
+        cooldown: Number((Math.max(0.84, 1.45 - (lv - 1) * 0.12) * hasteMult).toFixed(2)),
+        count: 1,
+        range: 120 + (lv - 1) * 14,
+        pierce: 99,
+      };
+    case 'lamp':
+      return {
+        damage: Math.round((15 + (lv - 1) * 4.5) * mightMult),
+        cooldown: Number((Math.max(0.42, 0.68 - (lv - 1) * 0.05) * hasteMult).toFixed(2)),
+        count: lv >= 4 ? 2 : 1,
+        range: 125 + (lv - 1) * 10,
+        pierce: 99,
+      };
+  }
+}
+
+export function computeMoveSpeed(
+  heroId: HeroId,
+  passives: PassiveLevels,
+  metaStrideRank = 0
+): number {
+  const base = HEROES[heroId].moveSpeed;
+  return Math.round(base * (1 + passives.haste * 0.07 + metaStrideRank * 0.06));
+}
+
+export function computePickupRadius(passives: PassiveLevels, metaSoulLampRank = 0): number {
+  return Math.round(96 * (1 + passives.magnet * 0.35 + metaSoulLampRank * 0.12));
+}
+
+export function computeWaveNumber(elapsedSeconds: number): number {
+  return Math.max(1, Math.floor(elapsedSeconds / 30) + 1);
+}
+
+export function computeWaveDifficulty(
+  elapsedSeconds: number,
+  mapId: MapId = 'courtyard',
+  campaignStage = 1,
+  difficulty: DifficultyId = 'medium'
+): WaveDifficulty {
+  const t = Math.max(0, elapsedSeconds);
+  const rawProgress = t / RUN_TARGET_SECONDS;
+  const progress = rawProgress <= 1 ? rawProgress : 1 + (rawProgress - 1) * 0.9;
+  const stageScale = Math.max(0, campaignStage - 1);
+  const diffCfg = DIFFICULTY_CONFIGS[difficulty] ?? DIFFICULTY_CONFIGS.medium;
+  const mapMult = MAP_CONFIGS[mapId].speedMultiplier + stageScale * 0.06;
+
+  const baseSpawnInterval = Math.max(
+    0.12,
+    1.18 - Math.min(1.02, progress * 0.92) - stageScale * 0.05
+  );
+  const spawnInterval = Math.max(0.1, baseSpawnInterval * diffCfg.spawnIntervalMult);
+  const maxEnemies = Math.round(
+    (22 + Math.min(140, progress * 88) + stageScale * 14) * diffCfg.maxEnemiesMult
+  );
+  const hpMultiplier =
+    (1 + progress * 2.55 + (progress > 1 ? Math.pow(progress - 1, 1.38) * 1.55 : 0)) *
+    (1 + stageScale * 0.85) *
+    diffCfg.enemyHpMult;
+  const speedMultiplier =
+    (1 + Math.min(0.68, progress * 0.4)) * mapMult * diffCfg.enemySpeedMult;
+
+  let subWaveCode = '1A';
+  if (t >= 180) subWaveCode = '4B';
+  else if (t >= 150) subWaveCode = '4A';
+  else if (t >= 120) subWaveCode = '3B';
+  else if (t >= 90) subWaveCode = '3A';
+  else if (t >= 60) subWaveCode = '2B';
+  else if (t >= 35) subWaveCode = '2A';
+  else if (t >= 18) subWaveCode = '1B';
+
+  const slimeWeight = Math.max(10, 82 - t * 0.45);
+  const batWeight = t < 10 ? 0 : Math.min(34, (t - 10) * 0.48);
+  const waspWeight = t < 16 ? 0 : Math.min(28, (t - 16) * 0.4);
+  const spiderWeight = t < 20 ? 0 : Math.min(30, (t - 20) * 0.42);
+  const bomberWeight = t < 22 ? 0 : Math.min(32, (t - 22) * 0.42);
+  const skeletonWeight = t < 28 ? 0 : Math.min(32, (t - 28) * 0.4);
+  const cultistWeight = t < 34 ? 0 : Math.min(24, (t - 34) * 0.32);
+  const shieldmanWeight = t < 40 ? 0 : Math.min(28, (t - 40) * 0.36);
+  const wraithWeight = t < 46 ? 0 : Math.min(28, (t - 46) * 0.35);
+  const leechWeight = t < 54 ? 0 : Math.min(25, (t - 54) * 0.32);
+  const menderWeight = t < 64 ? 0 : Math.min(22, (t - 64) * 0.28);
+  const golemWeight = t < 76 ? 0 : Math.min(22, (t - 76) * 0.25);
+
+  return {
+    spawnInterval: Number(spawnInterval.toFixed(2)),
+    maxEnemies,
+    hpMultiplier: Number(hpMultiplier.toFixed(2)),
+    speedMultiplier: Number(speedMultiplier.toFixed(2)),
+    subWaveCode,
+    weights: {
+      slime: Math.round(slimeWeight),
+      bat: Math.round(batWeight),
+      wasp: Math.round(waspWeight),
+      spider: Math.round(spiderWeight),
+      bomber: Math.round(bomberWeight),
+      skeleton: Math.round(skeletonWeight),
+      cultist: Math.round(cultistWeight),
+      shieldman: Math.round(shieldmanWeight),
+      wraith: Math.round(wraithWeight),
+      leech: Math.round(leechWeight),
+      mender: Math.round(menderWeight),
+      golem: Math.round(golemWeight),
+    },
+  };
+}
+
+export function canWeaponEvolve(weapon: WeaponState, passives: PassiveLevels): boolean {
+  if (weapon.evolved || weapon.level < MAX_WEAPON_LEVEL) return false;
+  const reqPassive = WEAPON_EVOLUTION_PAIRS[weapon.id];
+  return passives[reqPassive] >= 1;
+}
+
+export function generateUpgradeDraft(
+  weapons: WeaponState[],
+  passives: PassiveLevels,
+  rng: () => number = Math.random
+): UpgradeOption[] {
+  const evolutions: UpgradeOption[] = [];
+  const pool: UpgradeOption[] = [];
+
+  for (const w of weapons) {
+    if (canWeaponEvolve(w, passives)) {
+      evolutions.push({
+        id: `evolve:${w.id}`,
+        kind: 'evolution',
+        targetId: w.id,
+        nextLevel: MAX_WEAPON_LEVEL + 1,
+        isNew: false,
+        accentColor: '#f2cf7e',
+        pairedPassive: WEAPON_EVOLUTION_PAIRS[w.id],
+      });
+    }
+  }
+
+  for (const id of Object.keys(WEAPON_COLORS) as WeaponId[]) {
+    const existing = weapons.find((w) => w.id === id);
+    if (!existing && weapons.length >= MAX_WEAPON_SLOTS) continue;
+    const currentLv = existing ? existing.level : 0;
+    if (currentLv < MAX_WEAPON_LEVEL) {
+      pool.push({
+        id: `weapon:${id}`,
+        kind: 'weapon',
+        targetId: id,
+        nextLevel: currentLv + 1,
+        isNew: !existing,
+        accentColor: WEAPON_COLORS[id],
+        pairedPassive: WEAPON_EVOLUTION_PAIRS[id],
+      });
+    }
+  }
+
+  const ownedPassiveCount = (Object.values(passives) as number[]).filter((lv) => lv > 0).length;
+  for (const id of Object.keys(PASSIVE_COLORS) as PassiveId[]) {
+    const currentLv = passives[id];
+    if (currentLv === 0 && ownedPassiveCount >= MAX_PASSIVE_SLOTS) continue;
+    if (currentLv < MAX_PASSIVE_LEVEL) {
+      pool.push({
+        id: `passive:${id}`,
+        kind: 'passive',
+        targetId: id,
+        nextLevel: currentLv + 1,
+        isNew: currentLv === 0,
+        accentColor: PASSIVE_COLORS[id],
+      });
+    }
+  }
+
+  const shuffled = [...pool];
+  for (let i = shuffled.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+  }
+
+  const picked = [...evolutions.slice(0, 1), ...shuffled].slice(0, 3);
+  if (picked.length === 0) {
+    return [
+      {
+        id: 'passive:vitality',
+        kind: 'passive',
+        targetId: 'vitality',
+        nextLevel: MAX_PASSIVE_LEVEL + 1,
+        isNew: false,
+        accentColor: PASSIVE_COLORS.vitality,
+      },
+    ];
+  }
+  return picked;
+}
+
+export function circlesOverlap(
+  ax: number,
+  ay: number,
+  ar: number,
+  bx: number,
+  by: number,
+  br: number
+): boolean {
+  const dx = ax - bx;
+  const dy = ay - by;
+  const rSum = ar + br;
+  return dx * dx + dy * dy <= rSum * rSum;
+}
+
+export function normalizeArenaCoord(val: number, halfExtent: number): number {
+  if (halfExtent <= 0) return 0;
+  return Math.max(-1, Math.min(1, val / halfExtent));
+}
+
+export function checkRunOutcome(params: {
+  hp: number;
+  elapsedSeconds: number;
+  bossDefeated: boolean;
+  mode: GameMode;
+  campaignStage?: number;
+  campaignMaxStages?: number;
+}): 'playing' | 'victory' | 'defeat' | 'next_stage' {
+  if (params.hp <= 0) {
+    return 'defeat';
+  }
+  if (params.mode === 'standard' && (params.bossDefeated || params.elapsedSeconds >= RUN_TARGET_SECONDS)) {
+    return 'victory';
+  }
+  if (params.mode === 'campaign' && (params.bossDefeated || params.elapsedSeconds >= RUN_TARGET_SECONDS)) {
+    const stage = params.campaignStage ?? 1;
+    const maxStages = params.campaignMaxStages ?? CAMPAIGN_STAGE_ORDER.length;
+    return stage >= maxStages ? 'victory' : 'next_stage';
+  }
+  return 'playing';
+}

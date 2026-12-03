@@ -1,0 +1,6 @@
+{
+  "name": "ASHVIGIL",
+  "description": "Survive the night. Break the crown. Retro pixel top-down roguelite survivor arena with auto-firing weapons, evolutions, permanent armory upgrades, and boss encounters.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

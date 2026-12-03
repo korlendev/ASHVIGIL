@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">ASHVIGIL</string>
+    <string name="title_activity_main">ASHVIGIL</string>
+    <string name="package_name">com.ashvigil.game</string>
+    <string name="custom_url_scheme">com.ashvigil.game</string>
+</resources>

@@ -1,0 +1,755 @@
+import type {
+  DifficultyId,
+  GameMode,
+  HeroId,
+  Language,
+  MapId,
+  MetaUpgradeId,
+  PassiveId,
+  WeaponId,
+} from './types';
+
+export interface TranslationDict {
+  gameTitle: string;
+  titleSubtitle: string;
+  bestScore: string;
+  goldLabel: string;
+  startRun: string;
+  armoryBtn: string;
+  handbookBtn: string;
+  settings: string;
+  controlHint: string;
+  chooseHeroLabel: string;
+  chooseMapLabel: string;
+  selectedBadge: string;
+  modeLabel: string;
+  modeStandard: string;
+  modeCampaign: string;
+  modeEndless: string;
+  modeDescriptions: Record<GameMode, string>;
+  difficultyLabel: string;
+  difficulties: Record<DifficultyId, { name: string; desc: string }>;
+  hpLabel: string;
+  spdLabel: string;
+  dmgLabel: string;
+  critLabel: string;
+  versionTag: string;
+  lvPrefix: string;
+  lvShortPrefix: string;
+  waveLabel: string;
+  stageLabel: string;
+  killsLabel: string;
+  killStreakLabel: string;
+  scoreLabel: string;
+  dashReady: string;
+  dashCharge: string;
+  sprintActive: string;
+  sprintRecoverTag: string;
+  staminaLabel: string;
+  goalLabel: string;
+  endlessTag: string;
+  minimapTitle: string;
+  bossName: string;
+  bossRageTag: string;
+  bossNames: Record<'treantBoss' | 'crimsonBoss' | 'overlord' | 'boss', string>;
+  burstLogoLabel: string;
+  loadingForging: string;
+  loadingNight: string;
+  loadingSkip: string;
+  loadingTips: string[];
+  levelReached: string;
+  chooseUpgrade: string;
+  newTag: string;
+  evolveTag: string;
+  evolveHintPrefix: string;
+  selectAction: string;
+  pausedTitle: string;
+  pausedHint: string;
+  resume: string;
+  restartRun: string;
+  backToTitle: string;
+  settingsTitle: string;
+  languageLabel: string;
+  audioLabel: string;
+  audioOn: string;
+  audioOff: string;
+  screenShakeLabel: string;
+  touchControlsLabel: string;
+  touchAuto: string;
+  touchOn: string;
+  touchOff: string;
+  onLabel: string;
+  offLabel: string;
+  close: string;
+  armoryTitle: string;
+  armorySubtitle: string;
+  armoryCategories: {
+    all: string;
+    combat: string;
+    survival: string;
+    utility: string;
+  };
+  armoryCurrentLabel: string;
+  armoryNextLabel: string;
+  stageClear: {
+    badge: string;
+    title: string;
+    subtitle: string;
+    rewardTab: string;
+    armoryTab: string;
+    nextArenaLabel: string;
+    bonusGoldLabel: string;
+    continueBtn: string;
+    healNote: string;
+  };
+  upgradeAction: string;
+  maxedLabel: string;
+  handbookTitle: string;
+  handbookTip: string;
+  handbookSections: {
+    heroes: string;
+    enemies: string;
+    pickups: string;
+    weapons: string;
+    passivesAndArmory: string;
+  };
+  handbookEnemies: Record<
+    | 'slime'
+    | 'bat'
+    | 'wasp'
+    | 'spider'
+    | 'bomber'
+    | 'skeleton'
+    | 'shieldman'
+    | 'wraith'
+    | 'leech'
+    | 'mender'
+    | 'mage'
+    | 'golem'
+    | 'treantBoss'
+    | 'crimsonBoss'
+    | 'overlord'
+    | 'boss',
+    { name: string; desc: string }
+  >;
+  handbookPickups: Record<
+    'gem' | 'coin' | 'heart' | 'chest' | 'magnet' | 'torch',
+    { name: string; desc: string }
+  >;
+  victoryTitle: string;
+  defeatTitle: string;
+  dawnTitle: string;
+  flameOutTitle: string;
+  landscapeHint: string;
+  landscapeAction: string;
+  dashBtnLabel: string;
+  sprintHoldHint: string;
+  timeStat: string;
+  killsStat: string;
+  scoreStat: string;
+  goldStat: string;
+  damageBreakdownTitle: string;
+  continueEndless: string;
+  playAgain: string;
+  titleBtn: string;
+  bossHpRemaining: string;
+  reasons: {
+    boss_vanquished: string;
+    survived_swarm: string;
+    campaign_cleared: string;
+    overwhelmed: string;
+  };
+  heroes: Record<HeroId, { name: string; role: string; weaponLine: string }>;
+  maps: Record<MapId, { name: string; desc: string }>;
+  weapons: Record<
+    WeaponId,
+    { name: string; evolvedName: string; role: string; evolvedRole: string }
+  >;
+  passives: Record<PassiveId, { name: string; role: string }>;
+  metaUpgrades: Record<MetaUpgradeId, { name: string; desc: string }>;
+  tonicTitle: string;
+  tonicSubtitle: string;
+  upgradeBoostLabel: string;
+  newWeaponPrefix: string;
+}
+
+export const TRANSLATIONS: Record<Language, TranslationDict> = {
+  vi: {
+    gameTitle: 'ASHVIGIL',
+    titleSubtitle: 'SURVIVE THE NIGHT · BREAK THE CROWN',
+    bestScore: 'KỶ LỤC',
+    goldLabel: 'VÀNG',
+    startRun: 'BẮT ĐẦU',
+    armoryBtn: 'Kho Vũ Khí',
+    handbookBtn: 'Sổ Tay',
+    settings: 'Cài đặt',
+    controlHint:
+      'WASD / Mũi tên: Di chuyển · Giữ chuột: Đi theo · Nhấn/Giữ Space: Lướt & Chạy nhanh · P: Tạm dừng',
+    chooseHeroLabel: 'Chọn lớp nhân vật',
+    chooseMapLabel: 'Đấu trường',
+    selectedBadge: 'ĐÃ CHỌN',
+    modeLabel: 'Chế độ',
+    modeStandard: 'Chuẩn',
+    modeCampaign: 'Viễn Chinh',
+    modeEndless: 'Vô Tận',
+    modeDescriptions: {
+      standard: 'Sinh tồn 3 phút trong 1 đấu trường và hạ Hắc Vương để chiến thắng.',
+      campaign: 'Chinh phục 5 đấu trường liên tiếp · nghỉ nâng cấp giữa các ải.',
+      endless: 'Không giới hạn thời gian · Boss xoay vòng và bầy quái mạnh dần mãi.',
+    },
+    difficultyLabel: 'Độ khó',
+    difficulties: {
+      easy: {
+        name: 'Dễ',
+        desc: 'Quái yếu hơn (-22% Máu, -25% Sát thương), nhịp thưa hơn · -15% Vàng',
+      },
+      medium: {
+        name: 'Trung Bình',
+        desc: 'Cân bằng tiêu chuẩn ASHVIGIL, nhịp quái & Boss chuẩn mực · 100% Vàng',
+      },
+      hard: {
+        name: 'Khó',
+        desc: 'Quái hung hãn (+45% Máu, +35% Sát thương), Boss cực dai · +35% Vàng',
+      },
+    },
+    hpLabel: 'Máu',
+    spdLabel: 'Tốc',
+    dmgLabel: 'Sát thương',
+    critLabel: 'Chí mạng',
+    versionTag: 'v0.1 alpha · by korrlendev',
+    lvPrefix: 'Cấp',
+    lvShortPrefix: 'Lv',
+    waveLabel: 'Đợt',
+    stageLabel: 'Ải',
+    killsLabel: 'Hạ',
+    killStreakLabel: 'Liên hạ',
+    scoreLabel: 'Điểm',
+    dashReady: 'LƯỚT · SẴN SÀNG',
+    dashCharge: 'THỂ LỰC',
+    sprintActive: 'CHẠY NHANH',
+    sprintRecoverTag: 'HỒI >50%',
+    staminaLabel: 'Thể lực',
+    goalLabel: 'Mục tiêu',
+    endlessTag: 'VÔ TẬN',
+    minimapTitle: 'BẢN ĐỒ',
+    bossName: 'Hắc Vương Cổ Thành',
+    bossRageTag: 'CUỒNG NỘ',
+    bossNames: {
+      treantBoss: 'Mộc Vương Bào Tử',
+      crimsonBoss: 'Huyết Giáp Đao Vương',
+      overlord: 'Ác Thần Nhật Thực',
+      boss: 'Hắc Vương Cổ Thành',
+    },
+    burstLogoLabel: 'Bùng Lửa',
+    loadingForging: 'ĐANG RÈN ĐẤU TRƯỜNG...',
+    loadingNight: 'ĐÊM',
+    loadingSkip: 'Bỏ qua ▸',
+    loadingTips: [
+      'MẸO: Nhấn Space để Lướt hoặc giữ Space để Chạy Nhanh. Cạn thể lực phải chờ hồi >50% mới chạy nhanh tiếp!',
+      'MẸO: Hạ Mộc Vương (00:48), Đao Vương (01:28), Ác Thần (02:02) và Hắc Vương (02:32).',
+      'MẸO: Quan sát đôi mắt phát sáng trong bóng tối để phát hiện quái rình rập ngoài vùng sáng.',
+      'MẸO: Chế độ Viễn Chinh cho phép chinh phục liên tiếp 5 đấu trường với Boss càng về sau càng trâu.',
+      'MẸO: Dùng Chuông Trấn Hồn, Tinh Thể Sét và Lò Dung Nham để dọn bầy quái tinh anh.',
+    ],
+    levelReached: 'ĐẠT CẤP',
+    chooseUpgrade: 'CHỌN NÂNG CẤP',
+    newTag: 'MỚI',
+    evolveTag: 'THỨC TỈNH',
+    evolveHintPrefix: 'Kết hợp',
+    selectAction: 'CHỌN ▸',
+    pausedTitle: 'TẠM DỪNG',
+    pausedHint: 'Nhấn P hoặc Esc để tiếp tục chiến đấu',
+    resume: 'TIẾP TỤC',
+    restartRun: 'CHƠI LẠI',
+    backToTitle: 'VỀ MÀN HÌNH CHÍNH',
+    settingsTitle: 'CÀI ĐẶT',
+    languageLabel: 'Ngôn ngữ',
+    audioLabel: 'Âm thanh',
+    audioOn: 'Bật',
+    audioOff: 'Tắt',
+    screenShakeLabel: 'Rung màn hình',
+    touchControlsLabel: 'Nút cảm ứng / Joystick',
+    touchAuto: 'Tự động',
+    touchOn: 'Bật',
+    touchOff: 'Tắt',
+    onLabel: 'Bật',
+    offLabel: 'Tắt',
+    close: 'Đóng',
+    armoryTitle: 'KHO VŨ KHÍ',
+    armorySubtitle: 'Nâng cấp 12 di vật vĩnh viễn bằng Vàng thu được sau mỗi trận',
+    armoryCategories: {
+      all: 'Tất Cả',
+      combat: 'Chiến Đấu',
+      survival: 'Sinh Tồn',
+      utility: 'Khám Phá',
+    },
+    armoryCurrentLabel: 'Hiện tại',
+    armoryNextLabel: 'Kế tiếp',
+    stageClear: {
+      badge: 'HOÀN THÀNH ẢI',
+      title: 'ĐẤU TRƯỜNG ĐÃ CHINH PHỤC',
+      subtitle: 'Chọn 1 phước lành ải hoặc rèn Kho Vũ Khí trước khi bước vào đấu trường mới',
+      rewardTab: 'Thưởng Qua Ải',
+      armoryTab: 'Kho Vũ Khí',
+      nextArenaLabel: 'Đấu trường tiếp',
+      bonusGoldLabel: 'Thưởng qua ải',
+      continueBtn: 'TIẾN VÀO ẢI TIẾP THEO',
+      healNote: 'Hồi +40% Máu khi sang ải mới',
+    },
+    upgradeAction: 'NÂNG',
+    maxedLabel: 'TỐI ĐA',
+    handbookTitle: 'SỔ TAY CHIẾN TRƯỜNG',
+    handbookTip:
+      'Trong màn đêm sâu thẳm: (1) Đứng gần đuốc, giá nến, lò rèn và tinh thể để mở rộng tầm nhìn; (2) Đôi mắt phát sáng trong bóng tối báo hiệu quái đang áp sát; (3) Vạch hoặc vòng đỏ luôn báo đòn nguy hiểm.',
+    handbookSections: {
+      heroes: 'NHÂN VẬT · khác giáp trụ, vũ khí khởi đầu & vòng ánh sáng chân',
+      enemies: 'QUÁI VẬT & CÁC TRÙM · mắt phát sáng trong đêm & kỹ năng riêng',
+      pickups: 'VẬT PHẨM & KIẾN TRÚC ĐẤU TRƯỜNG',
+      weapons: '10 VŨ KHÍ CHIẾN ĐẤU & BẢN THỨC TỈNH',
+      passivesAndArmory: '9 BÙA HỖ TRỢ & 12 DI VẬT KHO VŨ KHÍ',
+    },
+    handbookEnemies: {
+      slime: { name: 'Slime Bào Tử', desc: 'Tròn, nảy, áp đảo theo bầy đông' },
+      bat: { name: 'Dơi Hầm Mộ', desc: 'Bay nhanh theo đường lượn, đột kích từ bóng tối' },
+      wasp: { name: 'Ong Gai', desc: 'Sọc vàng đen · Vạch đỏ báo trước khi lao' },
+      spider: { name: 'Nhện Hang', desc: 'Bò rình zíc-zắc rất nhanh ở tầm gần' },
+      bomber: { name: 'Cảm Tử Quân', desc: 'Lao nhanh, phát nổ mạnh khi bị hạ' },
+      skeleton: { name: 'Hài Cốt Giáp', desc: 'Xương bọc giáp bền, áp sát kiên trì' },
+      shieldman: { name: 'Kỵ Sĩ Khiên Đen', desc: 'Chặn 70% đạn trực diện phía trước' },
+      wraith: { name: 'Oán Hồn', desc: 'Lướt xuyên nhẹ với đôi mắt xanh băng lạnh' },
+      leech: { name: 'Kẻ Hút Hồn', desc: 'Bay tầm trung, bắn cầu làm chậm' },
+      mender: { name: 'Pháp Sư Hắc Ám', desc: 'Bơm giáp năng lượng xanh cho đồng minh' },
+      mage: { name: 'Pháp Sư Huyết Giáo', desc: 'Áo đỏ, gậy · Vòng đỏ thu nhỏ trước khi bắn' },
+      golem: { name: 'Người Đá Cổ', desc: 'Khối xám lớn, mắt hổ phách · Tinh anh' },
+      treantBoss: { name: 'Mộc Vương Bào Tử', desc: 'Rễ cổ thụ, gọi Slime · Trùm 00:48' },
+      crimsonBoss: { name: 'Huyết Giáp Đao Vương', desc: 'Giáp đỏ, lao chém chữ thập · Trùm 01:28' },
+      overlord: { name: 'Ác Thần Nhật Thực', desc: 'Bắn cầu nhật thực 10 hướng · Trùm 02:02' },
+      boss: { name: 'Hắc Vương Cổ Thành', desc: 'Vương miện vàng, mưa cầu tối · Trùm cuối' },
+    },
+    handbookPickups: {
+      gem: { name: 'Ngọc XP', desc: 'Tích kinh nghiệm lên cấp' },
+      coin: { name: 'Vàng', desc: 'Xu vàng xoay, dùng nâng Kho Vũ Khí' },
+      heart: { name: 'Tim hồi máu', desc: 'Hồi phục sinh lực ngay lập tức' },
+      chest: { name: 'Rương cổ vật', desc: 'Quà hiếm từ Trùm: nâng hoặc Thức Tỉnh' },
+      magnet: { name: 'Nam châm', desc: 'Hút toàn bộ ngọc XP trên bản đồ' },
+      torch: { name: 'Trụ đuốc', desc: 'Tỏa ánh sáng ấm phá tan bóng tối' },
+    },
+    victoryTitle: 'CHIẾN THẮNG',
+    defeatTitle: 'THẤT BẠI',
+    dawnTitle: 'BÌNH MINH',
+    flameOutTitle: 'LỬA ĐÃ TẮT',
+    landscapeHint: 'Xoay ngang màn hình để trải nghiệm ASHVIGIL trọn vẹn',
+    landscapeAction: 'Tiếp tục xem',
+    dashBtnLabel: 'LƯỚT',
+    sprintHoldHint: 'GIỮ CHẠY',
+    timeStat: 'THỜI GIAN',
+    killsStat: 'TIÊU DIỆT',
+    scoreStat: 'ĐIỂM SỐ',
+    goldStat: 'VÀNG NHẬN',
+    damageBreakdownTitle: 'Sát thương theo vũ khí',
+    continueEndless: 'CHƠI VÔ TẬN',
+    playAgain: 'CHƠI LẠI',
+    titleBtn: 'TRANG CHỦ',
+    bossHpRemaining: 'Máu Boss còn',
+    reasons: {
+      boss_vanquished: 'Đã hạ vương miện Hắc Vương Cổ Thành',
+      survived_swarm: 'Bạn đã giữ lửa đến cuối đêm dài',
+      campaign_cleared: 'Chinh phục toàn bộ 5 đấu trường Viễn Chinh!',
+      overwhelmed: 'Đêm dài hơn sức bạn. Thắp lại ngọn đuốc nào',
+    },
+    heroes: {
+      ranger: { name: 'Xạ Thủ Rừng Rậm', role: 'Cân bằng', weaponLine: 'Nỏ Xung Nhịp' },
+      pyro: { name: 'Vệ Binh Tro Tàn', role: 'Trâu bò', weaponLine: 'Vòng Băng Hỏa' },
+      volt: { name: 'Kiếm Sĩ Lôi Ảnh', role: 'Cơ động', weaponLine: 'Sét Dây Chuyền' },
+      reaper: { name: 'Huyết Tu Sĩ', role: 'Truy sát', weaponLine: 'Mảnh Truy Hồn' },
+      paladin: { name: 'Kỵ Sĩ Thiết Giáp', role: 'Cận chiến', weaponLine: 'Lưỡi Cưa Hộ Thể' },
+    },
+    maps: {
+      courtyard: { name: 'Sân Đá Cổ Thành', desc: 'Tường thành rêu phong & đuốc cổ' },
+      cathedral: { name: 'Thánh Đường Đổ Nát', desc: 'Thảm đỏ, kính màu, giá nến · +20% Vàng' },
+      caverns: { name: 'Hang Tinh Thể', desc: 'Tối sâu 76%, tinh thể & mỏ cũ · +30% Vàng' },
+      foundry: { name: 'Xưởng Rèn Nham Thạch', desc: 'Sông dung nham & cửa hơi · +40% Vàng' },
+      tundra: { name: 'Đồng Băng Tuyết Phủ', desc: 'Bão tuyết lạnh giá & lửa trại · +50% Vàng' },
+    },
+    weapons: {
+      pulse: {
+        name: 'Nỏ Xung Nhịp',
+        evolvedName: 'Đại Nỏ Liên Hoàn',
+        role: 'Bắn liên hoàn nhiều tên cùng lúc',
+        evolvedRole: 'Loạt 5 mũi tên xuyên phá bắn dồn dập',
+      },
+      blades: {
+        name: 'Lưỡi Cưa Hộ Thể',
+        evolvedName: 'Xích Đao Huyết Nguyệt',
+        role: 'Xoay quanh chém cận chiến',
+        evolvedRole: '6 đại đao xoay tốc độ cao càn quét',
+      },
+      arc: {
+        name: 'Sét Dây Chuyền',
+        evolvedName: 'Lôi Võng Từ Trường',
+        role: 'Giật lan theo cụm quái',
+        evolvedRole: 'Mạng lưới thiên lôi 9 mục tiêu kèm choáng',
+      },
+      nova: {
+        name: 'Vòng Băng Hỏa',
+        evolvedName: 'Vòng Sinh Hỏa',
+        role: 'Sóng xung kích đẩy lùi & băng cháy',
+        evolvedRole: 'Vòng nổ kép thiêu đốt & hồi +2 Máu',
+      },
+      seeker: {
+        name: 'Mảnh Truy Hồn',
+        evolvedName: 'Mưa Tên Truy Hồn',
+        role: 'Tên lửa đuổi mục tiêu mạnh',
+        evolvedRole: 'Loạt 5 mảnh nổ săn lùng Tinh anh & Boss',
+      },
+      cleaver: {
+        name: 'Đại Kiếm Khí',
+        evolvedName: 'Huyết Kiếm Tro Tàn',
+        role: 'Chém sóng kiếm khí quét ngang bầy quái',
+        evolvedRole: '3 luồng kiếm khí huyết sắc xuyên thấu',
+      },
+      mine: {
+        name: 'Mìn Tro Tàn',
+        evolvedName: 'Bãi Mìn Địa Ngục',
+        role: 'Đặt mìn nổ diện rộng khi quái dẫm phải',
+        evolvedRole: '3 quả mìn địa ngục nổ lan & thiêu đốt',
+      },
+      lance: {
+        name: 'Giáo Xuyên Thấu',
+        evolvedName: 'Giáo Thiên Lôi',
+        role: 'Phóng giáo xuyên hàng dài quái vật',
+        evolvedRole: '4 ngọn giáo thiên lôi xuyên thấu cực mạnh',
+      },
+      flail: {
+        name: 'Xích Cầu Sao Băng',
+        evolvedName: 'Sao Băng Hủy Diệt',
+        role: 'Vung chùy xích đập nát vòng vây xung quanh',
+        evolvedRole: '2 quả cầu sao băng quét tan đàn quái',
+      },
+      lamp: {
+        name: 'Đèn Hiệu Hộ Thân',
+        evolvedName: 'Hải Đăng Bất Tử',
+        role: 'Tỏa sáng xua bóng tối & thiêu đốt quái gần',
+        evolvedRole: '3 ngọn đèn hải đăng mở sáng rộng & đốt liên tục',
+      },
+    },
+    passives: {
+      haste: { name: 'Ủng Phong Hành', role: '+8% tốc đánh & +7% tốc chạy' },
+      magnet: { name: 'Nhẫn Từ Trường', role: '+35% tầm hút ngọc XP' },
+      might: { name: 'Huy Hiệu Huyết Chiến', role: '+14% sát thương mọi vũ khí' },
+      vitality: { name: 'Lõi Cổ Thụ', role: '+25 máu tối đa & hồi máu ngay' },
+      ward: { name: 'Giáp Cổ Thụ', role: 'Giảm 3 sát thương nhận & phản gai' },
+      eye: { name: 'Mắt Ưng', role: '+6% tỉ lệ chí mạng & mở rộng tầm đèn' },
+      horn: { name: 'Tù Và Cổ', role: '+12% phạm vi nổ & đẩy lùi' },
+      regen: { name: 'Mạch Sống', role: 'Hồi +1.2 Máu mỗi giây tự động' },
+      clover: { name: 'Cỏ Bốn Lá', role: '+15% Vàng, XP & may mắn rớt đồ' },
+    },
+    metaUpgrades: {
+      armor: { name: 'Rèn Giáp Cổ', desc: '+15 Máu tối đa mỗi cấp' },
+      edge: { name: 'Mài Lưỡi Sắc', desc: '+6% Sát thương cơ bản mỗi cấp' },
+      stride: { name: 'Bước Chân Gió', desc: '+6% Tốc độ di chuyển mỗi cấp' },
+      greed: { name: 'Túi Tham Lam', desc: '+15% Vàng & XP nhận được' },
+      fang: { name: 'Nanh Huyết', desc: 'Hút +1 HP khi hạ 12 quái mỗi cấp' },
+      hourglass: { name: 'Đồng Hồ Cát Vỡ', desc: '-4% hồi chiêu mọi vũ khí mỗi cấp' },
+      crown: { name: 'Mảnh Vương Miện', desc: '+5% sát thương & +3% chí mạng mỗi cấp' },
+      bell: { name: 'Chuông Tang', desc: '+10% bán kính nổ & sóng đẩy mỗi cấp' },
+      soulLamp: { name: 'Đèn Linh Hồn', desc: '+18px tầm sáng & +12% tầm hút XP' },
+      skull: { name: 'Sọ Nguyền', desc: '+10% tốc xuất hiện quái & +12% điểm' },
+      feather: { name: 'Lông Phượng', desc: '+10 thể lực tối đa & +8% hồi thể lực' },
+      shield: { name: 'Khiên Tro', desc: 'Giảm 1 sát thương trực diện mỗi cấp' },
+    },
+    tonicTitle: 'Thuốc Cổ Thụ',
+    tonicSubtitle: 'Hồi ngay +35 Máu & +500 Điểm',
+    upgradeBoostLabel: 'Tăng sát thương, tốc độ & số tia',
+    newWeaponPrefix: 'Vũ khí mới',
+  },
+  en: {
+    gameTitle: 'ASHVIGIL',
+    titleSubtitle: 'SURVIVE THE NIGHT · BREAK THE CROWN',
+    bestScore: 'BEST',
+    goldLabel: 'GOLD',
+    startRun: 'START',
+    armoryBtn: 'Armory',
+    handbookBtn: 'Handbook',
+    settings: 'Settings',
+    controlHint:
+      'WASD / Arrows Move · Hold Mouse Move · Tap/Hold Space Dash & Sprint · P Pause',
+    chooseHeroLabel: 'Choose hero class',
+    chooseMapLabel: 'Arena',
+    selectedBadge: 'SELECTED',
+    modeLabel: 'Mode',
+    modeStandard: 'Standard',
+    modeCampaign: 'Campaign',
+    modeEndless: 'Endless',
+    modeDescriptions: {
+      standard: 'Survive 3 minutes in a single arena and shatter the Dread Warden.',
+      campaign: 'Conquer all 5 arenas in sequence · upgrade & rest between stages.',
+      endless: 'No time cap · rotating Bosses and infinitely scaling night hordes.',
+    },
+    difficultyLabel: 'Difficulty',
+    difficulties: {
+      easy: {
+        name: 'Easy',
+        desc: 'Merciful swarm (-22% HP, -25% DMG), calmer wave pacing · -15% Gold',
+      },
+      medium: {
+        name: 'Medium',
+        desc: 'Balanced ASHVIGIL standard pacing & Boss durability · 100% Gold',
+      },
+      hard: {
+        name: 'Hard',
+        desc: 'Relentless swarm (+45% HP, +35% DMG), tankier Bosses · +35% Gold',
+      },
+    },
+    hpLabel: 'HP',
+    spdLabel: 'SPD',
+    dmgLabel: 'DMG',
+    critLabel: 'Crit',
+    versionTag: 'v0.1 alpha · by korrlendev',
+    lvPrefix: 'LV',
+    lvShortPrefix: 'Lv',
+    waveLabel: 'Wave',
+    stageLabel: 'Stage',
+    killsLabel: 'Kills',
+    killStreakLabel: 'Streak',
+    scoreLabel: 'Score',
+    dashReady: 'DASH READY',
+    dashCharge: 'STAMINA',
+    sprintActive: 'SPRINTING',
+    sprintRecoverTag: '>50% LOCK',
+    staminaLabel: 'Stamina',
+    goalLabel: 'Goal',
+    endlessTag: 'ENDLESS',
+    minimapTitle: 'MAP',
+    bossName: 'Dread Warden',
+    bossRageTag: 'ENRAGED',
+    bossNames: {
+      treantBoss: 'Blight Treant',
+      crimsonBoss: 'Crimson Executioner',
+      overlord: 'Eclipse Overlord',
+      boss: 'Dread Warden',
+    },
+    burstLogoLabel: 'Ember FX',
+    loadingForging: 'FORGING ARENA...',
+    loadingNight: 'NIGHT',
+    loadingSkip: 'Skip ▸',
+    loadingTips: [
+      'TIP: Tap Space to Dash or hold Space to Sprint. Draining stamina locks sprint until it recovers >50%!',
+      'TIP: Defeat Treant (00:48), Executioner (01:28), Overlord (02:02) & Dread Warden (02:32).',
+      'TIP: Watch for glowing eyes lurking in outer shadows beyond your torchlight radius.',
+      'TIP: Campaign Mode chains all 5 arenas with increasingly brutal high-HP Bosses.',
+      'TIP: Trigger Shockwave Bells, Crystal Conductors & Lava Forges across the expanded map.',
+    ],
+    levelReached: 'LEVEL',
+    chooseUpgrade: 'CHOOSE UPGRADE',
+    newTag: 'NEW',
+    evolveTag: 'EVOLVE',
+    evolveHintPrefix: 'Synergy',
+    selectAction: 'SELECT ▸',
+    pausedTitle: 'PAUSED',
+    pausedHint: 'Press P or Escape to resume',
+    resume: 'RESUME',
+    restartRun: 'RESTART RUN',
+    backToTitle: 'TITLE SCREEN',
+    settingsTitle: 'SETTINGS',
+    languageLabel: 'Language',
+    audioLabel: 'Sound FX',
+    audioOn: 'On',
+    audioOff: 'Off',
+    screenShakeLabel: 'Screen Shake',
+    touchControlsLabel: 'Touch Joystick & Dash',
+    touchAuto: 'Auto',
+    touchOn: 'On',
+    touchOff: 'Off',
+    onLabel: 'On',
+    offLabel: 'Off',
+    close: 'Close',
+    armoryTitle: 'ARMORY',
+    armorySubtitle: '12 permanent relics forged with Gold earned from every run',
+    armoryCategories: {
+      all: 'All',
+      combat: 'Combat',
+      survival: 'Survival',
+      utility: 'Utility',
+    },
+    armoryCurrentLabel: 'Current',
+    armoryNextLabel: 'Next Rank',
+    stageClear: {
+      badge: 'STAGE CLEARED',
+      title: 'ARENA CONQUERED',
+      subtitle: 'Select a stage blessing or forge permanent Armory relics before advancing',
+      rewardTab: 'Stage Blessing',
+      armoryTab: 'Armory Forge',
+      nextArenaLabel: 'Next Arena',
+      bonusGoldLabel: 'Clear Bonus',
+      continueBtn: 'ADVANCE TO NEXT STAGE',
+      healNote: 'Restores +40% HP on stage entry',
+    },
+    upgradeAction: 'UPGRADE',
+    maxedLabel: 'MAXED',
+    handbookTitle: 'FIELD HANDBOOK',
+    handbookTip:
+      'In deep indoor darkness: (1) Stay near braziers, candelabras, furnaces, and crystals to expand vision; (2) Glowing monster eyes reveal threats outside light; (3) Red lines and rings always telegraph heavy hits.',
+    handbookSections: {
+      heroes: 'HEROES · distinct crest, armor, and golden foot ring',
+      enemies: 'SWARM & BOSSES · glowing eyes & tactical patterns',
+      pickups: 'PICKUPS & ARENA ARCHITECTURE',
+      weapons: '10 ARSENAL WEAPONS & EVOLUTIONS',
+      passivesAndArmory: '9 RELIC PASSIVES & 12 ARMORY RELICS',
+    },
+    handbookEnemies: {
+      slime: { name: 'Spore Slime', desc: 'Round, bouncy, swarms in packs' },
+      bat: { name: 'Crypt Bat', desc: 'Swooping flanker emerging from darkness' },
+      wasp: { name: 'Thorn Wasp', desc: 'Yellow/black stripes · Red line telegraph' },
+      spider: { name: 'Cavern Spider', desc: 'Fast zig-zag stalker at close range' },
+      bomber: { name: 'Volatile Bomber', desc: 'Fast rusher · Detonates violently on KO' },
+      skeleton: { name: 'Armored Skeleton', desc: 'Durable undead brawler pushing forward' },
+      shieldman: { name: 'Aegis Brute', desc: 'Heavy shield · Blocks 70% frontal shots' },
+      wraith: { name: 'Frost Wraith', desc: 'Drifting phantom with icy glowing eyes' },
+      leech: { name: 'Void Leech', desc: 'Hovering caster · Fires slowing void bolts' },
+      mender: { name: 'Necro Mender', desc: 'Grants cyan energy shields to allies' },
+      mage: { name: 'Blood Cultist', desc: 'Crimson robe · Closing ring before bolt' },
+      golem: { name: 'Stone Golem', desc: 'Heavy stone elite · Amber eyes' },
+      treantBoss: { name: 'Blight Treant', desc: 'Spore burst & summons slimes · 00:48 Boss' },
+      crimsonBoss: { name: 'Crimson Executioner', desc: 'Cross crimson bolts & heavy dash · 01:28 Boss' },
+      overlord: { name: 'Eclipse Overlord', desc: '10-way eclipse orbs & escorts · 02:02 Boss' },
+      boss: { name: 'Dread Warden', desc: 'Golden crown, dark spiral · Final Boss' },
+    },
+    handbookPickups: {
+      gem: { name: 'XP Gem', desc: 'Fills level bar' },
+      coin: { name: 'Gold Coin', desc: 'Spends on Armory upgrades' },
+      heart: { name: 'Vital Heart', desc: 'Restores health immediately' },
+      chest: { name: 'Relic Chest', desc: 'Rare Boss drop: upgrades or Evolves weapons' },
+      magnet: { name: 'Lodestone', desc: 'Pulls all XP gems across the arena' },
+      torch: { name: 'Stone Brazier', desc: 'Warm torchlight anchor in darkness' },
+    },
+    victoryTitle: 'VICTORY',
+    defeatTitle: 'DEFEATED',
+    dawnTitle: 'DAWN BREAKS',
+    flameOutTitle: 'FLAME EXTINGUISHED',
+    landscapeHint: 'Rotate your device to landscape for the best ASHVIGIL combat view',
+    landscapeAction: 'Continue anyway',
+    dashBtnLabel: 'DASH',
+    sprintHoldHint: 'HOLD SPRINT',
+    timeStat: 'TIME',
+    killsStat: 'KILLS',
+    scoreStat: 'SCORE',
+    goldStat: 'GOLD EARNED',
+    damageBreakdownTitle: 'Weapon Damage Breakdown',
+    continueEndless: 'CONTINUE ENDLESS',
+    playAgain: 'PLAY AGAIN',
+    titleBtn: 'TITLE',
+    bossHpRemaining: 'Boss HP left',
+    reasons: {
+      boss_vanquished: 'Shattered the Dread Warden Crown',
+      survived_swarm: 'Held the flame until the break of dawn',
+      campaign_cleared: 'Conquered all 5 Campaign arenas!',
+      overwhelmed: 'The night outlasted your torch. Light it anew',
+    },
+    heroes: {
+      ranger: { name: 'Moss Ranger', role: 'Balanced', weaponLine: 'Pulse Repeater' },
+      pyro: { name: 'Ember Warden', role: 'Tanky', weaponLine: 'Frost Ember Ring' },
+      volt: { name: 'Volt Ronin', role: 'Agile', weaponLine: 'Arc Lightning' },
+      reaper: { name: 'Blood Acolyte', role: 'Hunter', weaponLine: 'Seeker Shards' },
+      paladin: { name: 'Iron Vanguard', role: 'Brawler', weaponLine: 'Orbiting Sawblades' },
+    },
+    maps: {
+      courtyard: { name: 'Moss Courtyard', desc: 'Battlements, banners & torchlight' },
+      cathedral: { name: 'Ruined Cathedral', desc: 'Carpet, stained glass, spikes · +20% Gold' },
+      caverns: { name: 'Crystal Caverns', desc: 'Deep 76% darkness & crystals · +30% Gold' },
+      foundry: { name: 'Molten Foundry', desc: 'Lava channel & steam vents · +40% Gold' },
+      tundra: { name: 'Frozen Tundra', desc: 'Snowstorm, ice spikes & campfires · +50% Gold' },
+    },
+    weapons: {
+      pulse: {
+        name: 'Pulse Repeater',
+        evolvedName: 'Storm Arbalest',
+        role: 'Rapid multi-bolt bursts',
+        evolvedRole: 'Relentless 5-bolt piercing bursts',
+      },
+      blades: {
+        name: 'Orbiting Sawblades',
+        evolvedName: 'Crimson Crescent',
+        role: 'Spinning close guard',
+        evolvedRole: '6 heavy blades spinning at high speed',
+      },
+      arc: {
+        name: 'Arc Lightning',
+        evolvedName: 'Magnetic Lightweb',
+        role: 'Chain shock clusters',
+        evolvedRole: '9-target lightning web with micro-stun',
+      },
+      nova: {
+        name: 'Frost Ember Ring',
+        evolvedName: 'Sunfire Ring',
+        role: 'Radial frost & burn pulse',
+        evolvedRole: 'Twin shockwave healing +2 HP per pulse',
+      },
+      seeker: {
+        name: 'Seeker Shards',
+        evolvedName: 'Soul Barrage',
+        role: 'Homing elite missiles',
+        evolvedRole: '5 homing warheads hunting Elites & Boss',
+      },
+      cleaver: {
+        name: 'Ash Greatsword',
+        evolvedName: 'Bloodedge Wave',
+        role: 'Sweeping slash arc in front',
+        evolvedRole: '3 piercing crimson blade waves',
+      },
+      mine: {
+        name: 'Ashen Mine',
+        evolvedName: 'Hellfire Minefield',
+        role: 'Drops explosive proximity mines',
+        evolvedRole: '3 hellfire cluster mines with burn',
+      },
+      lance: {
+        name: 'Piercing Lance',
+        evolvedName: 'Thunderbolt Lance',
+        role: 'Throws high-pierce thrown lances',
+        evolvedRole: '4 lightning lances skewering entire lines',
+      },
+      flail: {
+        name: 'Meteor Flail',
+        evolvedName: 'Doom Meteor',
+        role: 'Sweeps heavy iron chain-mace arcs',
+        evolvedRole: 'Twin meteor flails crushing surrounding foes',
+      },
+      lamp: {
+        name: 'Vigil Lantern',
+        evolvedName: 'Immortal Beacon',
+        role: 'Orbits warm light while burning nearby foes',
+        evolvedRole: '3 radiant beacons pushing back darkness & foes',
+      },
+    },
+    passives: {
+      haste: { name: 'Chrono Spurs', role: '+8% attack & +7% move speed' },
+      magnet: { name: 'Lodestone Ring', role: '+35% XP pickup radius' },
+      might: { name: 'Crimson Crest', role: '+14% all weapon damage' },
+      vitality: { name: 'Heartwood Core', role: '+25 max HP & instant heal' },
+      ward: { name: 'Ancient Wardplate', role: '-3 damage taken & thorns pulse' },
+      eye: { name: 'Eagle Eye', role: '+6% crit chance & wider torchlight' },
+      horn: { name: 'War Horn', role: '+12% blast radius & knockback' },
+      regen: { name: 'Living Vein', role: 'Regenerates +1.2 HP per second' },
+      clover: { name: 'Four-Leaf Clover', role: '+15% Gold, XP & drop luck' },
+    },
+    metaUpgrades: {
+      armor: { name: 'Ancient Plate', desc: '+15 Max HP per rank' },
+      edge: { name: 'Honed Edge', desc: '+6% Base Damage per rank' },
+      stride: { name: 'Wind Stride', desc: '+6% Move Speed per rank' },
+      greed: { name: 'Greed Satchel', desc: '+15% Gold & XP gain per rank' },
+      fang: { name: 'Blood Fang', desc: 'Heal +1 HP every 12 kills per rank' },
+      hourglass: { name: 'Shattered Hourglass', desc: '-4% weapon cooldown per rank' },
+      crown: { name: 'Crown Fragment', desc: '+5% damage & +3% crit per rank' },
+      bell: { name: 'Mourning Bell', desc: '+10% AoE & shockwave radius per rank' },
+      soulLamp: { name: 'Soul Lantern', desc: '+18px light radius & +12% XP magnet' },
+      skull: { name: 'Cursed Skull', desc: '+10% swarm density & +12% score' },
+      feather: { name: 'Phoenix Feather', desc: '+10 Max Stamina & +8% stamina regen' },
+      shield: { name: 'Ashen Buckler', desc: '-1 incoming damage taken per rank' },
+    },
+    tonicTitle: 'Heartwood Tonic',
+    tonicSubtitle: 'Restore +35 HP & +500 Score',
+    upgradeBoostLabel: 'Boost damage, cadence & count',
+    newWeaponPrefix: 'New Weapon',
+  },
+};

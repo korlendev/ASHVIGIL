@@ -1,0 +1,1914 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ASHVIGIL v0.1 alpha — Animated Bright Logo & Loading Overhaul</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Silkscreen:wght@400;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg-void: #090a0d;
+      --iron-dark: #111317;
+      --iron-mid: #1a1d23;
+      --iron-light: #2b303a;
+      --iron-highlight: #464e5e;
+      --gold-dim: #7c5318;
+      --gold-main: #d99b26;
+      --gold-bright: #ffcb57;
+      --crimson: #a82424;
+      --hp-bar: #d93838;
+      --dmg-bar: #e88d25;
+      --text-main: #f8fafc;
+      --text-muted: #94a3b8;
+      --font-ui: 'Silkscreen', 'Courier New', monospace;
+      --font-pixel: 'Press Start 2P', monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-font-smoothing: none;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100vh;
+      overflow: hidden;
+      background: var(--bg-void);
+      font-family: var(--font-ui);
+      color: var(--text-main);
+    }
+
+    /* Canvas nền & sân khấu chính */
+    #stageCanvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      image-rendering: pixelated;
+      z-index: 1;
+    }
+
+    /* =========================================================================
+       HỆ THỐNG VỎ BỌC UI RÈN SẮT & VIỀN VÀNG (ORNATE DUNGEON SHELL)
+       ========================================================================= */
+    .ornate-frame {
+      position: relative;
+      background: linear-gradient(180deg, #1d2027 0%, #13151a 100%);
+      border: 2px solid #090a0c;
+      box-shadow:
+        inset 0 0 0 2px var(--iron-light),
+        inset 0 0 0 4px #0e1014,
+        0 8px 22px rgba(0, 0, 0, 0.85);
+      border-radius: 2px;
+    }
+
+    .ornate-gold {
+      position: relative;
+      background: linear-gradient(180deg, #21242c 0%, #13151a 100%);
+      border: 2px solid #08090b;
+      box-shadow:
+        inset 0 0 0 2px var(--gold-main),
+        inset 0 0 0 4px #111318,
+        0 10px 28px rgba(0, 0, 0, 0.9);
+      border-radius: 2px;
+    }
+
+    /* 4 đinh tán kim loại ở góc khung */
+    .rivets::before,
+    .rivets::after {
+      content: '';
+      position: absolute;
+      top: 5px;
+      width: 4px;
+      height: 4px;
+      background: #64748b;
+      box-shadow: 1px 1px 0 #090a0d, 0 calc(100% - 14px) 0 #64748b;
+      pointer-events: none;
+      z-index: 3;
+    }
+    .rivets::before { left: 5px; }
+    .rivets::after { right: 5px; }
+
+    /* =========================================================================
+       LỚP PHỦ GIAO DIỆN CHÍNH
+       ========================================================================= */
+    #uiShell {
+      position: fixed;
+      inset: 0;
+      z-index: 10;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+
+    .interactive {
+      pointer-events: auto;
+    }
+
+    /* TOP HUD BAR */
+    .top-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 12px 16px;
+      width: 100%;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .top-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .hud-pill {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 12px;
+      font-size: 12px;
+      letter-spacing: 0.5px;
+    }
+
+    .hud-pill .lbl { color: var(--text-muted); font-size: 11px; }
+    .hud-pill .gold-num { color: var(--gold-bright); font-weight: 700; text-shadow: 0 2px 0 #000; }
+    .hud-pill .best-num { color: #f8fafc; font-weight: 700; text-shadow: 0 2px 0 #000; }
+
+    .version-plaque {
+      padding: 7px 12px;
+      font-size: 11px;
+      color: #cbd5e1;
+      border-left: 3px solid var(--crimson);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .version-plaque .ver {
+      color: var(--gold-bright);
+      font-weight: 700;
+    }
+
+    .fx-test-btn {
+      padding: 7px 11px;
+      font-family: var(--font-ui);
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--gold-bright);
+      cursor: pointer;
+      transition: all 0.12s;
+    }
+    .fx-test-btn:hover {
+      background: #282d37;
+      box-shadow: inset 0 0 0 2px var(--gold-bright), 0 0 14px rgba(255, 203, 87, 0.5);
+    }
+
+    /* =========================================================================
+       KHU VỰC TƯƠNG TÁC LOGO SÁNG RỰC & CHUYỂN ĐỘNG TRÊN CANVAS
+       ========================================================================= */
+    #logoHitbox {
+      position: absolute;
+      top: 44px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: min(560px, 92vw);
+      height: 150px;
+      z-index: 14;
+      cursor: pointer;
+      pointer-events: auto;
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+    }
+
+    .logo-hint-pill {
+      opacity: 0;
+      transform: translateY(4px);
+      transition: all 0.18s ease;
+      font-size: 9px;
+      letter-spacing: 1px;
+      color: #fef08a;
+      background: rgba(13, 15, 19, 0.88);
+      border: 1px solid #d99b26;
+      padding: 3px 9px;
+      margin-bottom: 2px;
+      pointer-events: none;
+    }
+
+    #logoHitbox:hover .logo-hint-pill {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    /* =========================================================================
+       CENTER CHARACTER CARD & ROSTER
+       ========================================================================= */
+    .center-hub {
+      position: absolute;
+      bottom: 44px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: min(450px, 92vw);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 9px;
+      z-index: 15;
+    }
+
+    .hero-plaque {
+      width: 100%;
+      padding: 12px 15px;
+    }
+
+    .hero-top-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 6px;
+    }
+
+    .hero-title {
+      font-size: 16px;
+      font-weight: 700;
+      color: #ffffff;
+      text-shadow: 0 2px 0 #000;
+    }
+
+    .hero-role-tag {
+      font-size: 10px;
+      padding: 3px 8px;
+      background: rgba(86, 168, 71, 0.16);
+      border: 1px solid #56a847;
+      color: #86efac;
+      font-weight: 700;
+      letter-spacing: 0.8px;
+    }
+
+    .hero-weapon-strip {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 10px;
+      background: #0d0f13;
+      border: 1px solid #272b34;
+      margin-bottom: 9px;
+      font-size: 11px;
+    }
+
+    .w-name { color: var(--gold-bright); font-weight: 700; }
+    .w-desc { color: var(--text-muted); font-size: 10px; }
+
+    .hero-stats-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+      margin-bottom: 8px;
+    }
+
+    .stat-meter {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 11px;
+    }
+
+    .stat-meter .s-lbl { color: var(--text-muted); width: 28px; font-weight: 700; }
+    .meter-track {
+      flex: 1;
+      height: 7px;
+      background: #090a0d;
+      border: 1px solid #2c313c;
+      padding: 1px;
+    }
+    .meter-fill {
+      height: 100%;
+      transition: width 0.22s ease-out;
+    }
+    .s-val { font-weight: 700; color: #fff; min-width: 26px; text-align: right; }
+
+    .hero-substats {
+      display: flex;
+      justify-content: center;
+      gap: 18px;
+      font-size: 10px;
+      color: var(--text-muted);
+      border-top: 1px solid #232730;
+      padding-top: 6px;
+    }
+    .hero-substats strong { color: #f8fafc; }
+
+    /* 5 Ô CHỌN NHÂN VẬT */
+    .roster-grid {
+      display: flex;
+      gap: 8px;
+      justify-content: center;
+      width: 100%;
+    }
+
+    .hero-slot {
+      width: 78px;
+      height: 54px;
+      background: linear-gradient(180deg, #1b1e25 0%, #111318 100%);
+      border: 2px solid #090a0c;
+      box-shadow: inset 0 0 0 2px #2f3542, 0 5px 12px rgba(0, 0, 0, 0.8);
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      transition: transform 0.1s, box-shadow 0.15s;
+    }
+
+    .hero-slot:hover {
+      transform: translateY(-2px);
+      box-shadow: inset 0 0 0 2px #64748b, 0 6px 14px rgba(0, 0, 0, 0.9);
+    }
+
+    .hero-slot.active {
+      transform: translateY(-4px);
+      background: linear-gradient(180deg, #2b2316 0%, #15171c 100%);
+      box-shadow:
+        inset 0 0 0 2px var(--gold-bright),
+        0 0 14px rgba(217, 155, 38, 0.45);
+    }
+
+    .hero-slot .hotkey {
+      position: absolute;
+      top: 3px;
+      right: 4px;
+      font-size: 8px;
+      color: #64748b;
+    }
+    .hero-slot.active .hotkey { color: var(--gold-bright); }
+
+    .hero-slot canvas {
+      width: 28px;
+      height: 28px;
+      image-rendering: pixelated;
+    }
+
+    .hero-slot .slot-name {
+      font-size: 8px;
+      color: var(--text-muted);
+      margin-top: 2px;
+      white-space: nowrap;
+    }
+    .hero-slot.active .slot-name { color: var(--gold-bright); font-weight: 700; }
+
+    /* =========================================================================
+       LEFT ACTION COLUMN (START / ARMORY / HANDBOOK)
+       ========================================================================= */
+    .left-dock {
+      position: absolute;
+      bottom: 44px;
+      left: 16px;
+      width: 242px;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      z-index: 15;
+    }
+
+    .btn-forge-start {
+      height: 52px;
+      background: linear-gradient(180deg, #f5b038 0%, #c47412 100%);
+      border: 2px solid #090a0d;
+      box-shadow:
+        inset 0 0 0 2px #ffe08a,
+        inset 0 -4px 0 #7c4306,
+        0 6px 20px rgba(217, 155, 38, 0.4);
+      padding: 0 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      cursor: pointer;
+      font-family: var(--font-ui);
+      font-size: 16px;
+      font-weight: 700;
+      color: #140e06;
+      letter-spacing: 1px;
+      transition: transform 0.08s, filter 0.12s;
+    }
+
+    .btn-forge-start:hover {
+      filter: brightness(1.08);
+      transform: translateY(-2px);
+      box-shadow:
+        inset 0 0 0 2px #fff2b2,
+        inset 0 -4px 0 #7c4306,
+        0 0 24px rgba(255, 203, 87, 0.75);
+    }
+
+    .btn-forge-start:active {
+      transform: translateY(1px);
+    }
+
+    .enter-badge {
+      font-size: 10px;
+      padding: 4px 7px;
+      background: rgba(20, 14, 6, 0.25);
+      border: 1px solid rgba(20, 14, 6, 0.5);
+    }
+
+    .btn-iron-nav {
+      height: 42px;
+      background: linear-gradient(180deg, #21252e 0%, #14171d 100%);
+      border: 2px solid #090a0c;
+      box-shadow: inset 0 0 0 2px #343b48, inset 0 -3px 0 #0c0e12;
+      padding: 0 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      cursor: pointer;
+      font-family: var(--font-ui);
+      font-size: 13px;
+      color: #f8fafc;
+      transition: all 0.1s;
+    }
+
+    .btn-iron-nav:hover {
+      box-shadow: inset 0 0 0 2px var(--gold-main), inset 0 -3px 0 #0c0e12;
+      transform: translateX(3px);
+    }
+
+    .nav-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .count-tag {
+      font-size: 10px;
+      padding: 2px 6px;
+      background: #0d0f13;
+      border: 1px solid #363d4a;
+      color: var(--gold-bright);
+    }
+
+    /* =========================================================================
+       RIGHT ARENA & MODE DOCK
+       ========================================================================= */
+    .right-dock {
+      position: absolute;
+      bottom: 44px;
+      right: 16px;
+      width: 272px;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      z-index: 15;
+    }
+
+    .dock-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 10px;
+      color: var(--text-muted);
+      letter-spacing: 1px;
+      padding-bottom: 4px;
+      border-bottom: 1px solid #262a34;
+    }
+
+    .arena-card {
+      padding: 8px 10px;
+      background: #13161c;
+      border: 1px solid #2b303b;
+      cursor: pointer;
+      transition: all 0.12s;
+    }
+
+    .arena-card:hover {
+      border-color: #5b6475;
+      background: #1a1e26;
+    }
+
+    .arena-card.active {
+      border: 1px solid var(--gold-main);
+      background: linear-gradient(90deg, rgba(217, 155, 38, 0.18) 0%, #15181f 100%);
+      box-shadow: inset 3px 0 0 var(--gold-bright);
+    }
+
+    .arena-card-title {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12px;
+      font-weight: 700;
+      color: #fff;
+      margin-bottom: 2px;
+    }
+
+    .arena-card-sub {
+      font-size: 10px;
+      color: var(--text-muted);
+    }
+
+    .mode-toggle-box {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 4px;
+      background: #0c0e12;
+      padding: 4px;
+      border: 1px solid #282d37;
+    }
+
+    .mode-tab {
+      padding: 7px 4px;
+      font-family: var(--font-ui);
+      font-size: 11px;
+      background: transparent;
+      border: 1px solid transparent;
+      color: var(--text-muted);
+      cursor: pointer;
+    }
+
+    .mode-tab.active {
+      background: linear-gradient(180deg, #e59e28 0%, #b86f11 100%);
+      color: #140e06;
+      font-weight: 700;
+      border-color: #ffe08a;
+    }
+
+    /* BOTTOM CONTROLS RIBBON */
+    .bottom-ribbon {
+      width: 100%;
+      height: 30px;
+      background: linear-gradient(180deg, rgba(16, 18, 23, 0.92), rgba(9, 10, 13, 0.98));
+      border-top: 2px solid #262b35;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      font-size: 10px;
+      color: #94a3b8;
+      z-index: 20;
+    }
+    .bottom-ribbon b { color: var(--gold-bright); }
+
+    /* =========================================================================
+       UPGRADED ARMORY MODAL (VỎ BỌC LÒ RÈN + GIỮ NGUYÊN 4 ICON PIXEL)
+       ========================================================================= */
+    .modal-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(5, 6, 8, 0.82);
+      z-index: 50;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      pointer-events: auto;
+    }
+    .modal-overlay.open { display: flex; }
+
+    .armory-shell {
+      width: min(640px, 94vw);
+      padding: 18px 20px;
+    }
+
+    .armory-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      padding-bottom: 12px;
+      margin-bottom: 14px;
+      border-bottom: 2px solid #272b35;
+    }
+
+    .armory-heading {
+      font-family: var(--font-pixel);
+      font-size: 16px;
+      color: var(--gold-bright);
+      text-shadow: 0 3px 0 #000;
+      margin-bottom: 6px;
+    }
+
+    .armory-sub {
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    .armory-top-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .close-x-btn {
+      width: 34px;
+      height: 34px;
+      background: #1d2129;
+      border: 2px solid #090a0c;
+      box-shadow: inset 0 0 0 2px #3b4252;
+      color: #fff;
+      font-family: var(--font-ui);
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .close-x-btn:hover {
+      box-shadow: inset 0 0 0 2px var(--gold-bright);
+      color: var(--gold-bright);
+    }
+
+    .armory-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+
+    .forge-socket-card {
+      background: linear-gradient(180deg, #181b22 0%, #111318 100%);
+      border: 2px solid #090a0c;
+      box-shadow: inset 0 0 0 2px #2c323e;
+      padding: 12px;
+      display: flex;
+      gap: 12px;
+      align-items: center;
+    }
+
+    .icon-recess {
+      width: 56px;
+      height: 56px;
+      background: #0b0c10;
+      border: 2px solid #2f3542;
+      box-shadow: inset 0 3px 8px rgba(0, 0, 0, 0.9);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .icon-recess canvas {
+      width: 40px;
+      height: 40px;
+      image-rendering: pixelated;
+    }
+
+    .socket-details {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .socket-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 13px;
+      font-weight: 700;
+      color: #fff;
+    }
+
+    .rank-txt {
+      font-size: 11px;
+      color: #4ade80;
+    }
+    .rank-txt.partial { color: var(--gold-bright); }
+
+    .socket-desc {
+      font-size: 10px;
+      color: var(--text-muted);
+    }
+
+    .pips-row {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 4px;
+      margin: 2px 0;
+    }
+
+    .pip {
+      height: 5px;
+      background: #0a0b0e;
+      border: 1px solid #2b303c;
+    }
+    .pip.filled {
+      background: var(--gold-main);
+      border-color: #ffe08a;
+      box-shadow: 0 0 6px rgba(217, 155, 38, 0.5);
+    }
+
+    .socket-action-btn {
+      width: 100%;
+      padding: 6px;
+      font-family: var(--font-ui);
+      font-size: 11px;
+      font-weight: 700;
+      background: #1c1f26;
+      border: 1px solid #383f4d;
+      color: #94a3b8;
+      cursor: pointer;
+    }
+
+    .socket-action-btn.can-upgrade {
+      background: linear-gradient(180deg, #322a1b 0%, #1f1a11 100%);
+      border-color: var(--gold-main);
+      color: var(--gold-bright);
+    }
+    .socket-action-btn.can-upgrade:hover {
+      background: var(--gold-main);
+      color: #140e06;
+    }
+
+    .armory-close-wide {
+      width: 100%;
+      padding: 10px;
+      background: #1c2028;
+      border: 2px solid #090a0c;
+      box-shadow: inset 0 0 0 2px #363d4b;
+      color: #f8fafc;
+      font-family: var(--font-ui);
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .armory-close-wide:hover {
+      box-shadow: inset 0 0 0 2px var(--gold-main);
+      color: var(--gold-bright);
+    }
+
+    /* =========================================================================
+       CANVAS MÀN HÌNH LOADING & CHUYỂN CẢNH SẬP CỔNG SẮT
+       ========================================================================= */
+    #loadingCanvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 100;
+      display: none;
+      image-rendering: pixelated;
+    }
+
+    #returnMenuOverlayBtn {
+      position: fixed;
+      bottom: 34px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 110;
+      display: none;
+      padding: 12px 26px;
+      font-family: var(--font-ui);
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- 1. Canvas Nền Dungeon, Logo Động Rực Sáng & Nhân Vật -->
+  <canvas id="stageCanvas"></canvas>
+
+  <!-- 2. Lớp Vỏ Bọc UI (Ornate UI Shell) -->
+  <div id="uiShell">
+    <!-- TOP BAR -->
+    <div class="top-bar">
+      <div class="top-group">
+        <div class="ornate-frame rivets hud-pill interactive">
+          <svg width="16" height="16" viewBox="0 0 16 16" shape-rendering="crispEdges">
+            <rect x="5" y="1" width="6" height="14" fill="#b45309"/>
+            <rect x="3" y="3" width="10" height="10" fill="#f59e0b"/>
+            <rect x="5" y="3" width="6" height="10" fill="#fde047"/>
+            <rect x="7" y="4" width="2" height="8" fill="#b45309"/>
+          </svg>
+          <span class="lbl">GOLD</span>
+          <span class="gold-num" id="goldDisplay">77</span>
+        </div>
+
+        <div class="ornate-frame rivets hud-pill interactive">
+          <svg width="16" height="16" viewBox="0 0 16 16" shape-rendering="crispEdges">
+            <rect x="3" y="2" width="10" height="6" fill="#fbbf24"/>
+            <rect x="1" y="3" width="2" height="3" fill="#d97706"/>
+            <rect x="13" y="3" width="2" height="3" fill="#d97706"/>
+            <rect x="5" y="8" width="6" height="2" fill="#f59e0b"/>
+            <rect x="7" y="10" width="2" height="3" fill="#d97706"/>
+            <rect x="4" y="13" width="8" height="2" fill="#94a3b8"/>
+          </svg>
+          <span class="lbl">BEST</span>
+          <span class="best-num">58,869</span>
+        </div>
+      </div>
+
+      <div class="top-group">
+        <button class="ornate-frame fx-test-btn interactive" id="burstLogoBtn" title="Kích hoạt hiệu ứng bùng lửa trên Logo">
+          &#128293; Burst Logo FX
+        </button>
+
+        <button class="ornate-frame fx-test-btn interactive" id="previewLoadingBtn" title="Xem thử hiệu ứng Loading vào trận">
+          &#9889; Preview Loading
+        </button>
+
+        <div class="ornate-frame hud-pill interactive">
+          <span id="topArenaDot" style="width:8px; height:8px; background:#56a847; border:1px solid #000;"></span>
+          <span id="topArenaName">Moss Courtyard</span>
+        </div>
+
+        <div class="ornate-frame version-plaque interactive">
+          <span class="ver">v0.1 alpha</span>
+          <span>&bull; by korrlendev</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Vùng Hitbox Tương Tác Trực Tiếp Lên Logo Canvas -->
+    <div id="logoHitbox" title="Click vào Logo để kích hoạt hiệu ứng lửa!">
+      <span class="logo-hint-pill">&#10024; CLICK LOGO FOR EMBER BURST</span>
+    </div>
+
+    <!-- LEFT DOCK: START / ARMORY / HANDBOOK -->
+    <div class="ornate-frame rivets left-dock interactive">
+      <button class="btn-forge-start" id="startBtn">
+        <span>&#9654; START</span>
+        <span class="enter-badge">Enter</span>
+      </button>
+
+      <button class="btn-iron-nav" id="armoryBtn">
+        <span class="nav-left">
+          <svg width="16" height="16" viewBox="0 0 16 16" shape-rendering="crispEdges">
+            <rect x="11" y="2" width="3" height="3" fill="#f8fafc"/>
+            <rect x="9" y="4" width="3" height="3" fill="#cbd5e1"/>
+            <rect x="7" y="6" width="3" height="3" fill="#94a3b8"/>
+            <rect x="4" y="8" width="4" height="2" fill="#f59e0b"/>
+            <rect x="3" y="11" width="2" height="2" fill="#92400e"/>
+          </svg>
+          <span>Armory</span>
+        </span>
+        <span class="count-tag">19/20</span>
+      </button>
+
+      <button class="btn-iron-nav" id="handbookBtn">
+        <span class="nav-left">
+          <svg width="16" height="16" viewBox="0 0 16 16" shape-rendering="crispEdges">
+            <rect x="4" y="2" width="8" height="7" fill="#e2e8f0"/>
+            <rect x="5" y="4" width="2" height="2" fill="#0f172a"/>
+            <rect x="9" y="4" width="2" height="2" fill="#0f172a"/>
+            <rect x="5" y="9" width="6" height="3" fill="#cbd5e1"/>
+            <rect x="6" y="10" width="1" height="2" fill="#0f172a"/>
+            <rect x="9" y="10" width="1" height="2" fill="#0f172a"/>
+          </svg>
+          <span>Handbook</span>
+        </span>
+        <span class="count-tag">5</span>
+      </button>
+    </div>
+
+    <!-- CENTER HUB: CHARACTER PLAQUE & 5 HERO SLOTS -->
+    <div class="center-hub interactive">
+      <div class="ornate-gold rivets hero-plaque">
+        <div class="hero-top-row">
+          <span class="hero-title" id="heroName">Moss Ranger</span>
+          <span class="hero-role-tag" id="heroRole">BALANCED</span>
+        </div>
+
+        <div class="hero-weapon-strip">
+          <span class="w-name" id="heroWeapon">&#9876; Pulse Repeater</span>
+          <span class="w-desc" id="heroWeaponDesc">Rapid multi-bolt bursts.</span>
+        </div>
+
+        <div class="hero-stats-row">
+          <div class="stat-meter">
+            <span class="s-lbl">HP</span>
+            <div class="meter-track">
+              <div class="meter-fill" id="hpBar" style="width:70%; background:var(--hp-bar);"></div>
+            </div>
+            <span class="s-val" id="hpVal">175</span>
+          </div>
+
+          <div class="stat-meter">
+            <span class="s-lbl">DMG</span>
+            <div class="meter-track">
+              <div class="meter-fill" id="dmgBar" style="width:65%; background:var(--dmg-bar);"></div>
+            </div>
+            <span class="s-val" id="dmgVal">21</span>
+          </div>
+        </div>
+
+        <div class="hero-substats">
+          <span>Crit <strong id="critVal">14%</strong></span>
+          <span>&bull;</span>
+          <span>SPD <strong id="spdVal">250</strong></span>
+        </div>
+      </div>
+
+      <!-- 5 Ô Chọn Tướng -->
+      <div class="roster-grid" id="rosterGrid"></div>
+    </div>
+
+    <!-- RIGHT DOCK: ARENA & MODE -->
+    <div class="ornate-frame rivets right-dock interactive">
+      <div class="dock-header">
+        <span>ARENA</span>
+        <span id="arenaModifierTag" style="color:var(--gold-bright);">STANDARD</span>
+      </div>
+
+      <div class="arena-card active" data-arena="moss">
+        <div class="arena-card-title">
+          <span style="width:8px; height:8px; background:#56a847; border:1px solid #000;"></span>
+          <span>Moss Courtyard</span>
+        </div>
+        <div class="arena-card-sub">Battlements, banners &amp; torchlight</div>
+      </div>
+
+      <div class="arena-card" data-arena="ashen">
+        <div class="arena-card-title">
+          <span style="width:8px; height:8px; background:#e87a25; border:1px solid #000;"></span>
+          <span>Ashen Crypt</span>
+        </div>
+        <div class="arena-card-sub">Erupting spike traps &bull; +25% Gold</div>
+      </div>
+
+      <div class="arena-card" data-arena="misty">
+        <div class="arena-card-title">
+          <span style="width:8px; height:8px; background:#38bdf8; border:1px solid #000;"></span>
+          <span>Misty Grove</span>
+        </div>
+        <div class="arena-card-sub">Dense trees, glow shrooms &amp; fog</div>
+      </div>
+
+      <div class="mode-toggle-box">
+        <button class="mode-tab active" data-mode="standard">Standard 03:00</button>
+        <button class="mode-tab" data-mode="endless">Endless</button>
+      </div>
+
+      <button class="btn-iron-nav" id="settingsBtn" style="height:36px;">
+        <span class="nav-left">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" shape-rendering="crispEdges">
+            <rect x="6" y="1" width="4" height="2"/><rect x="6" y="13" width="4" height="2"/>
+            <rect x="1" y="6" width="2" height="4"/><rect x="13" y="6" width="2" height="4"/>
+            <rect x="3" y="3" width="10" height="10"/><rect x="6" y="6" width="4" height="4" fill="#14171d"/>
+          </svg>
+          <span>Settings</span>
+        </span>
+        <span class="count-tag">EN</span>
+      </button>
+    </div>
+
+    <!-- BOTTOM CONTROLS RIBBON -->
+    <div class="bottom-ribbon">
+      <span><b>WASD / Arrows</b> Move</span>
+      <span>&bull;</span>
+      <span><b>Hold Mouse</b> Move</span>
+      <span>&bull;</span>
+      <span><b>Space</b> Dash</span>
+      <span>&bull;</span>
+      <span><b>Auto-Fire</b></span>
+      <span>&bull;</span>
+      <span><b>P</b> Pause</span>
+    </div>
+  </div>
+
+  <!-- 3. ARMORY MODAL (VỎ BỌC MỚI + GIỮ NGUYÊN 4 ASSET PIXEL) -->
+  <div class="modal-overlay" id="armoryModal">
+    <div class="ornate-gold rivets armory-shell">
+      <div class="armory-top">
+        <div>
+          <div class="armory-heading">ARMORY</div>
+          <div class="armory-sub">Permanent upgrades unlocked with Gold earned from runs</div>
+        </div>
+        <div class="armory-top-right">
+          <div class="ornate-frame hud-pill" style="padding:6px 10px;">
+            <svg width="14" height="14" viewBox="0 0 16 16" shape-rendering="crispEdges">
+              <rect x="3" y="3" width="10" height="10" fill="#f59e0b"/>
+              <rect x="5" y="3" width="6" height="10" fill="#fde047"/>
+            </svg>
+            <span class="gold-num" id="armoryGoldVal">77</span>
+          </div>
+          <button class="close-x-btn" id="closeArmoryX">X</button>
+        </div>
+      </div>
+
+      <div class="armory-grid" id="armoryGrid"></div>
+
+      <button class="armory-close-wide" id="closeArmoryBtn">Close</button>
+    </div>
+  </div>
+
+  <!-- 4. CANVAS MÀN HÌNH LOADING & CHUYỂN CẢNH -->
+  <canvas id="loadingCanvas"></canvas>
+  <button class="ornate-gold fx-test-btn" id="returnMenuOverlayBtn">
+    &#8617; RETURN TO MAIN MENU
+  </button>
+
+  <script>
+    /* =========================================================================
+       1. DỮ LIỆU NHÂN VẬT & TRANG BỊ
+       ========================================================================= */
+    const HEROES = [
+      {
+        id: 'ranger',
+        name: 'Moss Ranger',
+        role: 'BALANCED',
+        roleColor: '#86efac',
+        weapon: 'Pulse Repeater',
+        weaponDesc: 'Rapid multi-bolt bursts.',
+        hp: 175,
+        dmg: 21,
+        crit: '14%',
+        spd: 250,
+        bodyColor: '#3f7d32',
+        trimColor: '#78350f',
+        eyeColor: '#fef08a',
+        isHooded: true
+      },
+      {
+        id: 'warden',
+        name: 'Ember Warden',
+        role: 'PYRO',
+        roleColor: '#fdba74',
+        weapon: 'Cinder Ring',
+        weaponDesc: 'Orbiting fireballs & burn aura.',
+        hp: 165,
+        dmg: 24,
+        crit: '12%',
+        spd: 240,
+        bodyColor: '#c2410c',
+        trimColor: '#431407',
+        eyeColor: '#fde047',
+        isHooded: false
+      },
+      {
+        id: 'ronin',
+        name: 'Volt Ronin',
+        role: 'AGILE',
+        roleColor: '#7dd3fc',
+        weapon: 'Arc Katana',
+        weaponDesc: 'Chain lightning dash slashes.',
+        hp: 140,
+        dmg: 26,
+        crit: '22%',
+        spd: 295,
+        bodyColor: '#2563eb',
+        trimColor: '#1e293b',
+        eyeColor: '#bae6fd',
+        isHooded: false
+      },
+      {
+        id: 'acolyte',
+        name: 'Blood Acolyte',
+        role: 'SIPHON',
+        roleColor: '#fda4af',
+        weapon: 'Crimson Orb',
+        weaponDesc: 'Drains life on critical hits.',
+        hp: 185,
+        dmg: 19,
+        crit: '18%',
+        spd: 245,
+        bodyColor: '#881337',
+        trimColor: '#27272a',
+        eyeColor: '#fecdd3',
+        isHooded: true
+      },
+      {
+        id: 'vanguard',
+        name: 'Iron Vanguard',
+        role: 'BRAWLER',
+        roleColor: '#fde047',
+        weapon: 'Orbiting Sawblades',
+        weaponDesc: 'Heavy armor & melee knockback.',
+        hp: 210,
+        dmg: 23,
+        crit: '10%',
+        spd: 225,
+        bodyColor: '#d97706',
+        trimColor: '#9ca3af',
+        eyeColor: '#fef9c3',
+        isHooded: false
+      }
+    ];
+
+    const ARMORY_ITEMS = [
+      { id: 'plate', name: 'Ancient Plate', desc: '+15 Max HP per rank', rank: 5, maxRank: 5, cost: 155 },
+      { id: 'edge', name: 'Honed Edge', desc: '+8% Base Damage per rank', rank: 4, maxRank: 5, cost: 155 },
+      { id: 'stride', name: 'Wind Stride', desc: '+6% Move Speed per rank', rank: 5, maxRank: 5, cost: 155 },
+      { id: 'satchel', name: 'Greed Satchel', desc: '+15% Gold & XP gain per rank', rank: 5, maxRank: 5, cost: 155 }
+    ];
+
+    const ARENAS = {
+      moss: {
+        name: 'Moss Courtyard',
+        dot: '#56a847',
+        mod: 'STANDARD',
+        warning: 'Torchlight keeps the courtyard shadows at bay.',
+        tile1: '#1a201b',
+        tile2: '#151a16',
+        grid: '#0c0f0d',
+        moss: '#3a6632'
+      },
+      ashen: {
+        name: 'Ashen Crypt',
+        dot: '#e87a25',
+        mod: '+25% GOLD',
+        warning: 'Erupting floor spikes active • +25% Gold yield.',
+        tile1: '#231a17',
+        tile2: '#1c1412',
+        grid: '#0e0a09',
+        moss: '#8c3b19'
+      },
+      misty: {
+        name: 'Misty Grove',
+        dot: '#38bdf8',
+        mod: 'DENSE FOG',
+        warning: 'Thick mist reduces visibility • Glow shrooms active.',
+        tile1: '#151e24',
+        tile2: '#11181d',
+        grid: '#090d10',
+        moss: '#2563eb'
+      }
+    };
+
+    const SURVIVAL_TIPS = [
+      'TIP: Keep circling the horde — cornered vigilants rarely survive.',
+      'TIP: Break the Crown at 03:00 to claim the realm’s highest bounty.',
+      'TIP: Use Spacebar Dash to pass safely through dense slime swarms.',
+      'TIP: Upgrade Honed Edge in the Armory to boost early wave clear.'
+    ];
+
+    const state = {
+      gold: 77,
+      heroIdx: 0,
+      arenaKey: 'moss',
+      mode: 'standard',
+      jumpAnim: 0,
+      logoBurst: 0,      // Hiệu ứng nổ bùng khi click vào logo
+      screenShake: 0     // Rung nhẹ màn hình khi nổ logo
+    };
+
+    /* =========================================================================
+       2. HỆ THỐNG HẠT LỬA LOGO (LOGO EMBER PARTICLES & SHOCKWAVE)
+       ========================================================================= */
+    const logoParticles = [];
+    const logoLetters = ['A', 'S', 'H', 'V', 'I', 'G', 'I', 'L'];
+
+    function spawnLogoEmber(x, y, burst = false) {
+      const angle = burst ? Math.random() * Math.PI * 2 : -Math.PI / 2 + (Math.random() - 0.5) * 0.7;
+      const speed = burst ? (60 + Math.random() * 190) : (22 + Math.random() * 42);
+      logoParticles.push({
+        x,
+        y,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        size: burst ? (Math.random() < 0.5 ? 4 : 3) : (Math.random() < 0.6 ? 3 : 2),
+        life: 1.0,
+        decay: burst ? (0.018 + Math.random() * 0.02) : (0.012 + Math.random() * 0.015),
+        color: Math.random() < 0.35 ? '#ffffff' : (Math.random() < 0.7 ? '#fde047' : '#f97316')
+      });
+    }
+
+    function triggerLogoBurst() {
+      state.logoBurst = 1.0;
+      state.screenShake = 8;
+      const cx = window.innerWidth * 0.5;
+      const cy = 118;
+      for (let i = 0; i < 65; i++) {
+        const ox = (Math.random() - 0.5) * 340;
+        const oy = (Math.random() - 0.5) * 40;
+        spawnLogoEmber(cx + ox, cy + oy, true);
+      }
+    }
+
+    /* =========================================================================
+       3. VẼ LOGO ASHVIGIL ĐỘNG SÁNG RỰC TRÊN CANVAS
+       ========================================================================= */
+    function drawAnimatedLogo(ctx, cx, topY, time) {
+      ctx.save();
+
+      // 1. Hào quang ấm tỏa ra phía sau Logo để tách khỏi nền tối
+      const burstScale = 1 + state.logoBurst * 0.35;
+      const aura = ctx.createRadialGradient(cx, topY + 62, 16, cx, topY + 62, 270 * burstScale);
+      aura.addColorStop(0, `rgba(255, 195, 65, ${0.32 + state.logoBurst * 0.35})`);
+      aura.addColorStop(0.5, 'rgba(217, 119, 6, 0.14)');
+      aura.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = aura;
+      ctx.beginPath();
+      ctx.arc(cx, topY + 62, 270 * burstScale, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Vòng sóng xung kích (Shockwave) khi bấm vào Logo
+      if (state.logoBurst > 0) {
+        const ringR = (1 - state.logoBurst) * 260 + 40;
+        ctx.strokeStyle = `rgba(254, 240, 138, ${state.logoBurst * 0.85})`;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.ellipse(cx, topY + 65, ringR * 1.4, ringR * 0.45, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // 2. Tấm khiên cờ hiệu tối màu (Crest Shield) phía sau chữ
+      const shieldW = Math.min(460, window.innerWidth * 0.88);
+      const shieldH = 116;
+      const sx = cx - shieldW * 0.5;
+      const sy = topY + 12;
+
+      ctx.fillStyle = 'rgba(13, 15, 20, 0.92)';
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(sx + shieldW, sy);
+      ctx.lineTo(sx + shieldW - 10, sy + shieldH - 22);
+      ctx.lineTo(cx, sy + shieldH + 8);
+      ctx.lineTo(sx + 10, sy + shieldH - 22);
+      ctx.closePath();
+      ctx.fill();
+
+      // Viền kim loại vàng sáng quanh tấm khiên
+      ctx.strokeStyle = '#d99b26';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Hai cánh kiếm kim loại hai bên tấm khiên
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(sx - 44, sy + 36, 42, 10);
+      ctx.fillRect(sx + shieldW + 2, sy + 36, 42, 10);
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillRect(sx - 40, sy + 38, 36, 3);
+      ctx.fillRect(sx + shieldW + 4, sy + 38, 36, 3);
+
+      // 3. Vương miện nứt phát sáng lơ lửng phía trên
+      const crownFloat = Math.sin(time * 3.2) * 3.5;
+      const crownY = topY + crownFloat;
+      const cp = 2.4; // Kích thước 1 pixel của vương miện
+      const crownLeft = cx - 10 * cp;
+
+      // Hào quang vương miện
+      const cGlow = ctx.createRadialGradient(cx, crownY + 12, 2, cx, crownY + 12, 34);
+      cGlow.addColorStop(0, 'rgba(254, 240, 138, 0.65)');
+      cGlow.addColorStop(1, 'rgba(245, 158, 11, 0)');
+      ctx.fillStyle = cGlow;
+      ctx.beginPath();
+      ctx.arc(cx, crownY + 12, 34, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Viền đen vương miện
+      ctx.fillStyle = '#090a0d';
+      ctx.fillRect(crownLeft - cp, crownY, 22 * cp, 13 * cp);
+
+      // Nửa trái vương miện
+      ctx.fillStyle = '#f59e0b';
+      ctx.fillRect(crownLeft + 1 * cp, crownY + 3 * cp, 2 * cp, 7 * cp);
+      ctx.fillRect(crownLeft + 3 * cp, crownY + 5 * cp, 3 * cp, 5 * cp);
+      ctx.fillStyle = '#fde047';
+      ctx.fillRect(crownLeft + 6 * cp, crownY + 1 * cp, 3 * cp, 9 * cp);
+
+      // Khe nứt năng lượng phát sáng ở giữa
+      const crackAlpha = 0.65 + 0.35 * Math.sin(time * 8);
+      ctx.fillStyle = `rgba(255, 255, 255, ${crackAlpha})`;
+      ctx.fillRect(crownLeft + 9 * cp, crownY + 2 * cp, 1 * cp, 3 * cp);
+      ctx.fillRect(crownLeft + 10 * cp, crownY + 5 * cp, 1 * cp, 3 * cp);
+      ctx.fillRect(crownLeft + 9 * cp, crownY + 8 * cp, 1 * cp, 2 * cp);
+
+      // Nửa phải vương miện
+      ctx.fillStyle = '#fde047';
+      ctx.fillRect(crownLeft + 12 * cp, crownY + 2 * cp, 3 * cp, 8 * cp);
+      ctx.fillStyle = '#f59e0b';
+      ctx.fillRect(crownLeft + 15 * cp, crownY + 6 * cp, 3 * cp, 4 * cp);
+      ctx.fillRect(crownLeft + 18 * cp, crownY + 4 * cp, 2 * cp, 6 * cp);
+
+      // Đế vương miện
+      ctx.fillStyle = '#fef9c3';
+      ctx.fillRect(crownLeft + 1 * cp, crownY + 10 * cp, 8 * cp, 2 * cp);
+      ctx.fillRect(crownLeft + 11 * cp, crownY + 10 * cp, 9 * cp, 2 * cp);
+
+      // 4. Vẽ từng ký tự ASHVIGIL sáng rực + hiệu ứng sóng + vệt sáng quét ngang
+      const fontSize = Math.min(38, Math.max(24, Math.floor(window.innerWidth * 0.032)));
+      ctx.font = `bold ${fontSize}px "Press Start 2P", monospace`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+
+      const charSpacing = fontSize * 1.12;
+      const totalWidth = (logoLetters.length - 1) * charSpacing;
+      const startX = cx - totalWidth * 0.5;
+      const baseTextY = topY + 66;
+
+      // Vị trí luồng sáng quét ngang (chạy mỗi 2.8 giây)
+      const sweepCycle = (time % 2.8) / 2.8;
+      const sweepX = startX - 80 + sweepCycle * (totalWidth + 160);
+
+      logoLetters.forEach((ch, idx) => {
+        const isVigil = idx >= 3; // 'V', 'I', 'G', 'I', 'L'
+        const waveY = Math.sin(time * 4.2 - idx * 0.55) * 3.8;
+        const burstJump = state.logoBurst * Math.sin((idx + 1) * 1.2) * 10;
+        const lx = startX + idx * charSpacing;
+        const ly = baseTextY + waveY - Math.abs(burstJump);
+
+        // Sinh tàn lửa ngẫu nhiên từ chân chữ VIGIL
+        if (isVigil && Math.random() < 0.08) {
+          spawnLogoEmber(lx + (Math.random() - 0.5) * 16, ly + fontSize * 0.35, false);
+        }
+
+        // Lớp bóng đúc 3D dày phía dưới (Extruded 3D Bevel)
+        ctx.fillStyle = isVigil ? '#7c2d12' : '#1e293b';
+        ctx.fillText(ch, lx, ly + 6);
+        ctx.fillStyle = '#050608';
+        ctx.fillText(ch, lx, ly + 8);
+
+        // Viền đen sắc nét quanh chữ
+        ctx.lineWidth = 6;
+        ctx.strokeStyle = '#07080b';
+        ctx.strokeText(ch, lx, ly);
+
+        // Tô màu Gradient siêu sáng cho từng chữ
+        const grad = ctx.createLinearGradient(lx, ly - fontSize * 0.5, lx, ly + fontSize * 0.5);
+        if (!isVigil) {
+          // ASH: Trắng bạc sáng rực rỡ
+          grad.addColorStop(0, '#ffffff');
+          grad.addColorStop(0.55, '#f1f5f9');
+          grad.addColorStop(1, '#94a3b8');
+        } else {
+          // VIGIL: Vàng rực lửa than hồng
+          grad.addColorStop(0, '#fef9c3');
+          grad.addColorStop(0.45, '#fbbf24');
+          grad.addColorStop(1, '#ea580c');
+        }
+
+        ctx.save();
+        ctx.shadowColor = isVigil ? 'rgba(251, 191, 36, 0.75)' : 'rgba(248, 250, 252, 0.45)';
+        ctx.shadowBlur = 14 + state.logoBurst * 16;
+        ctx.fillStyle = grad;
+        ctx.fillText(ch, lx, ly);
+        ctx.restore();
+
+        // Hiệu ứng vệt sáng lấp lánh (Metallic Glint) khi tia sáng quét qua chữ
+        const distToSweep = Math.abs(lx - sweepX);
+        if (distToSweep < 45) {
+          const glintAlpha = (1 - distToSweep / 45) * 0.9;
+          ctx.save();
+          ctx.fillStyle = `rgba(255, 255, 255, ${glintAlpha})`;
+          ctx.fillText(ch, lx, ly);
+          ctx.restore();
+        }
+      });
+
+      // 5. Dòng Tagline sáng rõ phía dưới
+      const tagY = baseTextY + fontSize * 0.78;
+      ctx.font = 'bold 11px "Silkscreen", monospace';
+      ctx.fillStyle = '#07080b';
+      ctx.fillText('SURVIVE THE NIGHT • BREAK THE CROWN', cx, tagY + 2);
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillText('SURVIVE THE NIGHT • BREAK THE CROWN', cx, tagY);
+
+      ctx.restore();
+    }
+
+    /* =========================================================================
+       4. VẼ PIXEL-ART SPRITES NHÂN VẬT & TRANG BỊ
+       ========================================================================= */
+    function drawHeroSprite(ctx, hero, cx, cy, scale, time, isRunning = false) {
+      const p = scale;
+      const runCycle = isRunning ? Math.sin(time * 18) : Math.sin(time * 5) * 0.4;
+      const bob = Math.abs(runCycle) * 1.5;
+
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+      ctx.fillRect(cx - 6 * p, cy + 7 * p, 12 * p, 3 * p);
+
+      ctx.fillStyle = '#111317';
+      ctx.fillRect(cx - 4 * p, cy + (5 + runCycle * 1.4) * p, 3 * p, 3 * p);
+      ctx.fillRect(cx + 1 * p, cy + (5 - runCycle * 1.4) * p, 3 * p, 3 * p);
+
+      ctx.fillStyle = '#090a0d';
+      ctx.fillRect(cx - 6 * p, cy - (6 + bob) * p, 12 * p, 12 * p);
+      if (hero.isHooded) {
+        ctx.fillRect(cx - 4 * p, cy - (8 + bob) * p, 8 * p, 2 * p);
+        ctx.fillRect(cx - 2 * p, cy - (10 + bob) * p, 4 * p, 2 * p);
+      }
+
+      ctx.fillStyle = hero.bodyColor;
+      ctx.fillRect(cx - 5 * p, cy - (5 + bob) * p, 10 * p, 10 * p);
+      if (hero.isHooded) {
+        ctx.fillRect(cx - 3 * p, cy - (7 + bob) * p, 6 * p, 2 * p);
+        ctx.fillRect(cx - 1 * p, cy - (9 + bob) * p, 2 * p, 2 * p);
+      }
+
+      ctx.fillStyle = hero.trimColor;
+      ctx.fillRect(cx - 6 * p, cy - (2 + bob) * p, 2 * p, 5 * p);
+      ctx.fillRect(cx + 4 * p, cy - (2 + bob) * p, 2 * p, 5 * p);
+
+      ctx.fillStyle = '#090a0d';
+      ctx.fillRect(cx - 4 * p, cy - (3 + bob) * p, 8 * p, 2 * p);
+      ctx.fillStyle = hero.eyeColor;
+      ctx.fillRect(cx - 3 * p, cy - (3 + bob) * p, 2 * p, 2 * p);
+      ctx.fillRect(cx + 1 * p, cy - (3 + bob) * p, 2 * p, 2 * p);
+
+      if (hero.id === 'ranger') {
+        const wx = cx - 9 * p;
+        const wy = cy - (1 + bob) * p;
+        ctx.fillStyle = '#92400e';
+        ctx.fillRect(wx, wy - 3 * p, 2 * p, 7 * p);
+        ctx.fillStyle = '#fbbf24';
+        ctx.fillRect(wx - 2 * p, wy, 5 * p, 1 * p);
+      }
+    }
+
+    function drawArmoryIcon(canvas, id) {
+      const ctx = canvas.getContext('2d');
+      ctx.clearRect(0, 0, 40, 40);
+      const p = 2;
+      if (id === 'plate') {
+        ctx.fillStyle = '#090a0d'; ctx.fillRect(5 * p, 4 * p, 10 * p, 12 * p);
+        ctx.fillStyle = '#94a3b8'; ctx.fillRect(6 * p, 5 * p, 8 * p, 10 * p);
+        ctx.fillStyle = '#cbd5e1'; ctx.fillRect(7 * p, 6 * p, 6 * p, 4 * p);
+        ctx.fillStyle = '#090a0d'; ctx.fillRect(8 * p, 4 * p, 4 * p, 2 * p);
+        ctx.fillStyle = '#f59e0b'; ctx.fillRect(9 * p, 8 * p, 2 * p, 2 * p);
+      } else if (id === 'edge') {
+        ctx.fillStyle = '#090a0d'; ctx.fillRect(8 * p, 2 * p, 4 * p, 11 * p);
+        ctx.fillStyle = '#f8fafc'; ctx.fillRect(9 * p, 3 * p, 2 * p, 9 * p);
+        ctx.fillStyle = '#f59e0b'; ctx.fillRect(6 * p, 12 * p, 8 * p, 2 * p);
+        ctx.fillStyle = '#92400e'; ctx.fillRect(9 * p, 14 * p, 2 * p, 4 * p);
+      } else if (id === 'stride') {
+        ctx.fillStyle = '#090a0d'; ctx.fillRect(6 * p, 5 * p, 6 * p, 10 * p); ctx.fillRect(6 * p, 11 * p, 10 * p, 4 * p);
+        ctx.fillStyle = '#b45309'; ctx.fillRect(7 * p, 6 * p, 4 * p, 8 * p); ctx.fillRect(7 * p, 12 * p, 8 * p, 2 * p);
+        ctx.fillStyle = '#fef08a'; ctx.fillRect(4 * p, 7 * p, 3 * p, 2 * p); ctx.fillRect(3 * p, 10 * p, 4 * p, 2 * p);
+      } else if (id === 'satchel') {
+        ctx.fillStyle = '#090a0d'; ctx.fillRect(6 * p, 4 * p, 8 * p, 3 * p); ctx.fillRect(4 * p, 7 * p, 12 * p, 9 * p);
+        ctx.fillStyle = '#a16207'; ctx.fillRect(5 * p, 8 * p, 10 * p, 7 * p);
+        ctx.fillStyle = '#fbbf24'; ctx.fillRect(7 * p, 6 * p, 6 * p, 2 * p); ctx.fillRect(8 * p, 10 * p, 4 * p, 3 * p);
+      }
+    }
+
+    /* =========================================================================
+       5. KHỞI TẠO ROSTER & ARMORY UI
+       ========================================================================= */
+    function initRoster() {
+      const grid = document.getElementById('rosterGrid');
+      grid.innerHTML = '';
+      HEROES.forEach((h, idx) => {
+        const slot = document.createElement('div');
+        slot.className = 'hero-slot' + (idx === state.heroIdx ? ' active' : '');
+        slot.innerHTML = `
+          <span class="hotkey">${idx + 1}</span>
+          <canvas width="28" height="28"></canvas>
+          <span class="slot-name">${h.name.split(' ')[1]}</span>
+        `;
+        const c = slot.querySelector('canvas');
+        drawHeroSprite(c.getContext('2d'), h, 14, 16, 1.5, 0, false);
+
+        slot.addEventListener('click', () => selectHero(idx));
+        grid.appendChild(slot);
+      });
+    }
+
+    function selectHero(idx) {
+      state.heroIdx = idx;
+      state.jumpAnim = 1.0;
+      const h = HEROES[idx];
+
+      document.getElementById('heroName').textContent = h.name;
+      const roleEl = document.getElementById('heroRole');
+      roleEl.textContent = h.role;
+      roleEl.style.color = h.roleColor;
+      roleEl.style.borderColor = h.roleColor;
+
+      document.getElementById('heroWeapon').innerHTML = `&#9876; ${h.weapon}`;
+      document.getElementById('heroWeaponDesc').textContent = h.weaponDesc;
+
+      document.getElementById('hpVal').textContent = h.hp;
+      document.getElementById('hpBar').style.width = Math.min(100, (h.hp / 240) * 100) + '%';
+
+      document.getElementById('dmgVal').textContent = h.dmg;
+      document.getElementById('dmgBar').style.width = Math.min(100, (h.dmg / 32) * 100) + '%';
+
+      document.getElementById('critVal').textContent = h.crit;
+      document.getElementById('spdVal').textContent = h.spd;
+
+      document.querySelectorAll('.hero-slot').forEach((el, i) => {
+        el.classList.toggle('active', i === idx);
+      });
+    }
+
+    function renderArmory() {
+      document.getElementById('armoryGoldVal').textContent = state.gold;
+      document.getElementById('goldDisplay').textContent = state.gold;
+
+      const grid = document.getElementById('armoryGrid');
+      grid.innerHTML = '';
+
+      ARMORY_ITEMS.forEach((item) => {
+        const isMaxed = item.rank >= item.maxRank;
+        const canBuy = !isMaxed && state.gold >= item.cost;
+
+        const card = document.createElement('div');
+        card.className = 'forge-socket-card';
+
+        let pipsHtml = '';
+        for (let i = 0; i < item.maxRank; i++) {
+          pipsHtml += `<div class="pip ${i < item.rank ? 'filled' : ''}"></div>`;
+        }
+
+        card.innerHTML = `
+          <div class="icon-recess">
+            <canvas width="40" height="40"></canvas>
+          </div>
+          <div class="socket-details">
+            <div class="socket-header">
+              <span>${item.name}</span>
+              <span class="rank-txt ${isMaxed ? '' : 'partial'}">${item.rank}/${item.maxRank}</span>
+            </div>
+            <div class="socket-desc">${item.desc}</div>
+            <div class="pips-row">${pipsHtml}</div>
+            <button class="socket-action-btn ${canBuy ? 'can-upgrade' : ''}" ${canBuy ? '' : 'disabled'}>
+              ${isMaxed ? 'MAXED' : `UPGRADE &bull; ${item.cost} &#9679;`}
+            </button>
+          </div>
+        `;
+
+        drawArmoryIcon(card.querySelector('canvas'), item.id);
+
+        const btn = card.querySelector('button');
+        if (canBuy) {
+          btn.addEventListener('click', () => {
+            state.gold -= item.cost;
+            item.rank++;
+            renderArmory();
+          });
+        }
+
+        grid.appendChild(card);
+      });
+    }
+
+    /* =========================================================================
+       6. CANVAS NỀN CHÍNH (STAGE + LOGO ĐỘNG SÁNG + ĐUỐC + TÀN LỬA)
+       ========================================================================= */
+    const stageCanvas = document.getElementById('stageCanvas');
+    const sCtx = stageCanvas.getContext('2d');
+    let sw = 0, sh = 0;
+
+    const bgEmbers = Array.from({ length: 42 }, () => ({
+      x: Math.random() * 1920,
+      y: Math.random() * 1080,
+      s: Math.random() < 0.6 ? 2 : 3,
+      vy: 16 + Math.random() * 24,
+      phase: Math.random() * Math.PI * 2
+    }));
+
+    function resizeStage() {
+      sw = stageCanvas.width = window.innerWidth;
+      sh = stageCanvas.height = window.innerHeight;
+    }
+    window.addEventListener('resize', resizeStage);
+    resizeStage();
+
+    function drawStage(ts) {
+      const time = ts / 1000;
+      const arena = ARENAS[state.arenaKey];
+      const hero = HEROES[state.heroIdx];
+
+      sCtx.save();
+
+      // Rung nhẹ màn hình khi nổ logo
+      if (state.screenShake > 0) {
+        const dx = (Math.random() - 0.5) * state.screenShake;
+        const dy = (Math.random() - 0.5) * state.screenShake;
+        sCtx.translate(dx, dy);
+        state.screenShake = Math.max(0, state.screenShake - 0.5);
+      }
+      if (state.logoBurst > 0) {
+        state.logoBurst = Math.max(0, state.logoBurst - 0.025);
+      }
+
+      // 1. Gạch nền Dungeon
+      const tile = 56;
+      for (let y = 0; y < sh + tile; y += tile) {
+        for (let x = 0; x < sw + tile; x += tile) {
+          const r = Math.floor(y / tile);
+          const c = Math.floor(x / tile);
+          sCtx.fillStyle = (r + c) % 2 === 0 ? arena.tile1 : arena.tile2;
+          sCtx.fillRect(x, y, tile, tile);
+          sCtx.strokeStyle = arena.grid;
+          sCtx.lineWidth = 2;
+          sCtx.strokeRect(x + 1, y + 1, tile - 2, tile - 2);
+
+          if ((r * 29 + c * 13) % 17 === 3) {
+            sCtx.fillStyle = arena.moss;
+            sCtx.fillRect(x + 12, y + 16, 12, 4);
+          }
+        }
+      }
+
+      // 2. Bệ đá trung tâm (Stone Dais) nơi nhân vật đứng
+      const cx = sw * 0.5;
+      const cy = sh * 0.46;
+      sCtx.fillStyle = '#14171d';
+      sCtx.fillRect(cx - 74, cy - 34, 148, 76);
+      sCtx.strokeStyle = '#2d3340';
+      sCtx.lineWidth = 2;
+      sCtx.strokeRect(cx - 74, cy - 34, 148, 76);
+
+      // 3. 4 Ngọn đuốc góc bệ đá
+      const torchOffsets = [[-96, -54], [96, -54], [-96, 54], [96, 54]];
+      torchOffsets.forEach(([ox, oy]) => {
+        const tx = cx + ox;
+        const ty = cy + oy;
+        sCtx.fillStyle = '#090a0d';
+        sCtx.fillRect(tx - 10, ty - 4, 20, 16);
+        sCtx.fillStyle = '#475569';
+        sCtx.fillRect(tx - 8, ty - 2, 16, 12);
+
+        const flk = Math.sin(time * 15 + tx) * 2;
+        sCtx.fillStyle = '#f97316';
+        sCtx.fillRect(tx - 5, ty - 14 + flk, 10, 10);
+        sCtx.fillStyle = '#fef08a';
+        sCtx.fillRect(tx - 3, ty - 11 + flk, 6, 7);
+
+        const g = sCtx.createRadialGradient(tx, ty - 8, 2, tx, ty - 8, 95);
+        g.addColorStop(0, 'rgba(245, 158, 11, 0.25)');
+        g.addColorStop(1, 'rgba(245, 158, 11, 0)');
+        sCtx.fillStyle = g;
+        sCtx.beginPath();
+        sCtx.arc(tx, ty - 8, 95, 0, Math.PI * 2);
+        sCtx.fill();
+      });
+
+      // 4. Vignette tối 4 góc làm nổi bật vỏ bọc UI
+      const vig = sCtx.createRadialGradient(cx, cy, Math.min(sw, sh) * 0.14, cx, cy, Math.max(sw, sh) * 0.68);
+      vig.addColorStop(0, 'rgba(0,0,0,0)');
+      vig.addColorStop(0.55, 'rgba(7, 8, 11, 0.5)');
+      vig.addColorStop(1, 'rgba(4, 5, 7, 0.92)');
+      sCtx.fillStyle = vig;
+      sCtx.fillRect(0, 0, sw, sh);
+
+      // 5. Nhân vật chính đứng giữa bệ đá
+      if (state.jumpAnim > 0) state.jumpAnim = Math.max(0, state.jumpAnim - 0.05);
+      const jumpY = Math.sin(state.jumpAnim * Math.PI) * 22;
+      drawHeroSprite(sCtx, hero, cx, cy - jumpY, 3.3, time, false);
+
+      // 6. Vẽ Logo ASHVIGIL sáng rực & chuyển động ở phía trên
+      drawAnimatedLogo(sCtx, cx, 44, time);
+
+      // 7. Cập nhật & vẽ các hạt lửa bay từ Logo
+      for (let i = logoParticles.length - 1; i >= 0; i--) {
+        const p = logoParticles[i];
+        p.x += p.vx * 0.016;
+        p.y += p.vy * 0.016;
+        p.vy -= 18 * 0.016; // Bay bổng lên
+        p.life -= p.decay;
+        if (p.life <= 0) {
+          logoParticles.splice(i, 1);
+          continue;
+        }
+        sCtx.globalAlpha = Math.max(0, p.life);
+        sCtx.fillStyle = p.color;
+        sCtx.fillRect(Math.round(p.x), Math.round(p.y), p.size, p.size);
+      }
+      sCtx.globalAlpha = 1;
+
+      // 8. Tàn lửa nền bay nhẹ
+      bgEmbers.forEach((e) => {
+        e.y -= e.vy * 0.016;
+        e.x += Math.sin(time * 1.5 + e.phase) * 0.3;
+        if (e.y < -10) { e.y = sh + 10; e.x = Math.random() * sw; }
+        sCtx.fillStyle = '#fbbf24';
+        sCtx.globalAlpha = 0.35 + 0.35 * Math.sin(time * 4 + e.phase);
+        sCtx.fillRect(Math.round(e.x), Math.round(e.y), e.s, e.s);
+      });
+      sCtx.globalAlpha = 1;
+
+      sCtx.restore();
+      requestAnimationFrame(drawStage);
+    }
+
+    /* =========================================================================
+       7. MÀN HÌNH LOADING CHUYỂN CẢNH (SẬP CỔNG SẮT + THANH KIẾM LỬA CHẠY 0->100%)
+       ========================================================================= */
+    const loadCanvas = document.getElementById('loadingCanvas');
+    const lCtx = loadCanvas.getContext('2d');
+    const returnBtn = document.getElementById('returnMenuOverlayBtn');
+
+    let loadingActive = false;
+    let loadProgress = 0;
+    let gateClose = 0;
+    let activeTip = SURVIVAL_TIPS[0];
+
+    function triggerLoadingScreen() {
+      if (loadingActive) return;
+      loadingActive = true;
+      loadProgress = 0;
+      gateClose = 0;
+      activeTip = SURVIVAL_TIPS[Math.floor(Math.random() * SURVIVAL_TIPS.length)];
+
+      loadCanvas.width = window.innerWidth;
+      loadCanvas.height = window.innerHeight;
+      loadCanvas.style.display = 'block';
+      returnBtn.style.display = 'none';
+
+      requestAnimationFrame(renderLoadingLoop);
+    }
+
+    function renderLoadingLoop(ts) {
+      if (!loadingActive) return;
+      const time = ts / 1000;
+      const w = loadCanvas.width = window.innerWidth;
+      const h = loadCanvas.height = window.innerHeight;
+
+      const hero = HEROES[state.heroIdx];
+      const arena = ARENAS[state.arenaKey];
+
+      if (gateClose < 1) {
+        gateClose = Math.min(1, gateClose + 0.055);
+      } else {
+        loadProgress = Math.min(1, loadProgress + 0.0085);
+        if (loadProgress >= 1) {
+          returnBtn.style.display = 'block';
+        }
+      }
+
+      lCtx.clearRect(0, 0, w, h);
+
+      lCtx.fillStyle = '#090a0d';
+      lCtx.fillRect(0, 0, w, h);
+
+      // Song sắt cổng ngục
+      const barSpacing = 64;
+      lCtx.fillStyle = '#171a21';
+      for (let x = 0; x < w; x += barSpacing) {
+        lCtx.fillRect(x + 26, 0, 12, h);
+        lCtx.fillStyle = '#282d38';
+        lCtx.fillRect(x + 28, 0, 4, h);
+        lCtx.fillStyle = '#171a21';
+      }
+
+      const vig = lCtx.createRadialGradient(w * 0.5, h * 0.5, 80, w * 0.5, h * 0.5, Math.max(w, h) * 0.65);
+      vig.addColorStop(0, 'rgba(9, 10, 13, 0.35)');
+      vig.addColorStop(1, 'rgba(5, 6, 8, 0.96)');
+      lCtx.fillStyle = vig;
+      lCtx.fillRect(0, 0, w, h);
+
+      // Bảng tiêu đề Map ở phía trên
+      const bannerW = Math.min(520, w * 0.88);
+      const bx = (w - bannerW) / 2;
+      const by = h * 0.16;
+
+      lCtx.fillStyle = '#121419';
+      lCtx.fillRect(bx, by, bannerW, 74);
+      lCtx.strokeStyle = '#d99b26';
+      lCtx.lineWidth = 2;
+      lCtx.strokeRect(bx, by, bannerW, 74);
+
+      lCtx.fillStyle = '#ffcb57';
+      lCtx.font = 'bold 18px "Press Start 2P", monospace';
+      lCtx.textAlign = 'center';
+      lCtx.fillText(`${arena.name.toUpperCase()} — NIGHT 1`, w * 0.5, by + 34);
+
+      lCtx.fillStyle = '#cbd5e1';
+      lCtx.font = '12px "Silkscreen", monospace';
+      lCtx.fillText(arena.warning, w * 0.5, by + 58);
+
+      // Con đường đá cuội trôi ngược
+      const groundY = h * 0.56;
+      const roadW = Math.min(460, w * 0.85);
+      const roadX = (w - roadW) / 2;
+
+      lCtx.fillStyle = '#15181f';
+      lCtx.fillRect(roadX, groundY + 24, roadW, 18);
+      lCtx.strokeStyle = '#2d3340';
+      lCtx.strokeRect(roadX, groundY + 24, roadW, 18);
+
+      const scrollOffset = (time * 220) % 44;
+      lCtx.fillStyle = '#2e3442';
+      for (let rx = roadX + 44 - scrollOffset; rx < roadX + roadW - 16; rx += 44) {
+        lCtx.fillRect(rx, groundY + 29, 22, 6);
+      }
+
+      drawHeroSprite(lCtx, hero, w * 0.5, groundY, 3.6, time, true);
+
+      // Thanh tiến trình rèn lửa
+      const barW = Math.min(460, w * 0.84);
+      const barH = 18;
+      const barX = (w - barW) / 2;
+      const barY = h * 0.70;
+
+      lCtx.fillStyle = '#0d0f13';
+      lCtx.fillRect(barX - 4, barY - 4, barW + 8, barH + 8);
+      lCtx.strokeStyle = '#475569';
+      lCtx.lineWidth = 2;
+      lCtx.strokeRect(barX - 4, barY - 4, barW + 8, barH + 8);
+
+      const fillW = Math.floor(barW * loadProgress);
+      const barGrad = lCtx.createLinearGradient(barX, barY, barX + barW, barY);
+      barGrad.addColorStop(0, '#b45309');
+      barGrad.addColorStop(0.6, '#f59e0b');
+      barGrad.addColorStop(1, '#fef08a');
+      lCtx.fillStyle = barGrad;
+      lCtx.fillRect(barX, barY, fillW, barH);
+
+      if (loadProgress > 0 && loadProgress < 1) {
+        const sparkX = barX + fillW;
+        lCtx.fillStyle = '#ffffff';
+        lCtx.fillRect(sparkX - 3, barY - 4, 6, barH + 8);
+        for (let i = 0; i < 5; i++) {
+          const sx = sparkX - Math.random() * 18;
+          const sy = barY + Math.random() * barH + (Math.random() - 0.5) * 18;
+          lCtx.fillStyle = i % 2 === 0 ? '#fde047' : '#f97316';
+          lCtx.fillRect(sx, sy, 3, 3);
+        }
+      }
+
+      const pct = Math.floor(loadProgress * 100);
+      lCtx.fillStyle = '#f8fafc';
+      lCtx.font = 'bold 12px "Silkscreen", monospace';
+      lCtx.fillText(
+        pct < 100 ? `FORGING ARENA... ${pct}%` : 'ARENA READY — CLICK RETURN TO PREVIEW AGAIN',
+        w * 0.5,
+        barY - 14
+      );
+
+      lCtx.fillStyle = '#94a3b8';
+      lCtx.font = '11px "Silkscreen", monospace';
+      lCtx.fillText(activeTip, w * 0.5, barY + 46);
+
+      if (gateClose < 1) {
+        const halfH = h * 0.5;
+        const offset = (1 - gateClose) * halfH;
+        lCtx.fillStyle = '#090a0d';
+        lCtx.fillRect(0, -offset, w, halfH);
+        lCtx.fillRect(0, halfH + offset, w, halfH);
+      }
+
+      requestAnimationFrame(renderLoadingLoop);
+    }
+
+    returnBtn.addEventListener('click', () => {
+      loadingActive = false;
+      loadCanvas.style.display = 'none';
+      returnBtn.style.display = 'none';
+    });
+
+    /* =========================================================================
+       8. GẮN SỰ KIỆN TƯƠNG TÁC
+       ========================================================================= */
+    document.getElementById('logoHitbox').addEventListener('click', triggerLogoBurst);
+    document.getElementById('burstLogoBtn').addEventListener('click', triggerLogoBurst);
+
+    document.querySelectorAll('.arena-card').forEach((card) => {
+      card.addEventListener('click', () => {
+        document.querySelectorAll('.arena-card').forEach((c) => c.classList.remove('active'));
+        card.classList.add('active');
+        const key = card.dataset.arena;
+        state.arenaKey = key;
+        document.getElementById('topArenaName').textContent = ARENAS[key].name;
+        document.getElementById('topArenaDot').style.background = ARENAS[key].dot;
+        document.getElementById('arenaModifierTag').textContent = ARENAS[key].mod;
+      });
+    });
+
+    document.querySelectorAll('.mode-tab').forEach((tab) => {
+      tab.addEventListener('click', () => {
+        document.querySelectorAll('.mode-tab').forEach((t) => t.classList.remove('active'));
+        tab.classList.add('active');
+        state.mode = tab.dataset.mode;
+      });
+    });
+
+    const armoryModal = document.getElementById('armoryModal');
+    document.getElementById('armoryBtn').addEventListener('click', () => {
+      renderArmory();
+      armoryModal.classList.add('open');
+    });
+    document.getElementById('closeArmoryX').addEventListener('click', () => armoryModal.classList.remove('open'));
+    document.getElementById('closeArmoryBtn').addEventListener('click', () => armoryModal.classList.remove('open'));
+    armoryModal.addEventListener('click', (e) => {
+      if (e.target === armoryModal) armoryModal.classList.remove('open');
+    });
+
+    document.getElementById('startBtn').addEventListener('click', triggerLoadingScreen);
+    document.getElementById('previewLoadingBtn').addEventListener('click', triggerLoadingScreen);
+
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        armoryModal.classList.remove('open');
+        if (loadingActive && loadProgress >= 1) {
+          loadingActive = false;
+          loadCanvas.style.display = 'none';
+          returnBtn.style.display = 'none';
+        }
+      } else if (e.key === 'Enter' && !armoryModal.classList.contains('open')) {
+        triggerLoadingScreen();
+      } else if (['1', '2', '3', '4', '5'].includes(e.key)) {
+        selectHero(parseInt(e.key, 10) - 1);
+      }
+    });
+
+    window.onload = function () {
+      initRoster();
+      selectHero(0);
+      // Kích hoạt một đợt bùng sáng nhẹ lúc mới mở trang để gây ấn tượng ngay
+      setTimeout(triggerLogoBurst, 250);
+      requestAnimationFrame(drawStage);
+    };
+  </script>
+</body>
+</html>
