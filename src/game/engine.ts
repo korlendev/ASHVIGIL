@@ -1141,6 +1141,7 @@ export class PixelSwarmEngine {
     difficulty?: DifficultyId;
     metaUpgrades?: MetaUpgrades;
     fromAutostart?: boolean;
+    previewBoss?: BossVariant;
   }): void {
     if (params?.heroId) this.heroId = params.heroId;
     if (params?.mapId) this.mapId = params.mapId;
@@ -1252,6 +1253,11 @@ export class PixelSwarmEngine {
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2 + 0.35;
       this.spawnEnemy('slime', Math.cos(a) * 380, Math.sin(a) * 380, false);
+    }
+
+    if (params?.previewBoss) {
+      this.spawnEnemy(params.previewBoss, 360, -80, false);
+      this.bossSpawned = true;
     }
 
     this.setState('playing');
@@ -4091,32 +4097,42 @@ export class PixelSwarmEngine {
     // Additive glowing eyes drawn AFTER darkness so monsters lurk visibly in shadow!
     const halfViewW = this.width * 0.5 + 120;
     const halfViewH = this.height * 0.5 + 120;
+    const ambEyeScale = Math.min(1, 0.45 + ambAlpha * 1.15);
+    const lightCount = lights.length;
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     if (overrideEyeList) {
-      for (const e of overrideEyeList) {
-        const spec = EYE_GLOW_SPECS[e.name];
-        if (!spec) continue;
+      for (let i = 0; i < overrideEyeList.length; i++) {
+        const e = overrideEyeList[i];
+        if (!EYE_GLOW_SPECS[e.name]) continue;
         let lit = 0;
-        for (const l of lights) {
-          const d = Math.hypot(e.x - l.x, e.y - l.y);
-          lit = Math.max(lit, 1 - d / (l.radius * 0.9));
+        for (let li = 0; li < lightCount; li++) {
+          const l = lights[li];
+          const dx = e.x - l.x;
+          const dy = e.y - l.y;
+          const maxR = l.radius * 0.9;
+          const dSq = dx * dx + dy * dy;
+          if (dSq < maxR * maxR) {
+            const ratio = 1 - Math.sqrt(dSq) / maxR;
+            if (ratio > lit) lit = ratio;
+          }
         }
         const blink = Math.sin(nowSec * 1.7 + e.x) > 0.97 ? 0.18 : 1;
-        const eyeAlpha = (0.35 + 0.65 * (1 - Math.max(0, Math.min(1, lit)))) * blink;
+        const eyeAlpha = (0.35 + 0.65 * (1 - lit)) * blink;
         const eyeRes = getEyeGlowCanvas(e.name, e.scale);
         const bodySprite = getSprite(e.name, e.scale);
         if (eyeRes) {
-          ctx.globalAlpha = Math.min(1, eyeAlpha);
+          ctx.globalAlpha = eyeAlpha > 1 ? 1 : eyeAlpha;
           ctx.drawImage(
             eyeRes.canvas,
-            Math.round(e.x - bodySprite.width / 2 - eyeRes.pad),
-            Math.round(e.y - bodySprite.height / 2 - eyeRes.pad)
+            Math.round(e.x - bodySprite.width * 0.5 - eyeRes.pad),
+            Math.round(e.y - bodySprite.height * 0.5 - eyeRes.pad)
           );
         }
       }
     } else {
-      for (const e of this.enemies) {
+      for (let i = 0; i < this.enemies.length; i++) {
+        const e = this.enemies[i];
         if (e.koTimer > 0) continue;
         if (Math.abs(e.x - camX) > halfViewW || Math.abs(e.y - camY) > halfViewH) continue;
         const spriteName = this.getEnemySpriteName(e);
@@ -4126,14 +4142,25 @@ export class PixelSwarmEngine {
         if (!eyeRes) continue;
 
         let lit = 0;
-        for (const l of lights) {
-          const d = Math.hypot(e.x - l.x, e.y - l.y);
-          lit = Math.max(lit, 1 - d / (l.radius * 0.9));
+        for (let li = 0; li < lightCount; li++) {
+          const l = lights[li];
+          const dx = e.x - l.x;
+          const dy = e.y - l.y;
+          const maxR = l.radius * 0.9;
+          const dSq = dx * dx + dy * dy;
+          if (dSq < maxR * maxR) {
+            const ratio = 1 - Math.sqrt(dSq) / maxR;
+            if (ratio > lit) lit = ratio;
+          }
         }
         const blink = Math.sin(nowSec * 1.7 + e.x) > 0.97 ? 0.16 : 1;
-        const alpha = (0.32 + 0.68 * (1 - Math.max(0, Math.min(1, lit)))) * blink * Math.min(1, 0.45 + ambAlpha * 1.15);
+        const alpha = Math.min(1, (0.32 + 0.68 * (1 - lit)) * blink * ambEyeScale);
         const bodySprite = getSprite(spriteName, scale);
         const hop = Math.abs(Math.sin(e.stridePhase)) * (e.kind === 'slime' ? 4 : 2);
+        const drawX = Math.round(e.x);
+        const drawY = Math.round(e.y - hop);
+        const offsetX = Math.round(-bodySprite.width * 0.5 - eyeRes.pad);
+        const offsetY = Math.round(-bodySprite.height * 0.5 - eyeRes.pad);
         const shouldFlip =
           (e.kind === 'wasp' ||
             e.kind === 'cultist' ||
@@ -4147,16 +4174,16 @@ export class PixelSwarmEngine {
             e.kind === 'spider') &&
           e.aimX < 0;
 
-        ctx.save();
-        ctx.translate(Math.round(e.x), Math.round(e.y - hop));
-        if (shouldFlip) ctx.scale(-1, 1);
-        ctx.globalAlpha = Math.min(1, alpha);
-        ctx.drawImage(
-          eyeRes.canvas,
-          Math.round(-bodySprite.width / 2 - eyeRes.pad),
-          Math.round(-bodySprite.height / 2 - eyeRes.pad)
-        );
-        ctx.restore();
+        ctx.globalAlpha = alpha;
+        if (shouldFlip) {
+          ctx.save();
+          ctx.translate(drawX, drawY);
+          ctx.scale(-1, 1);
+          ctx.drawImage(eyeRes.canvas, offsetX, offsetY);
+          ctx.restore();
+        } else {
+          ctx.drawImage(eyeRes.canvas, drawX + offsetX, drawY + offsetY);
+        }
       }
     }
     ctx.restore();
@@ -4745,32 +4772,27 @@ export class PixelSwarmEngine {
   }
 
   private drawEnemy(ctx: CanvasRenderingContext2D, e: EnemyEntity, nowSec: number): void {
-    ctx.save();
     const isWindup = e.aiState === 'windup';
     const isDash = e.aiState === 'dash';
     const hop =
       e.koTimer > 0
         ? 0
         : Math.abs(Math.sin(e.stridePhase)) * (e.kind === 'slime' ? 4.5 : e.kind === 'bat' ? 3 : 2.2);
-    ctx.translate(Math.round(e.x), Math.round(e.y - hop));
-
-    if (e.koTimer > 0) {
-      const ratio = Math.max(0, e.koTimer / 0.24);
-      ctx.globalAlpha = ratio;
-      ctx.scale(1.22 - ratio * 0.22, ratio * 0.85);
-    }
+    const cx = Math.round(e.x);
+    const cy = Math.round(e.y - hop);
 
     const r = e.radius;
+    const shadowY = cy + r + hop - 2;
     ctx.fillStyle = 'rgba(0,0,0,0.44)';
     ctx.beginPath();
-    ctx.ellipse(0, r + hop - 2, r * 0.92, r * 0.36, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx, shadowY, r * 0.92, r * 0.36, 0, 0, Math.PI * 2);
     ctx.fill();
 
     if (e.isElite && e.koTimer === 0) {
       ctx.strokeStyle = 'rgba(242, 207, 126, 0.92)';
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.ellipse(0, r + hop - 2, r * 1.38, r * 0.56, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx, shadowY, r * 1.38, r * 0.56, 0, 0, Math.PI * 2);
       ctx.stroke();
     }
 
@@ -4778,42 +4800,25 @@ export class PixelSwarmEngine {
       ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.ellipse(0, r + hop - 2, r * 1.44, r * 0.6, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx, shadowY, r * 1.44, r * 0.6, 0, 0, Math.PI * 2);
       ctx.stroke();
     }
 
+    const dxP = this.px - e.x;
+    const dyP = this.py - e.y;
     const flash =
       e.hitFlashTimer > 0 ||
-      (e.kind === 'bomber' && Math.hypot(this.px - e.x, this.py - e.y) < 95 && Math.floor(nowSec * 14) % 2 === 0);
+      (e.kind === 'bomber' && dxP * dxP + dyP * dyP < 9025 && Math.floor(nowSec * 14) % 2 === 0);
     const facingRight = e.aimX >= 0;
 
     const spriteName = this.getEnemySpriteName(e);
     const scale = isBossKind(e.kind) ? 5 : e.kind === 'golem' || e.kind === 'shieldman' ? 4 : 3;
     const sprite = flash ? getWhiteSprite(spriteName, scale) : getSprite(spriteName, scale);
+    const halfSprW = Math.round(sprite.width * 0.5);
+    const halfSprH = Math.round(sprite.height * 0.5);
 
-    ctx.save();
-    if (e.kind === 'wraith' && !flash) {
-      ctx.globalAlpha = 0.78;
-    }
     const stride = Math.sin(e.stridePhase * 1.35);
     const strideLift = Math.max(0, Math.cos(e.stridePhase * 1.35));
-
-    // Procedural articulated tilt & wing/limb motion synchronized with enemy archetype
-    if (e.koTimer === 0) {
-      if (isDash) {
-        ctx.rotate((facingRight ? 1 : -1) * 0.22);
-        ctx.scale(1.12, 0.92);
-      } else if (isWindup) {
-        const shiver = Math.sin(nowSec * 36) * 0.08;
-        ctx.rotate(shiver);
-        ctx.scale(0.95, 1.07);
-      } else if (e.kind === 'skeleton' || e.kind === 'shieldman' || e.kind === 'golem' || e.kind === 'bomber') {
-        ctx.rotate(stride * (e.kind === 'golem' ? 0.06 : 0.09));
-      } else if (e.kind === 'spider' || e.kind === 'wasp' || e.kind === 'bat') {
-        ctx.rotate(Math.sin(nowSec * 12 + e.id) * 0.08);
-      }
-    }
-
     const flipX =
       (e.kind === 'wasp' ||
         e.kind === 'cultist' ||
@@ -4827,6 +4832,31 @@ export class PixelSwarmEngine {
         e.kind === 'spider' ||
         isBossKind(e.kind)) &&
       !facingRight;
+
+    ctx.save();
+    ctx.translate(cx, cy);
+
+    if (e.koTimer > 0) {
+      const ratio = Math.max(0, e.koTimer / 0.24);
+      ctx.globalAlpha = ratio;
+      ctx.scale(1.22 - ratio * 0.22, ratio * 0.85);
+    } else {
+      if (e.kind === 'wraith' && !flash) {
+        ctx.globalAlpha = 0.78;
+      }
+      if (isDash) {
+        ctx.rotate((facingRight ? 1 : -1) * 0.22);
+        ctx.scale(1.12, 0.92);
+      } else if (isWindup) {
+        ctx.rotate(Math.sin(nowSec * 36) * 0.08);
+        ctx.scale(0.95, 1.07);
+      } else if (e.kind === 'skeleton' || e.kind === 'shieldman' || e.kind === 'golem' || e.kind === 'bomber') {
+        ctx.rotate(stride * (e.kind === 'golem' ? 0.06 : 0.09));
+      } else if (e.kind === 'spider' || e.kind === 'wasp' || e.kind === 'bat') {
+        ctx.rotate(Math.sin(nowSec * 12 + e.id) * 0.08);
+      }
+    }
+
     if (flipX) {
       ctx.scale(-1, 1);
     } else if (e.kind === 'slime') {
@@ -4834,14 +4864,14 @@ export class PixelSwarmEngine {
       ctx.scale(1 + sq, 1 - sq * 0.75);
     }
 
-    // Articulated back-wings / spider legs / boss cloak tendrils
+    // Articulated back-wings / spider legs / marching feet
     if (e.koTimer === 0) {
       if (e.kind === 'bat' || e.kind === 'wasp') {
         const wingBeat = Math.sin(nowSec * 24 + e.id) * 0.55;
-        ctx.fillStyle = '#0c0d0b';
         ctx.save();
         ctx.translate(-5, -3);
         ctx.rotate(-0.4 + wingBeat);
+        ctx.fillStyle = '#0c0d0b';
         ctx.fillRect(-10, -3, 10, 5);
         ctx.fillStyle = e.kind === 'wasp' ? '#d9a441' : '#5f4b78';
         ctx.fillRect(-9, -2, 8, 3);
@@ -4849,18 +4879,25 @@ export class PixelSwarmEngine {
       } else if (e.kind === 'spider') {
         ctx.strokeStyle = '#18141e';
         ctx.lineWidth = 2.5;
+        ctx.beginPath();
         for (let leg = -1; leg <= 1; leg++) {
           const swing = Math.sin(e.stridePhase * 2 + leg * 1.6) * 4;
-          ctx.beginPath();
           ctx.moveTo(leg * 4, 2);
           ctx.lineTo(leg * 9 - 4, 10 + swing);
-          ctx.stroke();
         }
+        ctx.stroke();
       } else if (e.kind === 'skeleton' || e.kind === 'shieldman' || e.kind === 'golem' || e.kind === 'bomber' || isBossKind(e.kind)) {
         const footSpread = isBossKind(e.kind) ? 9 : e.kind === 'golem' ? 7 : 5;
         const stepAmp = isBossKind(e.kind) ? 6 : 4;
-        const footY = Math.round(sprite.height / 2 - 4);
-        const footColor =
+        const footY = halfSprH - 4;
+        const lx = Math.round(-footSpread + stride * stepAmp - 3);
+        const ly = Math.round(footY - strideLift * 3);
+        const rx = Math.round(footSpread - stride * stepAmp - 3);
+        const ry = Math.round(footY - (1 - strideLift) * 3);
+        ctx.fillStyle = '#0c0d0b';
+        ctx.fillRect(lx, ly, 6, 5);
+        ctx.fillRect(rx, ry, 6, 5);
+        ctx.fillStyle =
           e.kind === 'skeleton'
             ? '#cbd5e1'
             : e.kind === 'golem'
@@ -4868,48 +4905,22 @@ export class PixelSwarmEngine {
               : isBossKind(e.kind)
                 ? '#7f1d1d'
                 : '#3f3f46';
-        ctx.fillStyle = '#0c0d0b';
-        ctx.fillRect(
-          Math.round(-footSpread + stride * stepAmp - 3),
-          Math.round(footY - strideLift * 3),
-          6,
-          5
-        );
-        ctx.fillRect(
-          Math.round(footSpread - stride * stepAmp - 3),
-          Math.round(footY - (1 - strideLift) * 3),
-          6,
-          5
-        );
-        ctx.fillStyle = footColor;
-        ctx.fillRect(
-          Math.round(-footSpread + stride * stepAmp - 2),
-          Math.round(footY - strideLift * 3 + 1),
-          4,
-          3
-        );
-        ctx.fillRect(
-          Math.round(footSpread - stride * stepAmp - 2),
-          Math.round(footY - (1 - strideLift) * 3 + 1),
-          4,
-          3
-        );
+        ctx.fillRect(lx + 1, ly + 1, 4, 3);
+        ctx.fillRect(rx + 1, ry + 1, 4, 3);
       }
     }
 
-    ctx.drawImage(sprite, Math.round(-sprite.width / 2), Math.round(-sprite.height / 2));
+    ctx.drawImage(sprite, -halfSprW, -halfSprH);
 
-    // Articulated front weapon / casting staff / shield arm
+    // Articulated front weapon / casting staff
     if (e.koTimer === 0) {
       if (e.kind === 'skeleton') {
-        ctx.save();
         ctx.translate(9, 0);
         ctx.rotate(isWindup ? -0.9 : stride * 0.55);
         ctx.fillStyle = '#0c0d0b';
         ctx.fillRect(0, -10, 4, 12);
         ctx.fillStyle = '#e2e8f0';
         ctx.fillRect(1, -9, 2, 10);
-        ctx.restore();
       } else if (e.kind === 'cultist' || e.kind === 'mender' || e.kind === 'overlord') {
         const raise = isWindup ? -5 : Math.sin(nowSec * 5 + e.id) * 2;
         ctx.fillStyle = '#5c4028';
@@ -4919,14 +4930,12 @@ export class PixelSwarmEngine {
         ctx.fillRect(9, Math.round(-11 + raise), 5, 5);
       } else if (e.kind === 'crimsonBoss' || e.kind === 'boss') {
         const swing = isWindup ? -1.05 : isDash ? 0.8 : stride * 0.38;
-        ctx.save();
         ctx.translate(16, -2);
         ctx.rotate(swing);
         ctx.fillStyle = '#0c0d0b';
         ctx.fillRect(-1, -22, 6, 24);
         ctx.fillStyle = e.kind === 'boss' ? '#f2cf7e' : '#ef4444';
         ctx.fillRect(0, -20, 4, 20);
-        ctx.restore();
       }
     }
 
@@ -4936,46 +4945,45 @@ export class PixelSwarmEngine {
       const star = getSprite('star', 2);
       ctx.drawImage(
         star,
-        Math.round(-star.width / 2),
-        Math.round(-sprite.height / 2 - 18 + Math.sin(nowSec * 4) * 2)
+        Math.round(cx - star.width * 0.5),
+        Math.round(cy - halfSprH - 18 + Math.sin(nowSec * 4) * 2)
       );
     }
 
     if (e.koTimer === 0 && (e.frostTimer > 0 || e.burnTimer > 0)) {
-      const statusName: SpriteName = e.burnTimer > 0 ? 'burn' : 'frost';
-      const statusSprite = getSprite(statusName, 2);
+      const statusSprite = getSprite(e.burnTimer > 0 ? 'burn' : 'frost', 2);
       ctx.drawImage(
         statusSprite,
-        Math.round(-statusSprite.width / 2),
-        Math.round(-sprite.height / 2 - (e.isElite ? 30 : 18))
+        Math.round(cx - statusSprite.width * 0.5),
+        Math.round(cy - halfSprH - (e.isElite ? 30 : 18))
       );
     }
 
-    if (e.koTimer === 0 && e.kind === 'wasp' && e.aiState === 'windup') {
+    if (e.koTimer === 0 && e.kind === 'wasp' && isWindup) {
       ctx.font = '700 16px "Chakra Petch", sans-serif';
       ctx.textAlign = 'center';
       ctx.lineWidth = 3;
       ctx.strokeStyle = '#0c0d0b';
-      ctx.strokeText('!', 0, -r - 12);
+      ctx.strokeText('!', cx, cy - r - 12);
       ctx.fillStyle = '#ff5a4a';
-      ctx.fillText('!', 0, -r - 12);
+      ctx.fillText('!', cx, cy - r - 12);
     }
 
     if (e.koTimer === 0 && (e.hp < e.maxHp || e.shield > 0) && !isBossKind(e.kind)) {
       const bw = Math.max(26, r * 2);
-      const by = Math.round(-sprite.height / 2 - 7);
+      const bx = Math.round(cx - bw * 0.5);
+      const by = cy - halfSprH - 7;
       ctx.fillStyle = '#0c0d0b';
-      ctx.fillRect(-bw / 2 - 1, by - 1, bw + 2, e.shield > 0 ? 7 : 5);
+      ctx.fillRect(bx - 1, by - 1, bw + 2, e.shield > 0 ? 7 : 5);
       ctx.fillStyle = '#3a1010';
-      ctx.fillRect(-bw / 2, by, bw, 3);
+      ctx.fillRect(bx, by, bw, 3);
       ctx.fillStyle = '#c43d3d';
-      ctx.fillRect(-bw / 2, by, Math.max(2, Math.round(bw * (e.hp / e.maxHp))), 3);
+      ctx.fillRect(bx, by, Math.max(2, Math.round(bw * (e.hp / e.maxHp))), 3);
       if (e.shield > 0 && e.maxShield > 0) {
         ctx.fillStyle = '#38bdf8';
-        ctx.fillRect(-bw / 2, by + 3, Math.max(2, Math.round(bw * (e.shield / e.maxShield))), 2);
+        ctx.fillRect(bx, by + 3, Math.max(2, Math.round(bw * (e.shield / e.maxShield))), 2);
       }
     }
-    ctx.restore();
   }
 
   private renderPlayer(ctx: CanvasRenderingContext2D): void {

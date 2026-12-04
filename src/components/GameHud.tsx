@@ -8,18 +8,16 @@ import type {
   Language,
   MapId,
   MinimapSnapshot,
-  TouchControlMode,
 } from '../game/types';
+import { useViewportProfile } from '../game/viewport';
+import { BossHealthBar } from './BossHealthBar';
 import { PixelSprite } from './PixelSprite';
 
 interface GameHudProps {
   language: Language;
   hud: HudSnapshot;
-  muted: boolean;
-  touchControlMode: TouchControlMode;
-  onToggleMute: () => void;
+  showTouchControls: boolean;
   onPause: () => void;
-  onRestart: () => void;
   onTouchMove: (dx: number, dy: number) => void;
   onTouchDash: () => void;
   onTouchSprint: (held: boolean) => void;
@@ -118,19 +116,21 @@ function MinimapWidget({
   }, [minimap, mapId]);
 
   return (
-    <div data-testid="minimap" className={`ornate-frame rivets ${compact ? 'p-1' : 'p-1.5 sm:p-2'}`}>
-      <div className="flex items-center justify-between px-0.5 pt-0.5 pb-1 text-[8px] sm:text-[9px] font-pixel text-[#ffcb57] leading-snug">
-        <span>{label}</span>
-        <span className="inline-block w-1.5 h-1.5 bg-[#fff5cc]" aria-hidden="true" />
-      </div>
+    <div
+      data-testid="minimap"
+      className={`relative ornate-frame shrink-0 ${compact ? 'p-0.5' : 'p-1'}`}
+    >
       <canvas
         ref={canvasRef}
         width={136}
         height={136}
         className={`block border border-[#090a0d] ${
-          compact ? 'w-[84px] h-[84px]' : 'w-[104px] h-[104px] sm:w-[132px] sm:h-[132px]'
+          compact ? 'w-[62px] h-[62px]' : 'w-[84px] h-[84px] sm:w-[96px] sm:h-[96px]'
         }`}
       />
+      <span className="absolute top-1 left-1.5 font-pixel text-[7px] sm:text-[8px] text-[#ffcb57]/90 hud-text-stroke pointer-events-none leading-none">
+        {label}
+      </span>
     </div>
   );
 }
@@ -138,11 +138,8 @@ function MinimapWidget({
 export function GameHud({
   language,
   hud,
-  muted,
-  touchControlMode,
-  onToggleMute,
+  showTouchControls,
   onPause,
-  onRestart,
   onTouchMove,
   onTouchDash,
   onTouchSprint,
@@ -168,47 +165,14 @@ export function GameHud({
   const [ghostBossPct, setGhostBossPct] = useState(bossHpPct);
   const bossGhostTimerRef = useRef<number | null>(null);
 
-  const [isTouchDevice, setIsTouchDevice] = useState(false);
-  const [compactHud, setCompactHud] = useState(false);
+  const viewport = useViewportProfile();
   const [stickOffset, setStickOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const stickPointerId = useRef<number | null>(null);
   const stickCenter = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
 
-  useEffect(() => {
-    const evaluateViewport = () => {
-      const params = new URLSearchParams(window.location.search);
-      const forcedTouch = params.get('touch') === '1';
-      const vw = Math.min(
-        window.innerWidth || Number.POSITIVE_INFINITY,
-        document.documentElement.clientWidth || Number.POSITIVE_INFINITY
-      );
-      const vh = Math.min(
-        window.innerHeight || Number.POSITIVE_INFINITY,
-        document.documentElement.clientHeight || Number.POSITIVE_INFINITY
-      );
-      const hasHardwareTouch =
-        window.matchMedia('(pointer: coarse)').matches ||
-        window.matchMedia('(hover: none)').matches ||
-        navigator.maxTouchPoints > 0 ||
-        'ontouchstart' in window;
-      const isMobileViewport = vw <= 1024 || vh <= 600;
-      const showTouch =
-        touchControlMode === 'on' ||
-        (touchControlMode === 'auto' && (forcedTouch || hasHardwareTouch || isMobileViewport));
-      setIsTouchDevice(showTouch);
-      setCompactHud(vh <= 560 || vw <= 900);
-    };
-    evaluateViewport();
-    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(evaluateViewport) : null;
-    ro?.observe(document.documentElement);
-    window.addEventListener('resize', evaluateViewport);
-    window.addEventListener('orientationchange', evaluateViewport);
-    return () => {
-      ro?.disconnect();
-      window.removeEventListener('resize', evaluateViewport);
-      window.removeEventListener('orientationchange', evaluateViewport);
-    };
-  }, [touchControlMode]);
+  // Respects automatic device detection plus manual Settings override for desktop preview testing
+  const isTouchDevice = showTouchControls;
+  const compactHud = viewport.isCompact;
 
   useEffect(() => {
     if (hpPct >= ghostHpPct) {
@@ -292,8 +256,8 @@ export function GameHud({
       >
         {/* Top-Left: Level, Emblematic Vitality Bar, Stamina (>50% Lock) Bar & Loadout Slots */}
         <div
-          className={`flex flex-col gap-1.5 ${
-            compactHud ? 'min-w-[172px] max-w-[222px]' : 'min-w-[210px] sm:min-w-[274px]'
+          className={`flex flex-col ${
+            compactHud ? 'gap-1 min-w-[156px] max-w-[196px]' : 'gap-1.5 min-w-[210px] sm:min-w-[274px]'
           }`}
         >
           <div className="flex items-center justify-between gap-2 hud-text-stroke">
@@ -496,194 +460,113 @@ export function GameHud({
           </div>
         </div>
 
-        {/* Top-Center: Clock, Run Progress, Sub-Wave/Gold, Stage Transition Banner & Minecraft-Style Boss Bar */}
-        <div className="flex flex-col items-center text-center">
-          <div
-            className={`font-pixel hud-text-stroke font-mono-num leading-none ${
-              compactHud ? 'text-lg sm:text-2xl' : 'text-xl sm:text-3xl'
-            } ${isFinalStretch ? 'text-[#ff705c]' : 'text-[#ffcb57]'}`}
-          >
-            {formatTime(hud.elapsedSeconds)}
-          </div>
-          {(hud.mode === 'standard' || hud.mode === 'campaign') && (
-            <div className="mt-1 w-24 sm:w-44 h-1.5 bg-[#090a0d] border border-[#343b48]">
-              <div
-                className={`h-full ${isFinalStretch ? 'bg-[#d93838]' : 'bg-[#d99b26]'}`}
-                style={{ width: `${timeProgressPct}%` }}
-              />
-            </div>
+        {/* Top-Center: Ornate Boss Bar anchored at top edge + brief Stage Banner */}
+        <div className="absolute left-1/2 -translate-x-1/2 top-1 sm:top-1.5 flex flex-col items-center pointer-events-none z-20">
+          {hud.bossActive && (
+            <BossHealthBar
+              language={language}
+              bossKind={hud.bossKind}
+              bossHp={hud.bossHp}
+              bossMaxHp={hud.bossMaxHp}
+              bossHpPct={bossHpPct}
+              ghostBossPct={ghostBossPct}
+              isBossEnraged={isBossEnraged}
+              isCampaign={hud.mode === 'campaign'}
+              campaignStage={hud.campaignStage}
+              rageTag={t.bossRageTag}
+              compact={compactHud}
+            />
           )}
-          <div className="text-[9px] sm:text-[11px] font-mono-num text-[#e2e8f0] hud-text-stroke mt-1 flex items-center gap-1.5 sm:gap-2">
-            <span>
-              {t.waveLabel} {hud.subWaveCode} · {hud.kills} {t.killsLabel}
-            </span>
-            {hud.killStreak >= 5 && (
-              <span className="text-[#ff9c4a] font-bold hidden sm:inline">
-                · {hud.killStreak} {t.killStreakLabel}
-              </span>
-            )}
-            <span className="text-[#ffcb57] font-bold inline-flex items-center gap-1">
-              <PixelSprite name="coin" scale={1} />+{hud.goldEarned}
-            </span>
-          </div>
 
           {hud.stageTransitionLabel && (
-            <div className="mt-2 ornate-gold rivets stage-banner-enter px-4 py-1.5">
-              <div className="font-pixel text-xs sm:text-sm text-[#fef08a] tracking-wide">
+            <div className="mt-1 ornate-gold rivets stage-banner-enter px-3 py-1">
+              <div className="font-pixel text-[10px] sm:text-xs text-[#fef08a] tracking-wide whitespace-nowrap">
                 ✦ {hud.stageTransitionLabel} ✦
-              </div>
-            </div>
-          )}
-
-          {/* Minecraft-Mod-Style Segmented Boss Bar */}
-          {hud.bossActive && (
-            <div
-              data-testid="boss-bar"
-              className={`mt-1.5 ornate-gold px-2.5 py-1.5 ${
-                compactHud ? 'w-52' : 'w-64 sm:w-[376px]'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-2 text-[9px] sm:text-[11px] font-pixel text-[#ffcb57] mb-1">
-                <span className="inline-flex items-center gap-1.5 min-w-0">
-                  <PixelSprite
-                    name={hud.bossKind}
-                    scale={2}
-                    className={compactHud ? 'scale-75' : ''}
-                  />
-                  <span className="truncate">{t.bossNames[hud.bossKind] || t.bossName}</span>
-                  {hud.mode === 'campaign' && (
-                    <span className="font-mono-num text-[9px] px-1 py-0.2 bg-[#1e1b18] border border-[#d99b26] text-[#fef08a] shrink-0">
-                      S{hud.campaignStage}
-                    </span>
-                  )}
-                  {isBossEnraged && (
-                    <span className="font-mono-num text-[9px] px-1 py-0.2 bg-[#7f1d1d] border border-[#ef4444] text-[#fecaca] animate-pulse shrink-0">
-                      {t.bossRageTag}
-                    </span>
-                  )}
-                </span>
-                <span className="font-mono-num text-[#fef08a] shrink-0 font-bold">
-                  {Math.ceil(bossHpPct)}%
-                </span>
-              </div>
-
-              <div className="relative h-3.5 sm:h-4 w-full bg-[#1a090d] border-2 border-[#090a0d] shadow-[inset_0_2px_4px_rgba(0,0,0,0.9)] overflow-hidden">
-                {/* Delayed trailing gold damage bar */}
-                <div
-                  className="absolute inset-y-0 left-0 bg-[#f59e0b]/85 transition-all duration-200"
-                  style={{ width: `${ghostBossPct}%` }}
-                />
-                {/* Main crimson/violet Boss HP fill */}
-                <div
-                  className={`absolute inset-y-0 left-0 transition-[width] duration-75 ${
-                    isBossEnraged
-                      ? 'bg-gradient-to-r from-[#991b1b] via-[#ef4444] to-[#fb7185]'
-                      : 'bg-gradient-to-r from-[#7f1d1d] via-[#b91c1c] to-[#d93838]'
-                  }`}
-                  style={{ width: `${bossHpPct}%` }}
-                >
-                  <div className="h-1 w-full bg-white/30" />
-                </div>
-                {/* 10-segment Minecraft BossBar notch overlay */}
-                <div
-                  className="mc-bossbar-segments absolute inset-0 pointer-events-none"
-                  aria-hidden="true"
-                />
-                <div className="absolute inset-0 flex items-center justify-center font-mono-num text-[9px] sm:text-[10px] font-bold text-white hud-text-stroke pointer-events-none">
-                  {hud.bossHp.toLocaleString()} / {hud.bossMaxHp.toLocaleString()}
-                </div>
               </div>
             </div>
           )}
         </div>
 
-        {/* Top-Right: Utility Controls + Ornate Minimap */}
-        <div className="flex flex-col items-end gap-1.5 pointer-events-auto">
-          <div className="flex items-center gap-1 sm:gap-2">
+        {/* Top-Right Single Horizontal Row: Timer/Stats + Pause ONLY + Minimap */}
+        <div
+          data-testid="hud-top-right-row"
+          className={`flex items-start pointer-events-auto ml-auto ${
+            compactHud ? 'gap-1.5' : 'gap-2 sm:gap-2.5'
+          }`}
+        >
+          {/* Compact Timer, Wave, Kills, Gold (+ Desktop Score) */}
+          <div className="flex flex-col items-end text-right justify-start pt-0.5">
+            <div
+              data-testid="hud-timer"
+              className={`font-pixel hud-text-stroke font-mono-num leading-none ${
+                compactHud ? 'text-sm' : 'text-lg sm:text-xl'
+              } ${isFinalStretch ? 'text-[#ff705c]' : 'text-[#ffcb57]'}`}
+            >
+              {formatTime(hud.elapsedSeconds)}
+            </div>
+            {(hud.mode === 'standard' || hud.mode === 'campaign') && (
+              <div
+                className={`mt-0.5 bg-[#090a0d] border border-[#343b48] ${
+                  compactHud ? 'w-14 h-1' : 'w-20 sm:w-24 h-1'
+                }`}
+              >
+                <div
+                  className={`h-full ${isFinalStretch ? 'bg-[#d93838]' : 'bg-[#d99b26]'}`}
+                  style={{ width: `${timeProgressPct}%` }}
+                />
+              </div>
+            )}
+            <div
+              className={`font-mono-num text-[#e2e8f0] hud-text-stroke mt-0.5 flex items-center gap-1 whitespace-nowrap ${
+                compactHud ? 'text-[8.5px]' : 'text-[10px] sm:text-[11px]'
+              }`}
+            >
+              <span>
+                {t.waveLabel} {hud.subWaveCode} · {hud.kills}
+              </span>
+              <span className="text-[#ffcb57] font-bold inline-flex items-center gap-0.5">
+                <PixelSprite name="coin" scale={1} />+{hud.goldEarned}
+              </span>
+            </div>
             {!compactHud && (
-              <div className="hidden md:flex flex-col items-end mr-1 hud-text-stroke whitespace-nowrap">
-                <span className="text-[10px] font-pixel text-[#94a3b8]">{t.scoreLabel}</span>
-                <span className="font-mono-num text-base font-bold text-white leading-tight">
-                  {hud.score.toLocaleString()}
+              <div className="hidden md:flex items-center gap-1.5 font-mono-num text-[10px] text-[#cbd5e1] hud-text-stroke mt-0.5 whitespace-nowrap">
+                {hud.killStreak >= 5 && (
+                  <span className="text-[#ff9c4a] font-bold">
+                    {hud.killStreak} {t.killStreakLabel} ·
+                  </span>
+                )}
+                <span>
+                  {t.scoreLabel}:{' '}
+                  <strong className="text-white">{hud.score.toLocaleString()}</strong>
                 </span>
               </div>
             )}
-
-            <button
-              type="button"
-              tabIndex={-1}
-              aria-label={muted ? `${t.audioLabel}: ${t.audioOff}` : `${t.audioLabel}: ${t.audioOn}`}
-              title={`${t.audioLabel} [M]`}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                retroAudio.playUiClick();
-                onToggleMute();
-              }}
-              className={`relative btn-iron-nav glass-hover flex items-center justify-center cursor-pointer ${
-                compactHud ? 'w-7 h-7' : 'w-9 h-9 sm:w-10 sm:h-10'
-              }`}
-            >
-              <PixelSprite
-                name="iSound"
-                scale={2}
-                className={`${muted ? 'opacity-45 ' : ''}${compactHud ? 'scale-75' : ''}`}
-              />
-              {muted && (
-                <span
-                  className="absolute w-5 h-0.5 bg-[#e84a3c] rotate-45"
-                  aria-hidden="true"
-                />
-              )}
-            </button>
-
-            <button
-              type="button"
-              tabIndex={-1}
-              aria-label={`${t.restartRun} (R)`}
-              title={`${t.restartRun} [R]`}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                retroAudio.playUiClick();
-                onRestart();
-              }}
-              className={`btn-iron-nav glass-hover flex items-center justify-center cursor-pointer ${
-                compactHud ? 'w-7 h-7' : 'w-9 h-9 sm:w-10 sm:h-10'
-              }`}
-            >
-              <svg
-                viewBox="0 0 24 24"
-                className={compactHud ? 'w-3.5 h-3.5' : 'w-4 h-4 sm:w-5 sm:h-5'}
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.4"
-              >
-                <path d="M3 12a9 9 0 103-6.7L3 8" />
-                <path d="M3 3v5h5" />
-              </svg>
-            </button>
-
-            <button
-              type="button"
-              tabIndex={-1}
-              aria-label={`${t.pausedTitle} (P)`}
-              title={`${t.pausedTitle} [P]`}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                retroAudio.playUiClick();
-                onPause();
-              }}
-              className={`btn-iron-nav glass-hover flex items-center justify-center cursor-pointer ${
-                compactHud ? 'w-7 h-7' : 'w-9 h-9 sm:w-10 sm:h-10'
-              }`}
-            >
-              <PixelSprite
-                name="iPause"
-                scale={2}
-                className={compactHud ? 'scale-75' : ''}
-              />
-            </button>
           </div>
 
+          {/* Pause Button ONLY */}
+          <button
+            type="button"
+            tabIndex={-1}
+            data-testid="hud-pause-btn"
+            aria-label={`${t.pausedTitle} (P)`}
+            title={`${t.pausedTitle} [P]`}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              retroAudio.playUiClick();
+              onPause();
+            }}
+            className={`btn-iron-nav glass-hover flex items-center justify-center cursor-pointer shrink-0 ${
+              compactHud ? 'w-7 h-7' : 'w-8 h-8 sm:w-9 sm:h-9'
+            }`}
+          >
+            <PixelSprite
+              name="iPause"
+              scale={2}
+              className={compactHud ? 'scale-75' : ''}
+            />
+          </button>
+
+          {/* Minimap inline on the exact same row */}
           <MinimapWidget
             minimap={hud.minimap}
             mapId={hud.mapId}
@@ -701,80 +584,120 @@ export function GameHud({
       >
         {isTouchDevice && (
           <div className="flex items-end justify-between px-1 sm:px-3 pb-0.5 pointer-events-auto">
-            {/* Illustrated Forged-Brass Compass Virtual Joystick */}
+            {/* Pixel-Tactical Ring Virtual Joystick inspired by glowing bevel arcade pads */}
             <div
               data-testid="mobile-joystick"
               onPointerDown={handleStickDown}
               onPointerMove={handleStickMove}
               onPointerUp={handleStickUp}
               onPointerCancel={handleStickUp}
-              className={`relative rounded-full flex items-center justify-center touch-none shadow-[0_8px_22px_rgba(0,0,0,0.85)] ${
-                compactHud ? 'w-22 h-22' : 'w-[104px] h-[104px]'
+              className={`relative rounded-full flex items-center justify-center touch-none shadow-[0_8px_22px_rgba(0,0,0,0.88)] ${
+                compactHud ? 'w-[82px] h-[82px]' : 'w-[108px] h-[108px]'
               }`}
               aria-label="Joystick"
             >
               <svg
-                viewBox="0 0 100 100"
+                viewBox="0 0 104 104"
+                shapeRendering="crispEdges"
                 className="absolute inset-0 w-full h-full pointer-events-none"
                 aria-hidden="true"
               >
                 <defs>
-                  <radialGradient id="joyPlate" cx="50%" cy="45%" r="55%">
-                    <stop offset="0%" stopColor="#1e222b" stopOpacity="0.92" />
-                    <stop offset="78%" stopColor="#101319" stopOpacity="0.94" />
-                    <stop offset="100%" stopColor="#07080b" stopOpacity="0.98" />
+                  <radialGradient id="joyPlate" cx="50%" cy="46%" r="54%">
+                    <stop offset="0%" stopColor="#262b36" stopOpacity="0.95" />
+                    <stop offset="68%" stopColor="#13161d" stopOpacity="0.95" />
+                    <stop offset="100%" stopColor="#080a0e" stopOpacity="0.98" />
                   </radialGradient>
                 </defs>
-                <circle cx="50" cy="50" r="47" fill="url(#joyPlate)" stroke="#090a0d" strokeWidth="3" />
-                <circle cx="50" cy="50" r="43.5" fill="none" stroke="#64748b" strokeWidth="1.5" opacity="0.7" />
-                <circle
-                  cx="50"
-                  cy="50"
-                  r="33"
-                  fill="none"
-                  stroke="#d99b26"
-                  strokeWidth="1.2"
-                  strokeDasharray="4 4"
-                  opacity="0.55"
+                {/* Carbon outer bezel + bevel edge */}
+                <circle cx="52" cy="52" r="49" fill="url(#joyPlate)" stroke="#090a0d" strokeWidth="3" />
+                <circle cx="52" cy="52" r="45.5" fill="none" stroke="#475569" strokeWidth="1.5" opacity="0.85" />
+                <circle cx="52" cy="52" r="35" fill="none" stroke="#ffcb57" strokeWidth="1.4" opacity="0.55" />
+                <circle cx="52" cy="52" r="22" fill="none" stroke="#334155" strokeWidth="1" opacity="0.7" />
+
+                {/* 8 Glowing Perimeter Pixel Rim Lights */}
+                {[
+                  [50, 4],
+                  [83, 17],
+                  [96, 50],
+                  [83, 83],
+                  [50, 96],
+                  [17, 83],
+                  [4, 50],
+                  [17, 17],
+                ].map(([lx, ly], idx) => (
+                  <rect
+                    key={idx}
+                    x={lx - 1.5}
+                    y={ly - 1.5}
+                    width="4"
+                    height="4"
+                    fill={idx % 2 === 0 ? '#ffcb57' : '#38bdf8'}
+                    opacity="0.82"
+                  />
+                ))}
+
+                {/* 4 Cardinal Pixel Arrows illuminating in drag direction */}
+                <path
+                  d="M52 13 L46 21 H58 Z"
+                  fill={stickOffset.y < -6 ? '#fde047' : '#94a3b8'}
+                  opacity={stickOffset.y < -6 ? 1 : 0.72}
                 />
-                {/* 4 Cardinal Directional Chevron Runes */}
-                <polygon points="50,9 46,16 54,16" fill="#ffcb57" opacity="0.85" />
-                <polygon points="50,91 46,84 54,84" fill="#ffcb57" opacity="0.85" />
-                <polygon points="9,50 16,46 16,54" fill="#ffcb57" opacity="0.85" />
-                <polygon points="91,50 84,46 84,54" fill="#ffcb57" opacity="0.85" />
-                {/* Diagonal ticks */}
-                <line x1="21" y1="21" x2="26" y2="26" stroke="#475569" strokeWidth="1.5" />
-                <line x1="79" y1="21" x2="74" y2="26" stroke="#475569" strokeWidth="1.5" />
-                <line x1="21" y1="79" x2="26" y2="74" stroke="#475569" strokeWidth="1.5" />
-                <line x1="79" y1="79" x2="74" y2="74" stroke="#475569" strokeWidth="1.5" />
+                <path
+                  d="M52 91 L46 83 H58 Z"
+                  fill={stickOffset.y > 6 ? '#fde047' : '#94a3b8'}
+                  opacity={stickOffset.y > 6 ? 1 : 0.72}
+                />
+                <path
+                  d="M13 52 L21 46 V58 Z"
+                  fill={stickOffset.x < -6 ? '#fde047' : '#94a3b8'}
+                  opacity={stickOffset.x < -6 ? 1 : 0.72}
+                />
+                <path
+                  d="M91 52 L83 46 V58 Z"
+                  fill={stickOffset.x > 6 ? '#fde047' : '#94a3b8'}
+                  opacity={stickOffset.x > 6 ? 1 : 0.72}
+                />
+
+                {/* Center Reticle Crosshair */}
+                <rect x="50" y="45" width="4" height="14" fill="#64748b" opacity="0.35" />
+                <rect x="45" y="50" width="14" height="4" fill="#64748b" opacity="0.35" />
               </svg>
 
-              {/* Sculpted Gold-Crest Thumb Knob */}
+              {/* Glowing Bevel Pixel-Ring Thumb Stick */}
               <div
-                className={`relative z-10 rounded-full flex items-center justify-center shadow-[0_4px_10px_rgba(0,0,0,0.85)] ${
-                  compactHud ? 'w-10 h-10' : 'w-11 h-11'
+                className={`relative z-10 rounded-full flex items-center justify-center shadow-[0_4px_12px_rgba(0,0,0,0.9)] ${
+                  compactHud ? 'w-9 h-9' : 'w-12 h-12'
                 }`}
                 style={{
-                  transform: `translate(${stickOffset.x}px, ${stickOffset.y}px)`,
+                  transform: `translate3d(${stickOffset.x}px, ${stickOffset.y}px, 0)`,
+                  willChange: 'transform',
                 }}
               >
-                <svg viewBox="0 0 44 44" className="w-full h-full pointer-events-none">
+                <svg viewBox="0 0 48 48" shapeRendering="crispEdges" className="w-full h-full pointer-events-none">
                   <defs>
-                    <linearGradient id="joyKnob" x1="0%" y1="0%" x2="0%" y2="100%">
-                      <stop offset="0%" stopColor="#fef08a" />
-                      <stop offset="42%" stopColor="#e59e28" />
-                      <stop offset="100%" stopColor="#92400e" />
-                    </linearGradient>
+                    <radialGradient id="joyStickCap" cx="42%" cy="34%" r="62%">
+                      <stop offset="0%" stopColor="#334155" />
+                      <stop offset="68%" stopColor="#11151d" />
+                      <stop offset="100%" stopColor="#07090d" />
+                    </radialGradient>
                   </defs>
-                  <circle cx="22" cy="22" r="20" fill="url(#joyKnob)" stroke="#090a0d" strokeWidth="2.5" />
-                  <circle cx="22" cy="22" r="14" fill="none" stroke="#fff7d6" strokeWidth="1.4" opacity="0.65" />
-                  <polygon points="22,12 28,22 22,32 16,22" fill="#451a03" opacity="0.7" />
-                  <circle cx="22" cy="22" r="3.5" fill="#fef9c3" />
+                  <circle cx="24" cy="24" r="21" fill="url(#joyStickCap)" stroke="#090a0d" strokeWidth="2.5" />
+                  {/* Glowing neon amber/gold ring around puck */}
+                  <circle cx="24" cy="24" r="18" fill="none" stroke="#ffcb57" strokeWidth="2.4" />
+                  <circle cx="24" cy="24" r="13.5" fill="none" stroke="#fef08a" strokeWidth="1" opacity="0.55" />
+                  {/* Crisp pixel directional cross + glowing core */}
+                  <rect x="22" y="11" width="4" height="4" fill="#ffcb57" />
+                  <rect x="22" y="33" width="4" height="4" fill="#ffcb57" />
+                  <rect x="11" y="22" width="4" height="4" fill="#ffcb57" />
+                  <rect x="33" y="22" width="4" height="4" fill="#ffcb57" />
+                  <rect x="20" y="20" width="8" height="8" fill="#fbbf24" stroke="#090a0d" strokeWidth="1.5" />
+                  <rect x="22" y="22" width="3" height="3" fill="#fffbeb" />
                 </svg>
               </div>
             </div>
 
-            {/* Illustrated Winged-Boot & Lightning Medallion Sprint/Dash Button */}
+            {/* Pixel-Ring Winged-Boot & Lightning Sprint/Dash Button */}
             <button
               type="button"
               data-testid="mobile-dash-btn"
@@ -786,16 +709,16 @@ export function GameHud({
               }}
               onPointerUp={() => onTouchSprint(false)}
               onPointerCancel={() => onTouchSprint(false)}
-              className={`relative rounded-full font-pixel flex flex-col items-center justify-center cursor-pointer touch-none shadow-[0_8px_22px_rgba(0,0,0,0.85)] ${
-                compactHud ? 'w-20 h-20 text-[9px]' : 'w-24 h-24 text-[10px]'
+              className={`relative rounded-full font-pixel flex flex-col items-center justify-center cursor-pointer touch-none shadow-[0_8px_22px_rgba(0,0,0,0.88)] active:scale-95 transition-transform ${
+                compactHud ? 'w-[78px] h-[78px] text-[8.5px]' : 'w-24 h-24 text-[10px]'
               } ${
                 hud.sprintExhausted
-                  ? 'bg-[#2a0c0e]/95 text-[#fca5a5]'
+                  ? 'bg-[#2a0c0e]/95 text-[#fca5a5] border-2 border-[#ef4444]'
                   : hud.isSprinting
-                    ? 'bg-[#78350f]/95 text-[#fef08a] shadow-[0_0_22px_rgba(253,224,71,0.55)]'
+                    ? 'bg-[#78350f]/95 text-[#fef08a] border-2 border-[#fde047] shadow-[0_0_22px_rgba(253,224,71,0.55)]'
                     : canDash
-                      ? 'bg-[#151820]/95 text-[#ffcb57]'
-                      : 'bg-[#11141a]/92 text-[#94a3b8]'
+                      ? 'bg-[#131720]/95 text-[#ffcb57] border-2 border-[#334155]'
+                      : 'bg-[#10131a]/92 text-[#94a3b8] border-2 border-[#1e293b]'
               }`}
               aria-label={`${t.dashBtnLabel} / ${t.sprintHoldHint}`}
             >
@@ -828,39 +751,28 @@ export function GameHud({
                   strokeWidth="5"
                   strokeDasharray={ringCircumference}
                   strokeDashoffset={ringStrokeOffset}
-                  strokeLinecap="round"
+                  strokeLinecap="butt"
                 />
               </svg>
 
-              {/* Bespoke Winged-Boot & Dash Strike Artwork */}
+              {/* Pixel Winged-Boot & Dash Strike Artwork */}
               <svg
                 viewBox="0 0 36 36"
+                shapeRendering="crispEdges"
                 className={`relative z-10 pointer-events-none ${
-                  compactHud ? 'w-7 h-7' : 'w-8 h-8'
+                  compactHud ? 'w-4 h-4' : 'w-8 h-8'
                 }`}
                 fill="none"
                 aria-hidden="true"
               >
-                {/* Wing feathers behind boot */}
-                <path
-                  d="M6 12 L17 15 L14 19 L5 17 Z"
-                  fill="currentColor"
-                  opacity="0.72"
-                />
-                <path
-                  d="M8 18 L18 19 L16 23 L7 22 Z"
-                  fill="currentColor"
-                  opacity="0.52"
-                />
-                {/* Armored Dash Boot */}
+                <rect x="6" y="13" width="9" height="3" fill="currentColor" opacity="0.75" />
+                <rect x="8" y="18" width="8" height="3" fill="currentColor" opacity="0.55" />
                 <path
                   d="M16 11 H23 V22 L29 24 V28 H14 V20 L16 11 Z"
                   fill="currentColor"
                   stroke="#090a0d"
-                  strokeWidth="1.6"
-                  strokeLinejoin="round"
+                  strokeWidth="1.8"
                 />
-                {/* Bolt accent */}
                 <path
                   d="M27 7 L22 15 H26 L23 22 L30 13 H26 L29 7 Z"
                   fill={hud.sprintExhausted ? '#fca5a5' : '#fef08a'}
@@ -868,7 +780,11 @@ export function GameHud({
               </svg>
 
               <span className="relative z-10 leading-none font-bold mt-0.5">{t.dashBtnLabel}</span>
-              <span className="relative z-10 font-mono-num text-[7.5px] mt-0.5 opacity-90">
+              <span
+                className={`relative z-10 font-mono-num leading-none opacity-90 ${
+                  compactHud ? 'text-[6.5px] mt-0.5' : 'text-[7.5px] mt-0.5'
+                }`}
+              >
                 {hud.sprintExhausted
                   ? t.sprintRecoverTag
                   : hud.isSprinting

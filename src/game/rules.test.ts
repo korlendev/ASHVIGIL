@@ -29,7 +29,9 @@ import {
   normalizeArenaCoord,
   updateSprintExhausted,
   xpRequiredForLevel,
+  MAP_CONFIGS,
 } from './rules';
+import { classifyDevice } from './viewport';
 import type { PassiveLevels, WeaponState } from './types';
 
 test('xp curve grows steeply at mid and high levels while keeping early levels crisp', () => {
@@ -249,6 +251,8 @@ test('vietnamese and english translations have matching top-level and nested key
   assert.deepEqual(Object.keys(TRANSLATIONS.en.modeDescriptions).sort(), ['campaign', 'endless', 'standard']);
   assert.equal(TRANSLATIONS.vi.titleSubtitle, 'SURVIVE THE NIGHT · BREAK THE CROWN');
   assert.equal(TRANSLATIONS.en.titleSubtitle, 'SURVIVE THE NIGHT · BREAK THE CROWN');
+  assert.equal(TRANSLATIONS.vi.versionTag, 'v1.0 beta by KorlenDev');
+  assert.equal(TRANSLATIONS.en.versionTag, 'v1.0 beta by KorlenDev');
 });
 
 test('difficulty tiers scale wave HP, speed, and enemy budget properly', () => {
@@ -261,3 +265,79 @@ test('difficulty tiers scale wave HP, speed, and enemy budget properly', () => {
   assert.ok(easy.spawnInterval >= med.spawnInterval);
   assert.ok(hard.spawnInterval <= med.spawnInterval);
 });
+
+test('classifyDevice separates mobile and APK contexts from desktop touchscreen PCs', () => {
+  const androidBrowser = classifyDevice({
+    vw: 844,
+    vh: 390,
+    screenW: 844,
+    screenH: 390,
+    userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Mobile Safari/537.36',
+    coarsePointer: true,
+    noHover: true,
+    maxTouchPoints: 5,
+    hasTouchEvent: true,
+  });
+  assert.equal(androidBrowser.deviceKind, 'mobile');
+  assert.equal(androidBrowser.isMobile, true);
+  assert.equal(androidBrowser.isStandaloneApp, false);
+
+  const androidApk = classifyDevice({
+    vw: 890,
+    vh: 412,
+    userAgent: 'Mozilla/5.0 (Linux; Android 14; wv) AppleWebKit/537.36 Version/4.0 Mobile Safari/537.36',
+    coarsePointer: true,
+    noHover: true,
+    maxTouchPoints: 5,
+    hasTouchEvent: true,
+    isStandalone: true,
+  });
+  assert.equal(androidApk.deviceKind, 'mobile');
+  assert.equal(androidApk.isStandaloneApp, true);
+
+  const touchscreenLaptop = classifyDevice({
+    vw: 1440,
+    vh: 900,
+    screenW: 1920,
+    screenH: 1080,
+    userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/125.0.0.0 Safari/537.36',
+    coarsePointer: false,
+    noHover: false,
+    maxTouchPoints: 10,
+    hasTouchEvent: true,
+  });
+  assert.equal(touchscreenLaptop.deviceKind, 'pc');
+  assert.equal(touchscreenLaptop.isMobile, false);
+
+  const forcedMobile = classifyDevice({
+    vw: 1440,
+    vh: 900,
+    coarsePointer: false,
+    noHover: false,
+    maxTouchPoints: 0,
+    hasTouchEvent: false,
+    search: '?touch=1',
+  });
+  assert.equal(forcedMobile.deviceKind, 'mobile');
+
+  const forcedPc = classifyDevice({
+    vw: 844,
+    vh: 390,
+    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Mobile/15E148',
+    coarsePointer: true,
+    noHover: true,
+    maxTouchPoints: 5,
+    hasTouchEvent: true,
+    search: '?pc=1',
+  });
+  assert.equal(forcedPc.deviceKind, 'pc');
+});
+
+test('darkened dungeon maps maintain deep nocturnal ambient contrast', () => {
+  assert.ok(MAP_CONFIGS.courtyard.ambientAlpha >= 0.65);
+  assert.ok(MAP_CONFIGS.cathedral.ambientAlpha >= 0.72);
+  assert.ok(MAP_CONFIGS.caverns.ambientAlpha >= 0.8);
+  assert.ok(MAP_CONFIGS.foundry.ambientAlpha >= 0.68);
+  assert.ok(MAP_CONFIGS.tundra.ambientAlpha >= 0.7);
+});
+

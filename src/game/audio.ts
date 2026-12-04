@@ -41,14 +41,17 @@ class RetroAudioEngine {
   private musicGain: GainNode | null = null;
   private sfxGain: GainNode | null = null;
   private echoSend: GainNode | null = null;
+  private musicVerbSend: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
 
   private muted = false;
+  private musicEnabled = true;
+  private sfxEnabled = true;
   private initialized = false;
   private unlocked = false;
   private startupPlayed = false;
 
-  // Per-channel rate limiters & polyphony tracking so horde combat stays punchy and never clips
+  // Per-channel rate limiters & polyphony tracking so horde combat stays clean and never clips
   private lastShotAt = 0;
   private lastBlockAt = 0;
   private lastGemAt = 0;
@@ -66,7 +69,7 @@ class RetroAudioEngine {
     kill: 0,
   };
   private activeSfxVoices = 0;
-  private readonly maxSfxVoices = 26;
+  private readonly maxSfxVoices = 16;
 
   private musicScene: MusicScene = 'title';
   private musicTimerId: number | null = null;
@@ -123,29 +126,71 @@ class RetroAudioEngine {
       this.masterGain.connect(ctx.destination);
 
       this.musicGain = ctx.createGain();
-      this.musicGain.gain.value = 0.34;
+      this.musicGain.gain.value = this.musicEnabled ? 0.34 : 0;
       this.musicGain.connect(this.compressor);
 
       this.sfxGain = ctx.createGain();
-      this.sfxGain.gain.value = 0.82;
+      this.sfxGain.gain.value = this.sfxEnabled ? 0.54 : 0;
       this.sfxGain.connect(this.compressor);
 
-      // Warm dark-dungeon stereo echo bus
+      // Subtle SFX dungeon echo bus
       const delay = ctx.createDelay(1.0);
       delay.delayTime.value = 0.22;
       const feedback = ctx.createGain();
-      feedback.gain.value = 0.3;
+      feedback.gain.value = 0.22;
       const dampFilter = ctx.createBiquadFilter();
       dampFilter.type = 'lowpass';
-      dampFilter.frequency.value = 1950;
+      dampFilter.frequency.value = 1750;
 
       this.echoSend = ctx.createGain();
-      this.echoSend.gain.value = 0.28;
+      this.echoSend.gain.value = 0.16;
       this.echoSend.connect(delay);
       delay.connect(dampFilter);
       dampFilter.connect(feedback);
       feedback.connect(delay);
       dampFilter.connect(this.compressor);
+
+      // Stereo cathedral reverb bus dedicated to mystical music voices
+      const musicVerbSend = ctx.createGain();
+      musicVerbSend.gain.value = 0.42;
+      const delayL = ctx.createDelay(1.0);
+      delayL.delayTime.value = 0.31;
+      const delayR = ctx.createDelay(1.0);
+      delayR.delayTime.value = 0.47;
+      const fbL = ctx.createGain();
+      fbL.gain.value = 0.32;
+      const fbR = ctx.createGain();
+      fbR.gain.value = 0.32;
+      const lpL = ctx.createBiquadFilter();
+      lpL.type = 'lowpass';
+      lpL.frequency.value = 1450;
+      const lpR = ctx.createBiquadFilter();
+      lpR.type = 'lowpass';
+      lpR.frequency.value = 1320;
+
+      musicVerbSend.connect(delayL);
+      musicVerbSend.connect(delayR);
+      delayL.connect(lpL);
+      delayR.connect(lpR);
+      lpL.connect(fbR);
+      fbR.connect(delayR);
+      lpR.connect(fbL);
+      fbL.connect(delayL);
+
+      if (typeof ctx.createStereoPanner === 'function') {
+        const panL = ctx.createStereoPanner();
+        panL.pan.value = -0.58;
+        const panR = ctx.createStereoPanner();
+        panR.pan.value = 0.58;
+        lpL.connect(panL);
+        lpR.connect(panR);
+        panL.connect(this.musicGain);
+        panR.connect(this.musicGain);
+      } else {
+        lpL.connect(this.musicGain);
+        lpR.connect(this.musicGain);
+      }
+      this.musicVerbSend = musicVerbSend;
 
       // Reusable 1.2s white-noise buffer
       const len = Math.floor(ctx.sampleRate * 1.2);
@@ -205,6 +250,28 @@ class RetroAudioEngine {
     return this.muted;
   }
 
+  setMusicEnabled(next: boolean): void {
+    this.musicEnabled = next;
+    if (this.musicGain && this.ctx) {
+      this.musicGain.gain.setTargetAtTime(next ? 0.34 : 0, this.ctx.currentTime, 0.03);
+    }
+  }
+
+  isMusicEnabled(): boolean {
+    return this.musicEnabled;
+  }
+
+  setSfxEnabled(next: boolean): void {
+    this.sfxEnabled = next;
+    if (this.sfxGain && this.ctx) {
+      this.sfxGain.gain.setTargetAtTime(next ? 0.54 : 0, this.ctx.currentTime, 0.03);
+    }
+  }
+
+  isSfxEnabled(): boolean {
+    return this.sfxEnabled;
+  }
+
   setMusicScene(scene: MusicScene): void {
     if (this.musicScene === scene) return;
     this.musicScene = scene;
@@ -213,7 +280,7 @@ class RetroAudioEngine {
 
   /** Briefly ducks background music so explosions, level-ups, and boss slams punch through */
   private duckMusic(durationSec = 0.24, targetGain = 0.14): void {
-    if (!this.ctx || !this.musicGain || this.muted) return;
+    if (!this.ctx || !this.musicGain || this.muted || !this.musicEnabled) return;
     const now = this.ctx.currentTime;
     this.musicDuckedUntil = Math.max(this.musicDuckedUntil, now + durationSec);
     this.musicGain.gain.cancelScheduledValues(now);
@@ -224,13 +291,13 @@ class RetroAudioEngine {
   private getStepIntervalMs(): number {
     switch (this.musicScene) {
       case 'title':
-        return 215;
+        return 190;
       case 'combat':
-        return 124;
+        return 128;
       case 'intense':
-        return 104;
+        return 108;
       case 'boss':
-        return 112;
+        return 116;
       default:
         return 220;
     }
@@ -249,207 +316,241 @@ class RetroAudioEngine {
   }
 
   private tickMusicSequencer(): void {
-    if (this.muted || !this.ctx || !this.musicGain || this.ctx.state !== 'running') return;
+    if (
+      this.muted ||
+      !this.musicEnabled ||
+      !this.ctx ||
+      !this.musicGain ||
+      this.ctx.state !== 'running'
+    ) {
+      return;
+    }
     if (this.musicScene === 'silent') return;
 
     const step = this.musicStep++;
     const now = this.ctx.currentTime;
 
-    // Preserved Original Main Menu Soundtrack
+    // 1. TITLE: Dark Astral Sanctum (D Phrygian / Minor 9th ethereal choir + celesta + lute)
     if (this.musicScene === 'title') {
-      // Dark gothic sanctum atmosphere: 64-step slow progression (Dm -> Bb -> Gm -> A7)
       const bar = Math.floor(step / 16) % 4;
       const s = step % 16;
-      const roots = [73.42, 58.27, 98.0, 55.0]; // D2, Bb1, G2, A1
-      const pads = [
-        [146.83, 174.61, 220.0], // Dm
-        [116.54, 146.83, 174.61], // Bb
-        [146.83, 196.0, 233.08], // Gm
-        [138.59, 164.81, 220.0], // A
+      // Dm9 -> Bbmaj7 -> Gm9 -> A7sus4(b9)
+      const roots = [73.42, 58.27, 98.0, 55.0];
+      const choirNotes = [
+        [220.0, 261.63, 329.63], // A3 C4 E4 over D2
+        [174.61, 220.0, 293.66], // F3 A3 D4 over Bb1
+        [196.0, 233.08, 349.23], // G3 Bb3 F4 over G2
+        [164.81, 220.0, 277.18], // E3 A3 C#4 over A1
       ];
 
       if (s === 0) {
-        this.playMusicPad(roots[bar], 3.1, 0.17, now);
-        for (const freq of pads[bar]) {
-          this.playMusicVoice({
-            freq,
-            slideTo: freq * 0.997,
-            duration: 2.9,
-            type: 'triangle',
-            gain: 0.048,
-            startTime: now,
-            cutoff: 740,
-            attack: 0.28,
-            echo: true,
-          });
+        this.playMusicPad(roots[bar], 2.95, 0.145, now);
+        for (let i = 0; i < choirNotes[bar].length; i++) {
+          this.playEtherealChoir(
+            choirNotes[bar][i],
+            2.85,
+            0.032,
+            now + i * 0.04,
+            i === 0 ? -0.35 : i === 2 ? 0.35 : 0
+          );
         }
       }
 
-      // Sparse lute/bell motif with echo
-      const titleNotes = [
-        [293.66, 0, 440.0, 0, 349.23, 0, 523.25, 0, 440.0, 0, 329.63, 0, 293.66, 0, 0, 0],
-        [233.08, 0, 349.23, 0, 293.66, 0, 466.16, 0, 349.23, 0, 293.66, 0, 0, 0, 0, 0],
-        [293.66, 0, 392.0, 0, 466.16, 0, 587.33, 0, 466.16, 0, 392.0, 0, 349.23, 0, 0, 0],
-        [277.18, 0, 329.63, 0, 440.0, 0, 554.37, 0, 440.0, 0, 329.63, 0, 293.66, 0, 0, 0],
+      // Mystical plucked dark harp arpeggio rolling softly in 16ths
+      const harpRoll = [
+        [293.66, 0, 440.0, 523.25, 0, 349.23, 440.0, 0, 329.63, 0, 440.0, 587.33, 523.25, 0, 440.0, 0],
+        [233.08, 0, 349.23, 440.0, 0, 293.66, 349.23, 0, 293.66, 0, 466.16, 440.0, 349.23, 0, 293.66, 0],
+        [293.66, 0, 392.0, 466.16, 0, 587.33, 466.16, 0, 349.23, 0, 466.16, 523.25, 440.0, 0, 392.0, 0],
+        [277.18, 0, 329.63, 440.0, 0, 554.37, 440.0, 0, 329.63, 0, 440.0, 523.25, 440.0, 0, 329.63, 0],
       ];
-      const harp = titleNotes[bar][s];
-      if (harp > 0) {
-        this.playMusicVoice({
-          freq: harp,
-          slideTo: harp,
-          duration: 0.72,
-          type: 'sine',
-          gain: 0.072,
-          startTime: now,
-          attack: 0.012,
-          echo: true,
-        });
+      const lute = harpRoll[bar][s];
+      if (lute > 0) {
+        this.playMysticHarp(lute, 0.65, 0.056, now, s % 4 < 2 ? -0.25 : 0.25);
       }
+
+      // Crystalline nocturnal bell shimmer answering on ethereal intervals
+      const chimeMotif = [
+        [880.0, 0, 0, 0, 0, 0, 698.46, 0, 0, 0, 659.25, 0, 0, 0, 587.33, 0],
+        [0, 0, 783.99, 0, 0, 0, 0, 0, 698.46, 0, 0, 0, 587.33, 0, 0, 0],
+        [932.33, 0, 0, 0, 0, 0, 783.99, 0, 0, 0, 698.46, 0, 0, 0, 587.33, 0],
+        [880.0, 0, 0, 0, 0, 0, 830.61, 0, 0, 0, 659.25, 0, 554.37, 0, 0, 0],
+      ];
+      const chime = chimeMotif[bar][s];
+      if (chime > 0) {
+        this.playMysticalChime(chime, 1.35, 0.036, now, s % 8 === 0 ? -0.4 : 0.42);
+      }
+
       if (s === 0 || s === 10) {
-        this.playDrumKick(now, 0.09, 95);
+        this.playRitualDrum(now, s === 0 ? 0.11 : 0.065, 82);
       }
       return;
     }
 
+    // 2. COMBAT: Nocturnal Hunt (D Harmonic Minor pulsing cello + enchanted harp + ritual drums)
     if (this.musicScene === 'combat') {
       const s = step % 16;
       const bar = Math.floor(step / 16) % 4;
-      const bassRoots = [73.42, 73.42, 58.27, 65.41];
-      const leadPattern = [
-        [293.66, 0, 349.23, 440.0, 0, 392.0, 349.23, 0, 293.66, 0, 261.63, 293.66, 0, 349.23, 329.63, 0],
-        [293.66, 0, 440.0, 523.25, 0, 440.0, 392.0, 0, 349.23, 0, 329.63, 293.66, 0, 220.0, 261.63, 0],
-        [233.08, 0, 293.66, 349.23, 0, 440.0, 392.0, 0, 349.23, 0, 293.66, 233.08, 0, 261.63, 293.66, 0],
-        [261.63, 0, 329.63, 392.0, 0, 523.25, 440.0, 0, 392.0, 0, 329.63, 277.18, 0, 220.0, 261.63, 0],
+      const bassRoots = [73.42, 73.42, 58.27, 55.0]; // D2, D2, Bb1, A1
+      const padChords = [
+        [220.0, 349.23],
+        [261.63, 392.0],
+        [233.08, 349.23],
+        [220.0, 277.18],
       ];
 
-      if (s % 4 === 0 || s === 14) {
-        this.playDrumKick(now, s === 14 ? 0.11 : 0.16, 130);
+      if (s === 0) {
+        this.playMusicPad(bassRoots[bar], 1.95, 0.11, now);
+        this.playEtherealChoir(padChords[bar][0], 1.85, 0.028, now, -0.3);
+        this.playEtherealChoir(padChords[bar][1], 1.85, 0.025, now, 0.3);
+      }
+
+      if (s === 0 || s === 6 || s === 10) {
+        this.playRitualDrum(now, s === 0 ? 0.17 : 0.11, 108);
       }
       if (s === 4 || s === 12) {
-        this.playDrumSnare(now, 0.13);
+        this.playDrumSnare(now, 0.095);
       }
       if (s % 2 === 1) {
-        this.playDrumHat(now, s % 4 === 3 ? 0.045 : 0.025, s === 7 || s === 15);
+        this.playDrumHat(now, s === 7 || s === 15 ? 0.032 : 0.018, s === 15);
       }
 
-      const bassRoot = bassRoots[bar];
-      if (s % 2 === 0) {
-        const oct = s % 4 === 2 ? 2 : 1;
+      // Warm bowed/plucked bass ostinato (smooth filtered triangle+saw)
+      const bassMult = s % 4 === 2 ? 2 : s % 4 === 3 ? 1.5 : 1;
+      if (s % 2 === 0 || s === 15) {
         this.playMusicVoice({
-          type: 'sawtooth',
-          freq: bassRoot * oct,
-          duration: 0.14,
+          type: 'triangle',
+          freq: bassRoots[bar] * bassMult,
+          duration: 0.19,
           gain: 0.11,
           startTime: now,
-          cutoff: 440,
+          cutoff: 520,
+          echo: false,
         });
       }
 
-      const lead = leadPattern[bar][s];
-      if (lead > 0) {
-        this.playMusicVoice({
-          type: 'square',
-          freq: lead,
-          duration: 0.15,
-          gain: 0.07,
-          startTime: now,
-          cutoff: 1850,
-          echo: s === 3 || s === 11,
-        });
+      // Mysterious D Harmonic Minor twin harp & crystal-bell melody
+      const mysticLead = [
+        [293.66, 0, 349.23, 440.0, 0, 466.16, 440.0, 0, 349.23, 0, 329.63, 293.66, 0, 277.18, 293.66, 0],
+        [293.66, 0, 440.0, 587.33, 0, 554.37, 466.16, 0, 440.0, 0, 392.0, 349.23, 0, 329.63, 349.23, 0],
+        [233.08, 0, 293.66, 349.23, 0, 466.16, 440.0, 0, 349.23, 0, 329.63, 293.66, 0, 233.08, 261.63, 0],
+        [277.18, 0, 329.63, 440.0, 0, 554.37, 440.0, 0, 392.0, 0, 349.23, 329.63, 0, 277.18, 220.0, 0],
+      ];
+      const mel = mysticLead[bar][s];
+      if (mel > 0) {
+        this.playMysticHarp(mel, 0.42, 0.068, now, s < 8 ? -0.18 : 0.18);
+        if (s === 3 || s === 13) {
+          this.playMysticalChime(mel * 2, 0.9, 0.032, now, 0.35);
+        }
       }
       return;
     }
 
+    // 3. INTENSE: Astral Tempest (driving 16th-note harp ostinato + soaring ghostly choir + chimes)
     if (this.musicScene === 'intense') {
       const s = step % 16;
       const bar = Math.floor(step / 16) % 4;
-      const roots = [73.42, 65.41, 58.27, 55.0];
-      const arp = [293.66, 349.23, 440.0, 523.25, 587.33, 523.25, 440.0, 349.23];
+      const roots = [73.42, 65.41, 58.27, 55.0]; // Dm -> Cm -> Bb -> A
+      const choirRoots = [440.0, 392.0, 349.23, 329.63];
 
-      if (s % 2 === 0) {
-        this.playDrumKick(now, s % 4 === 0 ? 0.18 : 0.12, 145);
+      if (s === 0) {
+        this.playMusicPad(roots[bar], 1.65, 0.13, now);
+        this.playEtherealChoir(choirRoots[bar], 1.6, 0.034, now, bar % 2 === 0 ? -0.35 : 0.35);
+        this.playEtherealChoir(choirRoots[bar] * 1.498, 1.5, 0.022, now, bar % 2 === 0 ? 0.35 : -0.35);
+      }
+
+      if (s % 4 === 0 || s === 14) {
+        this.playRitualDrum(now, s % 8 === 0 ? 0.19 : 0.13, 125);
       }
       if (s === 4 || s === 12) {
-        this.playDrumSnare(now, 0.16);
+        this.playDrumSnare(now, 0.115);
       }
-      this.playDrumHat(now, s % 2 === 1 ? 0.05 : 0.025, s === 6 || s === 14);
+      if (s % 2 === 1) {
+        this.playDrumHat(now, 0.026, s === 7 || s === 15);
+      }
 
+      // Driving warm sub bass pulse
       this.playMusicVoice({
-        type: 'sawtooth',
-        freq: roots[bar] * (s % 2 === 1 ? 2 : 1),
-        duration: 0.11,
-        gain: 0.12,
+        type: 'triangle',
+        freq: roots[bar] * (s % 4 === 2 ? 2 : 1),
+        duration: 0.14,
+        gain: 0.115,
         startTime: now,
-        cutoff: 540,
+        cutoff: 580,
       });
 
-      const note = arp[(s + bar * 2) % arp.length];
-      if (s % 2 === 0 || s === 7 || s === 15) {
-        this.playMusicVoice({
-          type: 'square',
-          freq: note,
-          duration: 0.11,
-          gain: 0.048,
-          startTime: now,
-          cutoff: 2200,
-          echo: s === 15,
-        });
+      // Swirling enchanted 16th-note crystal harp pattern
+      const tempestArps = [
+        [293.66, 349.23, 440.0, 587.33, 554.37, 440.0, 349.23, 440.0],
+        [261.63, 311.13, 392.0, 523.25, 466.16, 392.0, 311.13, 392.0],
+        [233.08, 293.66, 349.23, 466.16, 440.0, 349.23, 293.66, 349.23],
+        [220.0, 277.18, 329.63, 440.0, 554.37, 440.0, 329.63, 277.18],
+      ];
+      const arpNote = tempestArps[bar][s % 8];
+      this.playMysticHarp(arpNote, 0.28, 0.056, now, ((s % 4) - 1.5) * 0.25);
+
+      if (s === 0 || s === 6 || s === 12) {
+        this.playMysticalChime(arpNote * 2, 0.85, 0.034, now, s === 6 ? -0.45 : 0.45);
       }
       return;
     }
 
+    // 4. BOSS: Sovereign Requiem (dark cathedral organ + haunting choir + dramatic ritual cadence)
     if (this.musicScene === 'boss') {
       const s = step % 16;
       const bar = Math.floor(step / 16) % 4;
-      const roots = [65.41, 61.74, 55.0, 49.0];
-      const riff = [
-        [261.63, 0, 311.13, 261.63, 392.0, 0, 369.99, 311.13, 261.63, 0, 246.94, 0, 196.0, 246.94, 261.63, 0],
-        [246.94, 0, 293.66, 246.94, 369.99, 0, 349.23, 293.66, 246.94, 0, 220.0, 0, 185.0, 220.0, 246.94, 0],
-        [220.0, 0, 261.63, 220.0, 329.63, 0, 311.13, 261.63, 220.0, 0, 196.0, 0, 164.81, 196.0, 220.0, 0],
-        [196.0, 246.94, 293.66, 392.0, 369.99, 329.63, 293.66, 246.94, 220.0, 196.0, 185.0, 164.81, 146.83, 0, 196.0, 0],
+      const roots = [65.41, 61.74, 51.91, 49.0]; // C2 -> B1 -> Ab1 -> G1 (C Phrygian/Harmonic dark cadence)
+      const choirTriads = [
+        [261.63, 311.13, 392.0], // Cm
+        [246.94, 293.66, 369.99], // Bdim/Bm
+        [207.65, 261.63, 311.13], // Ab
+        [196.0, 246.94, 349.23], // G7
       ];
 
-      if (s === 0 || s === 3 || s === 6 || s === 8 || s === 11 || s === 14) {
-        this.playDrumKick(now, s === 0 || s === 8 ? 0.22 : 0.15, 160);
-      }
-      if (s === 4 || s === 12) {
-        this.playDrumSnare(now, 0.18);
-      }
-      if (s % 2 === 0) {
-        this.playDrumHat(now, 0.04, s === 10);
+      if (s === 0) {
+        this.playMusicPad(roots[bar], 1.85, 0.16, now);
+        for (let i = 0; i < choirTriads[bar].length; i++) {
+          this.playEtherealChoir(
+            choirTriads[bar][i],
+            1.75,
+            0.036,
+            now,
+            i === 0 ? -0.42 : i === 2 ? 0.42 : 0
+          );
+        }
       }
 
+      if (s === 0 || s === 3 || s === 6 || s === 8 || s === 11 || s === 14) {
+        this.playRitualDrum(now, s === 0 || s === 8 ? 0.21 : 0.14, 132);
+      }
+      if (s === 4 || s === 12) {
+        this.playDrumSnare(now, 0.125);
+      }
+      if (s % 2 === 0) {
+        this.playDrumHat(now, 0.028, s === 10);
+      }
+
+      // Heavy ominous low cello/organ bass
       this.playMusicVoice({
         type: 'sawtooth',
         freq: roots[bar],
-        duration: 0.13,
-        gain: 0.14,
+        duration: 0.16,
+        gain: 0.11,
         startTime: now,
-        cutoff: 520,
+        cutoff: 430,
       });
 
-      const note = riff[bar][s];
+      const requiemRiff = [
+        [523.25, 0, 622.25, 587.33, 523.25, 0, 493.88, 0, 523.25, 0, 622.25, 0, 783.99, 0, 622.25, 0],
+        [493.88, 0, 587.33, 523.25, 493.88, 0, 440.0, 0, 493.88, 0, 587.33, 0, 739.99, 0, 587.33, 0],
+        [415.3, 0, 523.25, 493.88, 415.3, 0, 392.0, 0, 415.3, 0, 523.25, 0, 622.25, 0, 493.88, 0],
+        [392.0, 493.88, 587.33, 0, 698.46, 0, 622.25, 587.33, 523.25, 0, 493.88, 440.0, 392.0, 0, 493.88, 0],
+      ];
+      const note = requiemRiff[bar][s];
       if (note > 0) {
-        this.playMusicVoice({
-          type: 'square',
-          freq: note,
-          duration: 0.14,
-          gain: 0.045,
-          startTime: now,
-          cutoff: 2050,
-          echo: s === 4 || s === 12,
-        });
-      }
-      if (s === 0) {
-        this.playMusicVoice({
-          type: 'sawtooth',
-          freq: roots[bar] * 3,
-          duration: 0.85,
-          gain: 0.052,
-          startTime: now,
-          cutoff: 920,
-          echo: true,
-        });
+        this.playMysticHarp(note, 0.34, 0.06, now, s % 4 < 2 ? -0.22 : 0.22);
+        if (s === 0 || s === 12) {
+          this.playMysticalChime(note * 2, 1.05, 0.04, now, s === 0 ? -0.4 : 0.4);
+        }
       }
     }
   }
@@ -458,32 +559,193 @@ class RetroAudioEngine {
     if (!this.ctx || !this.musicGain) return;
     const osc = this.ctx.createOscillator();
     const osc2 = this.ctx.createOscillator();
+    const sub = this.ctx.createOscillator();
     const filter = this.ctx.createBiquadFilter();
     const amp = this.ctx.createGain();
 
     osc.type = 'sawtooth';
     osc2.type = 'triangle';
+    sub.type = 'sine';
     osc.frequency.setValueAtTime(freq, startTime);
     osc2.frequency.setValueAtTime(freq * 1.004, startTime);
+    sub.frequency.setValueAtTime(freq * 0.5, startTime);
 
     filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(280, startTime);
-    filter.frequency.linearRampToValueAtTime(480, startTime + duration * 0.45);
-    filter.frequency.linearRampToValueAtTime(240, startTime + duration);
+    filter.Q.value = 1.6;
+    filter.frequency.setValueAtTime(220, startTime);
+    filter.frequency.linearRampToValueAtTime(460, startTime + duration * 0.45);
+    filter.frequency.linearRampToValueAtTime(200, startTime + duration);
 
     amp.gain.setValueAtTime(0.001, startTime);
-    amp.gain.linearRampToValueAtTime(gain, startTime + 0.35);
+    amp.gain.linearRampToValueAtTime(gain, startTime + 0.32);
     amp.gain.exponentialRampToValueAtTime(0.001, startTime + duration);
 
     osc.connect(filter);
     osc2.connect(filter);
+    sub.connect(filter);
     filter.connect(amp);
     amp.connect(this.musicGain);
 
     osc.start(startTime);
     osc2.start(startTime);
+    sub.start(startTime);
     osc.stop(startTime + duration + 0.04);
     osc2.stop(startTime + duration + 0.04);
+    sub.stop(startTime + duration + 0.04);
+  }
+
+  private playEtherealChoir(
+    freq: number,
+    duration: number,
+    gain: number,
+    startTime: number,
+    pan = 0
+  ): void {
+    if (!this.ctx || !this.musicGain) return;
+    const oscA = this.ctx.createOscillator();
+    const oscB = this.ctx.createOscillator();
+    const formant = this.ctx.createBiquadFilter();
+    const amp = this.ctx.createGain();
+
+    oscA.type = 'triangle';
+    oscB.type = 'sine';
+    oscA.frequency.setValueAtTime(freq * 0.996, startTime);
+    oscB.frequency.setValueAtTime(freq * 1.004, startTime);
+
+    formant.type = 'bandpass';
+    formant.frequency.setValueAtTime(Math.min(1400, freq * 2.2), startTime);
+    formant.Q.value = 1.1;
+
+    amp.gain.setValueAtTime(0.0008, startTime);
+    amp.gain.linearRampToValueAtTime(gain, startTime + Math.min(0.45, duration * 0.28));
+    amp.gain.exponentialRampToValueAtTime(0.0008, startTime + duration);
+
+    oscA.connect(formant);
+    oscB.connect(formant);
+    formant.connect(amp);
+
+    if (Math.abs(pan) > 0.02 && typeof this.ctx.createStereoPanner === 'function') {
+      const p = this.ctx.createStereoPanner();
+      p.pan.value = pan;
+      amp.connect(p);
+      p.connect(this.musicGain);
+      if (this.musicVerbSend) p.connect(this.musicVerbSend);
+    } else {
+      amp.connect(this.musicGain);
+      if (this.musicVerbSend) amp.connect(this.musicVerbSend);
+    }
+
+    oscA.start(startTime);
+    oscB.start(startTime);
+    oscA.stop(startTime + duration + 0.04);
+    oscB.stop(startTime + duration + 0.04);
+  }
+
+  private playMysticHarp(
+    freq: number,
+    duration: number,
+    gain: number,
+    startTime: number,
+    pan = 0
+  ): void {
+    if (!this.ctx || !this.musicGain) return;
+    const osc = this.ctx.createOscillator();
+    const filter = this.ctx.createBiquadFilter();
+    const amp = this.ctx.createGain();
+
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(freq, startTime);
+
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(Math.min(3400, freq * 4.5), startTime);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(240, freq * 1.25), startTime + duration);
+
+    amp.gain.setValueAtTime(0.0008, startTime);
+    amp.gain.linearRampToValueAtTime(gain, startTime + 0.012);
+    amp.gain.exponentialRampToValueAtTime(0.0008, startTime + duration);
+
+    osc.connect(filter);
+    filter.connect(amp);
+
+    if (Math.abs(pan) > 0.02 && typeof this.ctx.createStereoPanner === 'function') {
+      const p = this.ctx.createStereoPanner();
+      p.pan.value = pan;
+      amp.connect(p);
+      p.connect(this.musicGain);
+      if (this.musicVerbSend) p.connect(this.musicVerbSend);
+    } else {
+      amp.connect(this.musicGain);
+      if (this.musicVerbSend) amp.connect(this.musicVerbSend);
+    }
+
+    osc.start(startTime);
+    osc.stop(startTime + duration + 0.03);
+  }
+
+  private playMysticalChime(
+    freq: number,
+    duration: number,
+    gain: number,
+    startTime: number,
+    pan = 0
+  ): void {
+    if (!this.ctx || !this.musicGain) return;
+    const fund = this.ctx.createOscillator();
+    const over = this.ctx.createOscillator();
+    const ampFund = this.ctx.createGain();
+    const ampOver = this.ctx.createGain();
+
+    fund.type = 'sine';
+    over.type = 'sine';
+    fund.frequency.setValueAtTime(freq, startTime);
+    over.frequency.setValueAtTime(freq * 2.0, startTime);
+
+    ampFund.gain.setValueAtTime(0.0008, startTime);
+    ampFund.gain.linearRampToValueAtTime(gain, startTime + 0.01);
+    ampFund.gain.exponentialRampToValueAtTime(0.0006, startTime + duration);
+
+    ampOver.gain.setValueAtTime(0.0006, startTime);
+    ampOver.gain.linearRampToValueAtTime(gain * 0.28, startTime + 0.008);
+    ampOver.gain.exponentialRampToValueAtTime(0.0006, startTime + duration * 0.42);
+
+    fund.connect(ampFund);
+    over.connect(ampOver);
+
+    const route = (node: GainNode) => {
+      if (Math.abs(pan) > 0.02 && typeof this.ctx!.createStereoPanner === 'function') {
+        const p = this.ctx!.createStereoPanner();
+        p.pan.value = pan;
+        node.connect(p);
+        p.connect(this.musicGain!);
+        if (this.musicVerbSend) p.connect(this.musicVerbSend);
+      } else {
+        node.connect(this.musicGain!);
+        if (this.musicVerbSend) node.connect(this.musicVerbSend);
+      }
+    };
+    route(ampFund);
+    route(ampOver);
+
+    fund.start(startTime);
+    over.start(startTime);
+    fund.stop(startTime + duration + 0.03);
+    over.stop(startTime + duration * 0.45 + 0.03);
+  }
+
+  private playRitualDrum(startTime: number, gain: number, punchFreq = 98): void {
+    if (!this.ctx || !this.musicGain) return;
+    const osc = this.ctx.createOscillator();
+    const amp = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(punchFreq, startTime);
+    osc.frequency.exponentialRampToValueAtTime(34, startTime + 0.16);
+    amp.gain.setValueAtTime(gain, startTime);
+    amp.gain.exponentialRampToValueAtTime(0.001, startTime + 0.22);
+    osc.connect(amp);
+    amp.connect(this.musicGain);
+    if (this.musicVerbSend) amp.connect(this.musicVerbSend);
+    osc.start(startTime);
+    osc.stop(startTime + 0.24);
   }
 
   private playMusicVoice(params: {
@@ -525,8 +787,8 @@ class RetroAudioEngine {
     }
 
     amp.connect(this.musicGain);
-    if (params.echo && this.echoSend) {
-      amp.connect(this.echoSend);
+    if (params.echo && this.musicVerbSend) {
+      amp.connect(this.musicVerbSend);
     }
     osc.start(params.startTime);
     osc.stop(params.startTime + params.duration + 0.03);
@@ -621,7 +883,14 @@ class RetroAudioEngine {
     echo?: boolean;
     pan?: number;
   }): void {
-    if (this.muted || !this.ctx || !this.sfxGain || !this.noiseBuffer || this.ctx.state !== 'running') {
+    if (
+      this.muted ||
+      !this.sfxEnabled ||
+      !this.ctx ||
+      !this.sfxGain ||
+      !this.noiseBuffer ||
+      this.ctx.state !== 'running'
+    ) {
       return;
     }
     if (this.activeSfxVoices >= this.maxSfxVoices) return;
@@ -664,7 +933,15 @@ class RetroAudioEngine {
     echo?: boolean;
     pan?: number;
   }): void {
-    if (this.muted || !this.ctx || !this.sfxGain || this.ctx.state !== 'running') return;
+    if (
+      this.muted ||
+      !this.sfxEnabled ||
+      !this.ctx ||
+      !this.sfxGain ||
+      this.ctx.state !== 'running'
+    ) {
+      return;
+    }
     if (this.activeSfxVoices >= this.maxSfxVoices) return;
 
     const now = this.ctx.currentTime + (params.delay ?? 0);
@@ -773,78 +1050,78 @@ class RetroAudioEngine {
 
   playShot(kind: 'pulse' | 'arc' | 'nova' | 'seeker' | 'cleaver' | 'lance' | 'flail' | 'mine' | 'lamp'): void {
     const now = performance.now();
-    if (now - this.lastShotAt < 46) return;
+    if (now - this.lastShotAt < 85) return;
     this.lastShotAt = now;
 
     if (kind === 'pulse' || kind === 'lance') {
       this.playTone({
         type: 'triangle',
-        freqStart: kind === 'lance' ? 680 : 540,
-        freqEnd: kind === 'lance' ? 210 : 185,
-        duration: 0.068,
-        gain: 0.058,
+        freqStart: kind === 'lance' ? 620 : 500,
+        freqEnd: kind === 'lance' ? 200 : 175,
+        duration: 0.06,
+        gain: 0.036,
         vary: true,
       });
       this.playNoiseBurst({
-        duration: 0.04,
-        gain: 0.044,
+        duration: 0.034,
+        gain: 0.025,
         filterType: 'bandpass',
-        freqStart: 2800,
-        freqEnd: 1050,
+        freqStart: 2400,
+        freqEnd: 950,
       });
     } else if (kind === 'arc') {
       this.playNoiseBurst({
-        duration: 0.085,
-        gain: 0.082,
+        duration: 0.075,
+        gain: 0.045,
         filterType: 'bandpass',
-        freqStart: 4400,
-        freqEnd: 920,
-        q: 2.3,
+        freqStart: 3800,
+        freqEnd: 880,
+        q: 2.1,
         echo: true,
       });
-      this.playTone({ type: 'sawtooth', freqStart: 1160, freqEnd: 300, duration: 0.09, gain: 0.055, vary: true });
+      this.playTone({ type: 'sawtooth', freqStart: 960, freqEnd: 280, duration: 0.078, gain: 0.032, vary: true });
     } else if (kind === 'nova' || kind === 'mine') {
       this.playNoiseBurst({
-        duration: 0.24,
-        gain: 0.11,
+        duration: 0.2,
+        gain: 0.065,
         filterType: 'lowpass',
-        freqStart: 1650,
-        freqEnd: 170,
+        freqStart: 1450,
+        freqEnd: 160,
         echo: true,
       });
-      this.playTone({ type: 'triangle', freqStart: 245, freqEnd: 68, duration: 0.22, gain: 0.092, vary: true });
+      this.playTone({ type: 'triangle', freqStart: 230, freqEnd: 66, duration: 0.19, gain: 0.056, vary: true });
     } else if (kind === 'cleaver' || kind === 'flail') {
       this.playNoiseBurst({
-        duration: 0.15,
-        gain: 0.11,
+        duration: 0.13,
+        gain: 0.064,
         filterType: 'bandpass',
-        freqStart: kind === 'flail' ? 1450 : 1950,
-        freqEnd: 360,
+        freqStart: kind === 'flail' ? 1350 : 1750,
+        freqEnd: 340,
         q: 1.4,
       });
       this.playTone({
         type: 'sawtooth',
-        freqStart: kind === 'flail' ? 290 : 370,
-        freqEnd: 100,
-        duration: 0.13,
-        gain: 0.068,
+        freqStart: kind === 'flail' ? 270 : 340,
+        freqEnd: 95,
+        duration: 0.11,
+        gain: 0.042,
         vary: true,
-        cutoff: 1250,
+        cutoff: 1100,
       });
     } else {
-      this.playTone({ type: 'sine', freqStart: 720, freqEnd: 1160, duration: 0.09, gain: 0.05, vary: true, echo: true });
+      this.playTone({ type: 'sine', freqStart: 680, freqEnd: 1080, duration: 0.08, gain: 0.034, vary: true, echo: true });
       this.playNoiseBurst({
-        duration: 0.06,
-        gain: 0.035,
+        duration: 0.05,
+        gain: 0.022,
         filterType: 'highpass',
-        freqStart: 3200,
-        freqEnd: 1800,
+        freqStart: 2800,
+        freqEnd: 1500,
       });
     }
   }
 
   // =========================================================================
-  // COMBAT & MATERIAL COLLISION / IMPACT SFX (BROTATO / VS PUNCHY LAYERED)
+  // COMBAT & MATERIAL COLLISION / IMPACT SFX (BALANCED, NON-FATIGUING)
   // =========================================================================
 
   playImpact(opts: ImpactSoundOptions = {}): void {
@@ -869,180 +1146,180 @@ class RetroAudioEngine {
       : 'light';
 
     const minGapMs: Record<ImpactChannel, number> = {
-      light: 38,
-      heavy: 48,
-      blocked: 70,
-      synergy: 60,
-      kill: 44,
+      light: 85,
+      heavy: 95,
+      blocked: 115,
+      synergy: 115,
+      kill: 78,
     };
 
     if (now - this.lastImpactAt[channel] < minGapMs[channel]) return;
     this.lastImpactAt[channel] = now;
 
-    // 1. Material-specific collision body & transient
+    // 1. Material-specific collision body & transient (attenuated for clarity)
     if (material === 'armor' || material === 'stone') {
       this.playTone({
         type: 'square',
-        freqStart: heavy ? 540 : 680,
-        freqEnd: heavy ? 175 : 240,
-        duration: heavy ? 0.11 : 0.065,
-        gain: heavy ? 0.075 : 0.048,
+        freqStart: heavy ? 490 : 620,
+        freqEnd: heavy ? 165 : 220,
+        duration: heavy ? 0.09 : 0.055,
+        gain: heavy ? 0.042 : 0.026,
         vary: true,
-        cutoff: 1950,
+        cutoff: 1650,
         pan,
       });
       this.playNoiseBurst({
-        duration: heavy ? 0.09 : 0.045,
-        gain: heavy ? 0.095 : 0.055,
+        duration: heavy ? 0.075 : 0.038,
+        gain: heavy ? 0.048 : 0.028,
         filterType: 'bandpass',
-        freqStart: 2500,
-        freqEnd: 780,
-        q: 2.1,
+        freqStart: 2100,
+        freqEnd: 720,
+        q: 2.0,
         pan,
       });
     } else if (material === 'slime') {
       this.playTone({
         type: 'sine',
-        freqStart: 260,
-        freqEnd: 520,
-        duration: 0.065,
-        gain: 0.055,
+        freqStart: 250,
+        freqEnd: 460,
+        duration: 0.055,
+        gain: 0.032,
         vary: true,
         pan,
       });
       this.playNoiseBurst({
-        duration: 0.055,
-        gain: 0.052,
+        duration: 0.045,
+        gain: 0.026,
         filterType: 'bandpass',
-        freqStart: 1350,
-        freqEnd: 460,
-        q: 2.4,
+        freqStart: 1200,
+        freqEnd: 440,
+        q: 2.2,
         pan,
       });
     } else if (material === 'wasp') {
       this.playTone({
         type: 'triangle',
-        freqStart: 420,
-        freqEnd: 135,
-        duration: 0.048,
-        gain: 0.052,
+        freqStart: 390,
+        freqEnd: 130,
+        duration: 0.042,
+        gain: 0.03,
         vary: true,
         pan,
       });
       this.playNoiseBurst({
-        duration: 0.036,
-        gain: 0.058,
+        duration: 0.03,
+        gain: 0.028,
         filterType: 'highpass',
-        freqStart: 2200,
-        freqEnd: 950,
+        freqStart: 2000,
+        freqEnd: 900,
         pan,
       });
     } else if (material === 'spirit') {
       this.playTone({
         type: 'sine',
-        freqStart: 620,
-        freqEnd: 240,
-        duration: 0.09,
-        gain: 0.048,
+        freqStart: 580,
+        freqEnd: 230,
+        duration: 0.075,
+        gain: 0.028,
         vary: true,
         echo: true,
         pan,
       });
       this.playNoiseBurst({
-        duration: 0.06,
-        gain: 0.042,
+        duration: 0.05,
+        gain: 0.022,
         filterType: 'bandpass',
-        freqStart: 3100,
-        freqEnd: 1200,
+        freqStart: 2600,
+        freqEnd: 1100,
         q: 1.8,
         pan,
       });
     } else if (material === 'boss') {
       this.playTone({
         type: 'sine',
-        freqStart: 145,
+        freqStart: 140,
         freqEnd: 38,
-        duration: 0.16,
-        gain: 0.135,
+        duration: 0.14,
+        gain: 0.08,
         vary: true,
         pan,
       });
       this.playTone({
         type: 'sawtooth',
-        freqStart: 290,
-        freqEnd: 88,
-        duration: 0.11,
-        gain: 0.068,
-        cutoff: 1100,
+        freqStart: 260,
+        freqEnd: 86,
+        duration: 0.095,
+        gain: 0.038,
+        cutoff: 950,
         vary: true,
         pan,
       });
       this.playNoiseBurst({
-        duration: 0.12,
-        gain: 0.115,
+        duration: 0.1,
+        gain: 0.06,
         filterType: 'lowpass',
-        freqStart: 1550,
-        freqEnd: 220,
+        freqStart: 1300,
+        freqEnd: 210,
         pan,
       });
     } else {
       if (heavy) {
         this.playTone({
           type: 'sine',
-          freqStart: 175,
+          freqStart: 165,
           freqEnd: 46,
-          duration: 0.135,
-          gain: 0.115,
+          duration: 0.115,
+          gain: 0.065,
           vary: true,
           pan,
         });
         this.playNoiseBurst({
-          duration: 0.11,
-          gain: 0.11,
+          duration: 0.09,
+          gain: 0.056,
           filterType: 'lowpass',
-          freqStart: 1450,
-          freqEnd: 240,
+          freqStart: 1250,
+          freqEnd: 220,
           pan,
         });
       } else {
         this.playTone({
           type: 'triangle',
-          freqStart: 240,
-          freqEnd: 84,
-          duration: 0.052,
-          gain: 0.055,
+          freqStart: 230,
+          freqEnd: 82,
+          duration: 0.045,
+          gain: 0.032,
           vary: true,
           pan,
         });
         this.playNoiseBurst({
-          duration: 0.038,
-          gain: 0.048,
+          duration: 0.032,
+          gain: 0.025,
           filterType: 'bandpass',
-          freqStart: 1850,
-          freqEnd: 620,
+          freqStart: 1650,
+          freqEnd: 580,
           pan,
         });
       }
     }
 
-    // 2. Weapon contact signature overlay
+    // 2. Subtle weapon contact accent
     if (weaponId === 'blades' || weaponId === 'cleaver' || weaponId === 'flail' || weaponId === 'lance') {
       this.playNoiseBurst({
-        duration: 0.042,
-        gain: 0.045,
+        duration: 0.036,
+        gain: 0.022,
         filterType: 'highpass',
-        freqStart: 3400,
-        freqEnd: 1600,
+        freqStart: 2900,
+        freqEnd: 1400,
         pan,
       });
     } else if (weaponId === 'arc') {
       this.playNoiseBurst({
-        duration: 0.05,
-        gain: 0.055,
+        duration: 0.042,
+        gain: 0.026,
         filterType: 'bandpass',
-        freqStart: 5200,
-        freqEnd: 1500,
-        q: 2.5,
+        freqStart: 4400,
+        freqEnd: 1400,
+        q: 2.3,
         pan,
       });
     }
@@ -1051,10 +1328,10 @@ class RetroAudioEngine {
     if (isCrit) {
       this.playTone({
         type: 'triangle',
-        freqStart: 1240,
-        freqEnd: 1760,
-        duration: 0.075,
-        gain: 0.052,
+        freqStart: 1120,
+        freqEnd: 1580,
+        duration: 0.065,
+        gain: 0.028,
         vary: true,
         pan,
       });
@@ -1063,30 +1340,22 @@ class RetroAudioEngine {
     // 4. Elemental synergy burst
     if (isSynergy) {
       this.playNoiseBurst({
-        duration: 0.14,
-        gain: 0.125,
+        duration: 0.12,
+        gain: 0.062,
         filterType: 'bandpass',
-        freqStart: 4600,
-        freqEnd: 880,
-        q: 2.4,
+        freqStart: 3900,
+        freqEnd: 840,
+        q: 2.2,
         echo: true,
         pan,
       });
       this.playTone({
         type: 'sawtooth',
-        freqStart: 920,
-        freqEnd: 260,
-        duration: 0.12,
-        gain: 0.075,
+        freqStart: 860,
+        freqEnd: 240,
+        duration: 0.1,
+        gain: 0.04,
         echo: true,
-        pan,
-      });
-      this.playTone({
-        type: 'sine',
-        freqStart: 155,
-        freqEnd: 44,
-        duration: 0.15,
-        gain: 0.11,
         pan,
       });
     }
@@ -1094,41 +1363,41 @@ class RetroAudioEngine {
     // 5. Lethal kill pop / crunch finisher
     if (isKill) {
       if (isBoss) {
-        this.duckMusic(0.45, 0.08);
+        this.duckMusic(0.42, 0.1);
         this.playExplosion(pan);
         this.playTone({
           type: 'sawtooth',
-          freqStart: 220,
+          freqStart: 210,
           freqEnd: 36,
-          duration: 0.42,
-          gain: 0.15,
-          cutoff: 680,
+          duration: 0.36,
+          gain: 0.095,
+          cutoff: 620,
           echo: true,
         });
       } else if (heavy) {
         this.playTone({
           type: 'sine',
-          freqStart: 135,
+          freqStart: 132,
           freqEnd: 36,
-          duration: 0.16,
-          gain: 0.115,
+          duration: 0.13,
+          gain: 0.062,
           pan,
         });
         this.playNoiseBurst({
-          duration: 0.11,
-          gain: 0.095,
+          duration: 0.09,
+          gain: 0.048,
           filterType: 'lowpass',
-          freqStart: 1200,
-          freqEnd: 180,
+          freqStart: 1050,
+          freqEnd: 170,
           pan,
         });
       } else {
         this.playTone({
           type: 'sine',
-          freqStart: 340,
-          freqEnd: 125,
-          duration: 0.052,
-          gain: 0.052,
+          freqStart: 320,
+          freqEnd: 120,
+          duration: 0.046,
+          gain: 0.028,
           vary: true,
           pan,
         });
@@ -1144,44 +1413,44 @@ class RetroAudioEngine {
   /** Projectile or slash colliding with stone pillar / ancient tree obstacle */
   playObstacleHit(kind: 'torch' | 'tree' = 'torch', pan?: number): void {
     const now = performance.now();
-    if (now - this.lastPillarHitAt < 65) return;
+    if (now - this.lastPillarHitAt < 120) return;
     this.lastPillarHitAt = now;
 
     if (kind === 'tree') {
       this.playTone({
         type: 'triangle',
-        freqStart: 210,
-        freqEnd: 88,
-        duration: 0.065,
-        gain: 0.055,
+        freqStart: 200,
+        freqEnd: 84,
+        duration: 0.055,
+        gain: 0.028,
         vary: true,
-        cutoff: 720,
+        cutoff: 680,
         pan,
       });
       this.playNoiseBurst({
-        duration: 0.04,
-        gain: 0.045,
+        duration: 0.034,
+        gain: 0.022,
         filterType: 'bandpass',
-        freqStart: 950,
-        freqEnd: 380,
+        freqStart: 900,
+        freqEnd: 360,
         pan,
       });
     } else {
       this.playTone({
         type: 'triangle',
-        freqStart: 1480,
-        freqEnd: 740,
-        duration: 0.055,
-        gain: 0.042,
+        freqStart: 1320,
+        freqEnd: 680,
+        duration: 0.048,
+        gain: 0.024,
         vary: true,
         pan,
       });
       this.playNoiseBurst({
-        duration: 0.038,
-        gain: 0.048,
+        duration: 0.032,
+        gain: 0.024,
         filterType: 'highpass',
-        freqStart: 2800,
-        freqEnd: 1100,
+        freqStart: 2400,
+        freqEnd: 1000,
         pan,
       });
     }
@@ -1190,24 +1459,24 @@ class RetroAudioEngine {
   /** Close-call dash whoosh + temporal glint when dashing through enemies */
   playDashEvade(pan?: number): void {
     const now = performance.now();
-    if (now - this.lastDashDodgeAt < 180) return;
+    if (now - this.lastDashDodgeAt < 200) return;
     this.lastDashDodgeAt = now;
 
     this.playTone({
       type: 'sine',
-      freqStart: 660,
-      freqEnd: 1320,
-      duration: 0.11,
-      gain: 0.055,
+      freqStart: 620,
+      freqEnd: 1220,
+      duration: 0.1,
+      gain: 0.038,
       echo: true,
       pan,
     });
     this.playNoiseBurst({
-      duration: 0.09,
-      gain: 0.065,
+      duration: 0.08,
+      gain: 0.04,
       filterType: 'bandpass',
-      freqStart: 2400,
-      freqEnd: 900,
+      freqStart: 2100,
+      freqEnd: 850,
       q: 1.8,
       pan,
     });
@@ -1216,33 +1485,33 @@ class RetroAudioEngine {
   /** Metallic shield deflection clang (Shieldman frontal block) */
   playShieldBlock(pan?: number): void {
     const now = performance.now();
-    if (now - this.lastBlockAt < 70) return;
+    if (now - this.lastBlockAt < 115) return;
     this.lastBlockAt = now;
     this.playTone({
       type: 'square',
-      freqStart: 920,
-      freqEnd: 610,
-      duration: 0.072,
-      gain: 0.054,
+      freqStart: 860,
+      freqEnd: 560,
+      duration: 0.065,
+      gain: 0.03,
       vary: true,
-      cutoff: 2200,
+      cutoff: 1900,
       pan,
     });
     this.playTone({
       type: 'triangle',
-      freqStart: 1380,
-      freqEnd: 920,
-      duration: 0.095,
-      gain: 0.052,
+      freqStart: 1260,
+      freqEnd: 860,
+      duration: 0.08,
+      gain: 0.028,
       vary: true,
       pan,
     });
     this.playNoiseBurst({
-      duration: 0.04,
-      gain: 0.05,
+      duration: 0.035,
+      gain: 0.025,
       filterType: 'highpass',
-      freqStart: 3200,
-      freqEnd: 1400,
+      freqStart: 2800,
+      freqEnd: 1300,
       pan,
     });
   }
@@ -1250,29 +1519,20 @@ class RetroAudioEngine {
   /** Crystalline barrier shatter when Mender shield breaks */
   playShieldBreak(pan?: number): void {
     this.playNoiseBurst({
-      duration: 0.18,
-      gain: 0.12,
+      duration: 0.16,
+      gain: 0.065,
       filterType: 'highpass',
-      freqStart: 2800,
-      freqEnd: 680,
+      freqStart: 2400,
+      freqEnd: 640,
       echo: true,
       pan,
     });
     this.playTone({
       type: 'triangle',
-      freqStart: 1040,
-      freqEnd: 310,
-      duration: 0.16,
-      gain: 0.075,
-      pan,
-    });
-    this.playTone({
-      type: 'sine',
-      freqStart: 1560,
-      freqEnd: 620,
-      duration: 0.12,
-      gain: 0.048,
-      delay: 0.025,
+      freqStart: 980,
+      freqEnd: 290,
+      duration: 0.14,
+      gain: 0.045,
       pan,
     });
   }
@@ -1280,24 +1540,24 @@ class RetroAudioEngine {
   /** Heavy detonation (Bomber self-destruct, barrel/trap blast, boss death) */
   playExplosion(pan?: number): void {
     const now = performance.now();
-    if (now - this.lastExplosionAt < 65) return;
+    if (now - this.lastExplosionAt < 105) return;
     this.lastExplosionAt = now;
     this.duckMusic(0.22, 0.18);
-    this.playTone({ type: 'sine', freqStart: 128, freqEnd: 32, duration: 0.3, gain: 0.17, pan });
+    this.playTone({ type: 'sine', freqStart: 120, freqEnd: 32, duration: 0.26, gain: 0.095, pan });
     this.playTone({
       type: 'sawtooth',
-      freqStart: 95,
+      freqStart: 90,
       freqEnd: 28,
-      duration: 0.26,
-      gain: 0.09,
-      cutoff: 360,
+      duration: 0.22,
+      gain: 0.052,
+      cutoff: 340,
       pan,
     });
     this.playNoiseBurst({
-      duration: 0.32,
-      gain: 0.19,
+      duration: 0.26,
+      gain: 0.105,
       filterType: 'lowpass',
-      freqStart: 1180,
+      freqStart: 1050,
       freqEnd: 105,
       echo: true,
       pan,

@@ -15,6 +15,13 @@ export interface TranslationDict {
   bestScore: string;
   goldLabel: string;
   startRun: string;
+  prepareTitle: string;
+  backLabel: string;
+  enterBattleBtn: string;
+  sectionHero: string;
+  sectionArena: string;
+  sectionRules: string;
+  itemsCountSuffix: string;
   armoryBtn: string;
   handbookBtn: string;
   settings: string;
@@ -71,6 +78,8 @@ export interface TranslationDict {
   settingsTitle: string;
   languageLabel: string;
   audioLabel: string;
+  bgMusicLabel: string;
+  sfxSoundLabel: string;
   audioOn: string;
   audioOff: string;
   screenShakeLabel: string;
@@ -180,9 +189,16 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
     bestScore: 'KỶ LỤC',
     goldLabel: 'VÀNG',
     startRun: 'BẮT ĐẦU',
-    armoryBtn: 'Kho Vũ Khí',
-    handbookBtn: 'Sổ Tay',
-    settings: 'Cài đặt',
+    prepareTitle: 'CHUẨN BỊ XUẤT TRẬN',
+    backLabel: 'Quay lại',
+    enterBattleBtn: 'VÀO TRẬN',
+    sectionHero: '1 · CHỌN NHÂN VẬT',
+    sectionArena: '2 · CHỌN ĐẤU TRƯỜNG',
+    sectionRules: '3 · LUẬT CHƠI',
+    itemsCountSuffix: 'mục',
+    armoryBtn: 'KHO VŨ KHÍ',
+    handbookBtn: 'SỔ TAY',
+    settings: 'CÀI ĐẶT',
     controlHint:
       'WASD / Mũi tên: Di chuyển · Giữ chuột: Đi theo · Nhấn/Giữ Space: Lướt & Chạy nhanh · P: Tạm dừng',
     chooseHeroLabel: 'Chọn lớp nhân vật',
@@ -216,7 +232,7 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
     spdLabel: 'Tốc',
     dmgLabel: 'Sát thương',
     critLabel: 'Chí mạng',
-    versionTag: 'v0.1 alpha · by korrlendev',
+    versionTag: 'v1.0 beta by KorlenDev',
     lvPrefix: 'Cấp',
     lvShortPrefix: 'Lv',
     waveLabel: 'Đợt',
@@ -264,7 +280,9 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
     backToTitle: 'VỀ MÀN HÌNH CHÍNH',
     settingsTitle: 'CÀI ĐẶT',
     languageLabel: 'Ngôn ngữ',
-    audioLabel: 'Âm thanh',
+    audioLabel: 'Âm thanh tổng',
+    bgMusicLabel: 'Nhạc nền',
+    sfxSoundLabel: 'Hiệu ứng va chạm / VFX',
     audioOn: 'Bật',
     audioOff: 'Tắt',
     screenShakeLabel: 'Rung màn hình',
@@ -469,9 +487,16 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
     bestScore: 'BEST',
     goldLabel: 'GOLD',
     startRun: 'START',
-    armoryBtn: 'Armory',
-    handbookBtn: 'Handbook',
-    settings: 'Settings',
+    prepareTitle: 'PREPARE FOR BATTLE',
+    backLabel: 'Back',
+    enterBattleBtn: 'ENTER BATTLE',
+    sectionHero: '1 · CHOOSE HERO',
+    sectionArena: '2 · CHOOSE ARENA',
+    sectionRules: '3 · GAME RULES',
+    itemsCountSuffix: 'items',
+    armoryBtn: 'ARMORY',
+    handbookBtn: 'HANDBOOK',
+    settings: 'SETTINGS',
     controlHint:
       'WASD / Arrows Move · Hold Mouse Move · Tap/Hold Space Dash & Sprint · P Pause',
     chooseHeroLabel: 'Choose hero class',
@@ -505,7 +530,7 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
     spdLabel: 'SPD',
     dmgLabel: 'DMG',
     critLabel: 'Crit',
-    versionTag: 'v0.1 alpha · by korrlendev',
+    versionTag: 'v1.0 beta by KorlenDev',
     lvPrefix: 'LV',
     lvShortPrefix: 'Lv',
     waveLabel: 'Wave',
@@ -553,7 +578,9 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
     backToTitle: 'TITLE SCREEN',
     settingsTitle: 'SETTINGS',
     languageLabel: 'Language',
-    audioLabel: 'Sound FX',
+    audioLabel: 'Master Audio',
+    bgMusicLabel: 'Background Music',
+    sfxSoundLabel: 'Impact & VFX Sound',
     audioOn: 'On',
     audioOff: 'Off',
     screenShakeLabel: 'Screen Shake',

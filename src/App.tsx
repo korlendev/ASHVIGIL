@@ -10,11 +10,9 @@ import {
   SettingsModal,
   StageClearModal,
 } from './components/Modals';
-import { PixelSprite } from './components/PixelSprite';
-import { TitleScreen } from './components/TitleScreen';
+import { TitleScreen, type TitleMenuStep } from './components/TitleScreen';
 import { retroAudio } from './game/audio';
 import { PixelSwarmEngine } from './game/engine';
-import { TRANSLATIONS } from './game/i18n';
 import {
   ALL_META_UPGRADE_IDS,
   CAMPAIGN_STAGE_ORDER,
@@ -42,10 +40,13 @@ import type {
   TouchControlMode,
   UpgradeOption,
 } from './game/types';
+import { requestImmersiveLandscape, useViewportProfile } from './game/viewport';
 
 const LANG_STORAGE_KEY = 'pixel_swarm_language';
 const META_STORAGE_KEY = 'pixel_swarm_meta_v1';
-const TOUCH_STORAGE_KEY = 'ashvigil_touch_controls';
+const MUSIC_STORAGE_KEY = 'ashvigil_music_enabled';
+const SFX_STORAGE_KEY = 'ashvigil_sfx_enabled';
+const TOUCH_MODE_STORAGE_KEY = 'ashvigil_touch_mode';
 
 const INITIAL_HUD: HudSnapshot = {
   hp: 100,
@@ -135,6 +136,8 @@ export default function App() {
   const engineRef = useRef<PixelSwarmEngine | null>(null);
   const bankedRunGoldRef = useRef(0);
 
+  const viewport = useViewportProfile();
+
   const [language, setLanguage] = useState<Language>(() => {
     try {
       const saved = localStorage.getItem(LANG_STORAGE_KEY);
@@ -143,19 +146,12 @@ export default function App() {
       return 'vi';
     }
   });
-  const [touchControlMode, setTouchControlMode] = useState<TouchControlMode>(() => {
-    try {
-      const saved = localStorage.getItem(TOUCH_STORAGE_KEY);
-      return saved === 'on' || saved === 'off' ? saved : 'auto';
-    } catch {
-      return 'auto';
-    }
-  });
   const [metaSave, setMetaSave] = useState<MetaSaveData>(() => loadMetaSave());
   const metaSaveRef = useRef<MetaSaveData>(metaSave);
   metaSaveRef.current = metaSave;
 
   const [gameState, setGameState] = useState<GameState>('title');
+  const [menuStep, setMenuStep] = useState<TitleMenuStep>('home');
   const [selectedHero, setSelectedHero] = useState<HeroId>('ranger');
   const [selectedMap, setSelectedMap] = useState<MapId>('courtyard');
   const [selectedMode, setSelectedMode] = useState<GameMode>('standard');
@@ -165,7 +161,29 @@ export default function App() {
   const [stageClearSummary, setStageClearSummary] = useState<StageClearSummary | null>(null);
   const [runSummary, setRunSummary] = useState<RunSummary | null>(null);
   const [muted, setMuted] = useState(false);
+  const [musicEnabled, setMusicEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(MUSIC_STORAGE_KEY) !== '0';
+    } catch {
+      return true;
+    }
+  });
+  const [sfxEnabled, setSfxEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(SFX_STORAGE_KEY) !== '0';
+    } catch {
+      return true;
+    }
+  });
   const [screenShake, setScreenShake] = useState(true);
+  const [touchMode, setTouchMode] = useState<TouchControlMode>(() => {
+    try {
+      const saved = localStorage.getItem(TOUCH_MODE_STORAGE_KEY);
+      return saved === 'on' || saved === 'off' ? saved : 'auto';
+    } catch {
+      return 'auto';
+    }
+  });
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [armoryOpen, setArmoryOpen] = useState(false);
   const [handbookOpen, setHandbookOpen] = useState(false);
@@ -175,33 +193,37 @@ export default function App() {
     mode: GameMode;
     difficulty: DifficultyId;
   } | null>(null);
-  const [isPortraitMobile, setIsPortraitMobile] = useState(false);
-  const [portraitDismissed, setPortraitDismissed] = useState(false);
+
+  const showTouchControls =
+    touchMode === 'on' ? true : touchMode === 'off' ? false : viewport.isMobile;
 
   useEffect(() => {
     document.documentElement.lang = language;
   }, [language]);
 
   useEffect(() => {
-    const checkOrientation = () => {
-      const portrait = window.innerHeight > window.innerWidth && window.innerWidth < 768;
-      setIsPortraitMobile(portrait);
-      if (!portrait) {
-        setPortraitDismissed(false);
-      }
+    document.body.dataset.device = viewport.deviceKind;
+    document.body.dataset.standalone = viewport.isStandaloneApp ? '1' : '0';
+  }, [viewport.deviceKind, viewport.isStandaloneApp]);
+
+  useEffect(() => {
+    if (!viewport.isMobile) return;
+    // Standalone / APK contexts allow immediate orientation/fullscreen lock; web mobile unlocks on first tap
+    void requestImmersiveLandscape(true);
+    const onFirstMobileGesture = () => {
+      void requestImmersiveLandscape(true);
     };
-    checkOrientation();
-    window.addEventListener('resize', checkOrientation);
-    window.addEventListener('orientationchange', checkOrientation);
+    window.addEventListener('pointerdown', onFirstMobileGesture, { passive: true, once: true });
     return () => {
-      window.removeEventListener('resize', checkOrientation);
-      window.removeEventListener('orientationchange', checkOrientation);
+      window.removeEventListener('pointerdown', onFirstMobileGesture);
     };
-  }, []);
+  }, [viewport.isMobile]);
 
   useEffect(() => {
     document.body.dataset.state = 'title';
     retroAudio.initAutoAudio();
+    retroAudio.setMusicEnabled(musicEnabled);
+    retroAudio.setSfxEnabled(sfxEnabled);
     retroAudio.setMusicScene('title');
 
     const mountEl = mountRef.current;
@@ -210,7 +232,12 @@ export default function App() {
     const initialMeta = loadMetaSave();
     metaSaveRef.current = initialMeta;
     const engine = new PixelSwarmEngine(mountEl, {
-      onStateChange: (next) => setGameState(next),
+      onStateChange: (next) => {
+        setGameState(next);
+        if (next === 'title') {
+          setMenuStep('home');
+        }
+      },
       onHudUpdate: (snapshot) => setHud(snapshot),
       onLevelUpDraft: (options) => setDraftOptions(options),
       onStageClear: (summary) => {
@@ -255,6 +282,14 @@ export default function App() {
         paramMode === 'campaign' || paramMode === 'endless' ? paramMode : 'standard';
       const startDiff: DifficultyId =
         paramDiff === 'easy' || paramDiff === 'hard' ? paramDiff : 'medium';
+      const paramBoss = params.get('boss');
+      const previewBoss =
+        paramBoss === 'treantBoss' ||
+        paramBoss === 'crimsonBoss' ||
+        paramBoss === 'overlord' ||
+        paramBoss === 'boss'
+          ? paramBoss
+          : undefined;
       setSelectedMap(startMap);
       setSelectedMode(startMode);
       setSelectedDifficulty(startDiff);
@@ -266,7 +301,38 @@ export default function App() {
         difficulty: startDiff,
         metaUpgrades: initialMeta.upgrades,
         fromAutostart: true,
+        previewBoss,
       });
+
+      const paramGameover = params.get('gameover');
+      if (paramGameover === 'victory' || paramGameover === 'defeat') {
+        const isVictory = paramGameover === 'victory';
+        engine.pauseGame();
+        setGameState('gameover');
+        setRunSummary({
+          outcome: isVictory ? 'victory' : 'defeat',
+          reasonKey: isVictory ? 'boss_vanquished' : 'overwhelmed',
+          elapsedSeconds: isVictory ? 182 : 114,
+          level: isVictory ? 18 : 11,
+          kills: isVictory ? 642 : 284,
+          score: isVictory ? 14850 : 5120,
+          bestScore: isVictory ? 14850 : Math.max(initialMeta.bestScore, 5120),
+          goldEarned: isVictory ? 420 : 135,
+          totalGold: initialMeta.gold,
+          wave: isVictory ? 6 : 4,
+          campaignStage: 1,
+          heroId: 'ranger',
+          mapId: startMap,
+          mode: startMode,
+          difficulty: startDiff,
+          weapons: [
+            { id: 'pulse', level: 5, evolved: true, damageDealt: 18400, color: '#8dbb74' },
+            { id: 'blades', level: 4, evolved: false, damageDealt: 9250, color: '#d99b38' },
+            { id: 'arc', level: 3, evolved: false, damageDealt: 6180, color: '#7bb5d4' },
+          ],
+          bossHpRemainingRatio: isVictory ? 0 : 0.38,
+        });
+      }
     }
 
     return () => {
@@ -284,20 +350,39 @@ export default function App() {
     }
   }, []);
 
-  const handleChangeTouchControlMode = useCallback((mode: TouchControlMode) => {
-    setTouchControlMode(mode);
-    try {
-      localStorage.setItem(TOUCH_STORAGE_KEY, mode);
-    } catch {
-      // Ignore storage errors
-    }
-  }, []);
-
   const handleToggleMute = useCallback(() => {
     retroAudio.unlock();
     const next = !retroAudio.isMuted();
     retroAudio.setMuted(next);
     setMuted(next);
+  }, []);
+
+  const handleToggleMusic = useCallback(() => {
+    retroAudio.unlock();
+    setMusicEnabled((prev) => {
+      const next = !prev;
+      retroAudio.setMusicEnabled(next);
+      try {
+        localStorage.setItem(MUSIC_STORAGE_KEY, next ? '1' : '0');
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+
+  const handleToggleSfx = useCallback(() => {
+    retroAudio.unlock();
+    setSfxEnabled((prev) => {
+      const next = !prev;
+      retroAudio.setSfxEnabled(next);
+      try {
+        localStorage.setItem(SFX_STORAGE_KEY, next ? '1' : '0');
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
   }, []);
 
   const handleToggleScreenShake = useCallback(() => {
@@ -306,6 +391,15 @@ export default function App() {
       engineRef.current?.setScreenShakeEnabled(next);
       return next;
     });
+  }, []);
+
+  const handleChangeTouchMode = useCallback((mode: TouchControlMode) => {
+    setTouchMode(mode);
+    try {
+      localStorage.setItem(TOUCH_MODE_STORAGE_KEY, mode);
+    } catch {
+      // Ignore storage errors
+    }
   }, []);
 
   const launchImmediateRun = useCallback(
@@ -330,13 +424,16 @@ export default function App() {
     setSettingsOpen(false);
     setArmoryOpen(false);
     setHandbookOpen(false);
+    if (viewport.isMobile) {
+      void requestImmersiveLandscape(true);
+    }
     setLoadingTarget({
       heroId: selectedHero,
       mapId: selectedMap,
       mode: selectedMode,
       difficulty: selectedDifficulty,
     });
-  }, [selectedHero, selectedMap, selectedMode, selectedDifficulty]);
+  }, [selectedHero, selectedMap, selectedMode, selectedDifficulty, viewport.isMobile]);
 
   const handleLoadingStartScene = useCallback(() => {
     if (!loadingTarget) return;
@@ -416,33 +513,46 @@ export default function App() {
           setHandbookOpen(false);
           return;
         }
+        if (gameState === 'title' && menuStep === 'deploy') {
+          setMenuStep('home');
+          return;
+        }
       }
 
       if (gameState === 'title' && !settingsOpen && !armoryOpen && !handbookOpen) {
-        if (e.code === 'ArrowRight') {
-          e.preventDefault();
-          const next = heroOrder[(heroOrder.indexOf(selectedHero) + 1) % heroOrder.length];
-          handleSelectHero(next);
-          return;
-        } else if (e.code === 'ArrowLeft') {
-          e.preventDefault();
-          const prev = heroOrder[(heroOrder.indexOf(selectedHero) + heroOrder.length - 1) % heroOrder.length];
-          handleSelectHero(prev);
-          return;
-        } else if (
-          e.code === 'Digit1' ||
-          e.code === 'Digit2' ||
-          e.code === 'Digit3' ||
-          e.code === 'Digit4' ||
-          e.code === 'Digit5'
-        ) {
-          e.preventDefault();
-          handleSelectHero(heroOrder[Number(e.code.slice(-1)) - 1]);
-          return;
-        } else if (e.code === 'Enter' || e.code === 'Space') {
-          e.preventDefault();
-          startWithLoadingFromTitle();
-          return;
+        if (menuStep === 'home') {
+          if (e.code === 'Enter' || e.code === 'Space') {
+            e.preventDefault();
+            retroAudio.playUiClick();
+            setMenuStep('deploy');
+            return;
+          }
+        } else {
+          if (e.code === 'ArrowRight') {
+            e.preventDefault();
+            const next = heroOrder[(heroOrder.indexOf(selectedHero) + 1) % heroOrder.length];
+            handleSelectHero(next);
+            return;
+          } else if (e.code === 'ArrowLeft') {
+            e.preventDefault();
+            const prev = heroOrder[(heroOrder.indexOf(selectedHero) + heroOrder.length - 1) % heroOrder.length];
+            handleSelectHero(prev);
+            return;
+          } else if (
+            e.code === 'Digit1' ||
+            e.code === 'Digit2' ||
+            e.code === 'Digit3' ||
+            e.code === 'Digit4' ||
+            e.code === 'Digit5'
+          ) {
+            e.preventDefault();
+            handleSelectHero(heroOrder[Number(e.code.slice(-1)) - 1]);
+            return;
+          } else if (e.code === 'Enter' || e.code === 'Space') {
+            e.preventDefault();
+            startWithLoadingFromTitle();
+            return;
+          }
         }
       }
 
@@ -482,21 +592,21 @@ export default function App() {
     handleToggleMute,
     handbookOpen,
     loadingTarget,
+    menuStep,
     selectedHero,
     settingsOpen,
     startConfiguredRunDirect,
     startWithLoadingFromTitle,
   ]);
 
-  const t = TRANSLATIONS[language];
-
   return (
-    <main className="relative w-full h-full overflow-hidden bg-[#090a0d]">
+    <main className="relative edge-fullscreen-root overflow-hidden bg-[#090a0d]">
       <div ref={mountRef} className="fixed inset-0" />
 
       {gameState === 'title' && !loadingTarget && (
         <TitleScreen
           language={language}
+          menuStep={menuStep}
           selectedHero={selectedHero}
           selectedMap={selectedMap}
           selectedMode={selectedMode}
@@ -504,6 +614,13 @@ export default function App() {
           metaUpgrades={metaSave.upgrades}
           bestScore={metaSave.bestScore}
           gold={metaSave.gold}
+          onEnterDeploy={() => {
+            if (viewport.isMobile) {
+              void requestImmersiveLandscape(true);
+            }
+            setMenuStep('deploy');
+          }}
+          onBackHome={() => setMenuStep('home')}
           onSelectHero={handleSelectHero}
           onSelectMap={handleSelectMap}
           onSelectMode={handleSelectMode}
@@ -532,11 +649,8 @@ export default function App() {
         <GameHud
           language={language}
           hud={hud}
-          muted={muted}
-          touchControlMode={touchControlMode}
-          onToggleMute={handleToggleMute}
+          showTouchControls={showTouchControls}
           onPause={() => engineRef.current?.pauseGame()}
-          onRestart={startConfiguredRunDirect}
           onTouchMove={(dx, dy) => engineRef.current?.setTouchMove(dx, dy)}
           onTouchDash={() => engineRef.current?.triggerDash()}
           onTouchSprint={(held) => engineRef.current?.setTouchSprint(held)}
@@ -597,12 +711,16 @@ export default function App() {
         <SettingsModal
           language={language}
           muted={muted}
+          musicEnabled={musicEnabled}
+          sfxEnabled={sfxEnabled}
           screenShake={screenShake}
-          touchControlMode={touchControlMode}
+          touchMode={touchMode}
           onChangeLanguage={handleChangeLanguage}
           onToggleMute={handleToggleMute}
+          onToggleMusic={handleToggleMusic}
+          onToggleSfx={handleToggleSfx}
           onToggleScreenShake={handleToggleScreenShake}
-          onChangeTouchControlMode={handleChangeTouchControlMode}
+          onChangeTouchMode={handleChangeTouchMode}
           onClose={() => setSettingsOpen(false)}
         />
       )}
@@ -615,26 +733,6 @@ export default function App() {
           onPlayAgain={startConfiguredRunDirect}
           onTitle={() => engineRef.current?.returnToTitle()}
         />
-      )}
-
-      {isPortraitMobile && !portraitDismissed && (
-        <div className="fixed inset-0 z-50 bg-[#090a0d]/95 flex items-center justify-center p-6 text-center modal-backdrop-enter">
-          <div className="ornate-gold rivets modal-panel-enter max-w-xs w-full p-6 flex flex-col items-center gap-3">
-            <PixelSprite name="torch" scale={5} className="animate-pixel-bob" />
-            <h2 className="font-pixel text-lg text-[#ffcb57]">ASHVIGIL</h2>
-            <p className="text-xs text-[#cbd5e1] leading-relaxed">{t.landscapeHint}</p>
-            <button
-              type="button"
-              onClick={() => {
-                retroAudio.playUiClick();
-                setPortraitDismissed(true);
-              }}
-              className="btn-iron-nav glass-hover px-4 py-2 font-pixel text-xs cursor-pointer mt-1"
-            >
-              {t.landscapeAction}
-            </button>
-          </div>
-        </div>
       )}
     </main>
   );

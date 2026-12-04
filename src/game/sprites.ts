@@ -1,4 +1,4 @@
-import type { HeroId, MetaUpgradeId, PassiveId, WeaponId } from './types';
+import type { HeroId, MapId, MetaUpgradeId, PassiveId, WeaponId } from './types';
 
 export type SpriteName =
   | 'archer'
@@ -1623,6 +1623,14 @@ export const META_SPRITES: Record<MetaUpgradeId, SpriteName> = {
   skull: 'relicSkull',
   feather: 'relicFeather',
   shield: 'relicShield',
+};
+
+export const MAP_SPRITES: Record<MapId, SpriteName> = {
+  courtyard: 'torch',
+  cathedral: 'stainedGlass',
+  caverns: 'crystalNode',
+  foundry: 'lavaForge',
+  tundra: 'campfire',
 };
 
 const spriteCache = new Map<string, HTMLCanvasElement>();
