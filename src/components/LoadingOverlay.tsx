@@ -193,7 +193,7 @@ export function LoadingOverlay({
             </div>
             <div
               className={`text-[#cbd5e1] truncate ${
-                isCompact ? 'text-[9.5px]' : 'text-[11px] sm:text-xs'
+                isCompact ? 'text-[11px]' : 'text-[11px] sm:text-xs'
               }`}
             >
               {mapInfo.desc}
@@ -233,7 +233,7 @@ export function LoadingOverlay({
             <p
               key={tipIndex}
               className={`text-[#f1f5f9] leading-snug modal-panel-enter ${
-                isCompact ? 'text-[10.5px]' : 'text-xs sm:text-sm'
+                isCompact ? 'text-[11px]' : 'text-xs sm:text-sm'
               }`}
             >
               {t.loadingTips[tipIndex % t.loadingTips.length]}
@@ -273,7 +273,7 @@ export function LoadingOverlay({
         <div className="flex flex-col gap-1">
           <div
             className={`flex items-center justify-between font-mono-num hud-text-stroke px-0.5 ${
-              isCompact ? 'text-[9.5px]' : 'text-[11px] sm:text-xs'
+              isCompact ? 'text-[11px]' : 'text-[11px] sm:text-xs'
             }`}
           >
             <span className="font-pixel text-[#f8fafc]">{t.loadingForging}</span>
@@ -281,7 +281,7 @@ export function LoadingOverlay({
           </div>
 
           <div className="flex items-center gap-2">
-            <div className="px-2 py-0.5 bg-[#1a1d23] border-2 border-[#d99b26] shadow-[0_0_0_2px_#090a0d] font-pixel text-[10px] sm:text-[11px] text-[#ffcb57] leading-tight shrink-0 font-mono-num">
+            <div className="px-2 py-0.5 bg-[#1a1d23] border-2 border-[#d99b26] shadow-[0_0_0_2px_#090a0d] font-pixel text-[11px] text-[#ffcb57] leading-tight shrink-0 font-mono-num">
               {pct}%
             </div>
 

@@ -12,14 +12,10 @@ export type SpriteName =
   | 'wasp'
   | 'mage'
   | 'golem'
-  | 'treantBoss'
-  | 'crimsonBoss'
-  | 'boss'
   | 'bomber'
   | 'shieldman'
   | 'leech'
   | 'mender'
-  | 'overlord'
   | 'bat'
   | 'wraith'
   | 'skeleton'
@@ -370,86 +366,6 @@ export const SPRITE_DEFS: Record<SpriteName, SpriteDef> = {
       m: '#4a7a3a',
     },
   ],
-  treantBoss: [
-    [
-      '..b..bbbb..b..',
-      '.bbbBBBBBBbbb.',
-      '..BBBBmmBBBB..',
-      '.BBbmmmmmmbBB.',
-      '.BmmeeBBemmBB.',
-      '.BBmmmmmmmmBB.',
-      'BBBBbbbbbbBBBB',
-      'BBmBbbGGbbBmBB',
-      'BBmmBGGGGBmmBB',
-      '.BBBbbbbbbBBB.',
-      '.BBBBmmmmBBBB.',
-      '..BBbBBBBbBB..',
-      '..BBB....BBB..',
-      '..bbb....bbb..',
-    ],
-    {
-      B: '#4a3520',
-      b: '#7a5832',
-      m: '#3f6e2d',
-      G: '#7fb83a',
-      e: '#ff6030',
-    },
-  ],
-  crimsonBoss: [
-    [
-      'R..r......r..R',
-      'RRrrSSSSSSrrRR',
-      '.RRRRRRRRRRRR.',
-      '.RRkkRRRRkkRR.',
-      '.RRkeRRRReKRR.',
-      '.SSSSRRRRSSSS.',
-      'SSsSSRRRRSSsSS',
-      'SSsRRGGGGGRsSS',
-      'DDRRRRRRRRRRDD',
-      '.DDRRRrrRRRDD.',
-      '.SSRRRrrRRRSS.',
-      '..DDRR..RRDD..',
-      '..SSRR..RRSS..',
-      '..kkkk..kkkk..',
-    ],
-    {
-      R: '#8a1e20',
-      r: '#d84a3a',
-      S: '#8c9494',
-      s: '#d0d8d8',
-      D: '#454a4a',
-      G: '#f2cf7e',
-      k: '#100608',
-      e: '#ff4444',
-      K: '#ff4444',
-    },
-  ],
-  boss: [
-    [
-      'G..G..GG..G..G',
-      'GGGGGGGGGGGGGG',
-      '.vvvVVVVVVvvv.',
-      '.vVVVVVVVVVVv.',
-      '.VVkkVVVVkkVV.',
-      '.VVkeVVVVekVV.',
-      '.VVVVVkkVVVVV.',
-      'CVVVVVVVVVVVVC',
-      'CCvvVVGGVVvvCC',
-      'CCVVVVGGVVVVCC',
-      'CCVVVVVVVVVVCC',
-      'CCCVVVVVVVVCCC',
-      '.CCVVV..VVVCC.',
-      '..kkkk..kkkk..',
-    ],
-    {
-      G: '#e0a83a',
-      V: '#2d2238',
-      v: '#52406a',
-      k: '#0a060d',
-      e: '#ff3a3a',
-      C: '#7a1f1f',
-    },
-  ],
   bomber: [
     [
       '....oo....',
@@ -502,24 +418,6 @@ export const SPRITE_DEFS: Record<SpriteName, SpriteDef> = {
       '..tt..tt..',
     ],
     { g: '#10b981', G: '#065f46', t: '#047857', k: '#090a0d', e: '#a7f3d0', y: '#fde047' },
-  ],
-  overlord: [
-    [
-      'Y...Y....Y...Y',
-      'YY..YY..YY..YY',
-      '.YYYYYYYYYYYY.',
-      '.YkkkkkkkkkkY.',
-      '.YkrrkkkkrrkY.',
-      '.YkkkkkkkkkkY.',
-      'dYYYYYYYYYYYYd',
-      'ddYYggggggYYdd',
-      'ddYYgYYYYgYYdd',
-      'ddYYggggggYYdd',
-      'dddYYYYYYYYddd',
-      '.dddYY..YYddd.',
-      '..kkk....kkk..',
-    ],
-    { Y: '#f59e0b', k: '#090a0d', r: '#ef4444', d: '#78350f', g: '#fef08a' },
   ],
   bat: [
     [
@@ -1539,10 +1437,6 @@ export const EYE_GLOW_SPECS: Partial<Record<SpriteName, [string, string]>> = {
   leech: ['p', '#f0abfc'],
   mender: ['e', '#a7f3d0'],
   shieldman: ['E', '#ffb347'],
-  treantBoss: ['e', '#ff6030'],
-  crimsonBoss: ['eK', '#ff4444'],
-  boss: ['e', '#ff3a3a'],
-  overlord: ['r', '#ef4444'],
   bat: ['E', '#ff5a3a'],
   wraith: ['E', '#b8f0ff'],
   skeleton: ['E', '#ff8a3a'],

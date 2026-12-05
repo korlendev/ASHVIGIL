@@ -22,6 +22,7 @@ import {
   computeWeaponStats,
   createZeroPassives,
   generateUpgradeDraft,
+  getCampaignBossForSequence,
   getCampaignBossHpMult,
   getEndlessBossForCycle,
   getMetaUpgradeCost,
@@ -31,7 +32,9 @@ import {
   xpRequiredForLevel,
   MAP_CONFIGS,
 } from './rules';
-import { classifyDevice, computeCameraZoom, computeResponsiveLayout } from './viewport';
+import { classifyDevice, computeCameraZoom, computeResponsiveLayout, computeUiScale } from './viewport';
+import { BOSS_CONFIG, createBossSkill, hitsBoss } from './bossSkills';
+import { toBossKey } from './engine';
 import { LOADING_SLIDES, MENU_SLIDES } from './sceneArt';
 import type { PassiveLevels, WeaponState } from './types';
 
@@ -213,17 +216,39 @@ test('circle overlap, minimap normalization, and standard vs campaign vs endless
   assert.deepEqual(CAMPAIGN_STAGE_ORDER, ['courtyard', 'cathedral', 'caverns', 'foundry', 'tundra']);
 });
 
-test('multi-boss helpers and endless 4-boss cycle order work cleanly', () => {
+test('multi-boss helpers, 8-boss endless cycle after Hac Vuong, and campaign sequence work cleanly', () => {
   assert.equal(isBossKind('boss'), true);
   assert.equal(isBossKind('treantBoss'), true);
   assert.equal(isBossKind('crimsonBoss'), true);
   assert.equal(isBossKind('overlord'), true);
+  assert.equal(isBossKind('bangHau'), true);
+  assert.equal(isBossKind('viemMa'), true);
+  assert.equal(isBossKind('docHau'), true);
+  assert.equal(isBossKind('loiVuong'), true);
   assert.equal(isBossKind('shieldman'), false);
+
+  // Endless mode: basic bosses 0..3 then new bosses 4..7 in exact order, then repeats
   assert.equal(getEndlessBossForCycle(0), 'treantBoss');
   assert.equal(getEndlessBossForCycle(1), 'crimsonBoss');
   assert.equal(getEndlessBossForCycle(2), 'overlord');
   assert.equal(getEndlessBossForCycle(3), 'boss');
-  assert.equal(getEndlessBossForCycle(4), 'treantBoss');
+  assert.equal(getEndlessBossForCycle(4), 'bangHau');
+  assert.equal(getEndlessBossForCycle(5), 'viemMa');
+  assert.equal(getEndlessBossForCycle(6), 'docHau');
+  assert.equal(getEndlessBossForCycle(7), 'loiVuong');
+  assert.equal(getEndlessBossForCycle(8), 'treantBoss');
+
+  // Campaign mode: 4 basic bosses -> 4 new bosses -> random from all 8 bosses
+  assert.equal(getCampaignBossForSequence(0), 'treantBoss');
+  assert.equal(getCampaignBossForSequence(1), 'crimsonBoss');
+  assert.equal(getCampaignBossForSequence(2), 'overlord');
+  assert.equal(getCampaignBossForSequence(3), 'boss');
+  assert.equal(getCampaignBossForSequence(4), 'bangHau');
+  assert.equal(getCampaignBossForSequence(5), 'viemMa');
+  assert.equal(getCampaignBossForSequence(6), 'docHau');
+  assert.equal(getCampaignBossForSequence(7), 'loiVuong');
+  assert.equal(getCampaignBossForSequence(8, () => 0), 'treantBoss');
+  assert.equal(getCampaignBossForSequence(8, () => 0.99), 'loiVuong');
 });
 
 test('vietnamese and english translations have matching top-level and nested keys', () => {
@@ -244,8 +269,22 @@ test('vietnamese and english translations have matching top-level and nested key
   );
   assert.deepEqual(Object.keys(TRANSLATIONS.vi.metaUpgrades).sort(), [...ALL_META_UPGRADE_IDS].sort());
   assert.deepEqual(Object.keys(TRANSLATIONS.en.metaUpgrades).sort(), [...ALL_META_UPGRADE_IDS].sort());
-  assert.deepEqual(Object.keys(TRANSLATIONS.vi.bossNames).sort(), ['boss', 'crimsonBoss', 'overlord', 'treantBoss']);
-  assert.deepEqual(Object.keys(TRANSLATIONS.en.bossNames).sort(), ['boss', 'crimsonBoss', 'overlord', 'treantBoss']);
+  const expectedBossKeys = [
+    'bangHau',
+    'boss',
+    'crimsonBoss',
+    'docHau',
+    'loiVuong',
+    'overlord',
+    'treantBoss',
+    'viemMa',
+  ];
+  assert.deepEqual(Object.keys(TRANSLATIONS.vi.bossNames).sort(), expectedBossKeys);
+  assert.deepEqual(Object.keys(TRANSLATIONS.en.bossNames).sort(), expectedBossKeys);
+  for (const bk of expectedBossKeys) {
+    assert.ok(bk in TRANSLATIONS.vi.handbookEnemies, `Missing vi handbook entry for ${bk}`);
+    assert.ok(bk in TRANSLATIONS.en.handbookEnemies, `Missing en handbook entry for ${bk}`);
+  }
   assert.deepEqual(Object.keys(TRANSLATIONS.vi.difficulties).sort(), ['easy', 'hard', 'medium']);
   assert.deepEqual(Object.keys(TRANSLATIONS.en.difficulties).sort(), ['easy', 'hard', 'medium']);
   assert.deepEqual(Object.keys(TRANSLATIONS.vi.modeDescriptions).sort(), ['campaign', 'endless', 'standard']);
@@ -342,28 +381,93 @@ test('darkened dungeon maps maintain deep nocturnal ambient contrast', () => {
   assert.ok(MAP_CONFIGS.tundra.ambientAlpha >= 0.7);
 });
 
-test('responsive layout fits top HUD without horizontal overlap and keeps mobile touch targets ergonomic', () => {
-  const mobileCases = [
-    [568, 320],
-    [667, 375],
-    [844, 390],
-    [932, 430],
+test('responsive layout fits top HUD without horizontal overlap across all target viewports and keeps mobile touch targets ergonomic', () => {
+  const targetCases = [
+    [640, 360, true],
+    [667, 375, true],
+    [740, 360, true],
+    [844, 390, true],
+    [932, 430, true],
+    [1280, 800, false],
   ] as const;
 
-  for (const [vw, vh] of mobileCases) {
-    const m = computeResponsiveLayout(vw, vh, true);
-    assert.ok(m.uiScale >= 0.74 && m.uiScale <= 1.06, `${vw}x${vh} uiScale out of bounds`);
-    assert.ok(m.joystickSize >= 68 && m.joystickSize <= 96, `${vw}x${vh} joystickSize=${m.joystickSize}`);
-    assert.ok(m.dashBtnSize >= 64 && m.dashBtnSize <= 88, `${vw}x${vh} dashBtnSize=${m.dashBtnSize}`);
-    assert.ok(m.minimapSize >= 44 && m.minimapSize <= 74, `${vw}x${vh} minimapSize=${m.minimapSize}`);
-    const totalTop = m.hudLeftWidth + m.bossBarMaxWidth + m.minimapSize + Math.max(44, m.pauseBtnSize) + 70;
+  for (const [vw, vh, compact] of targetCases) {
+    const m = computeResponsiveLayout(vw, vh, compact);
+    const expectedScale = Math.round(Math.max(0.55, Math.min(1, Math.min(vw / 1366, vh / 768))) * 1000) / 1000;
+    assert.equal(computeUiScale(vw, vh), expectedScale);
+    assert.ok(m.uiScale >= 0.55 && m.uiScale <= 1, `${vw}x${vh} uiScale=${m.uiScale} out of bounds`);
+    assert.ok(m.joystickSize >= 68 && m.joystickSize <= 104, `${vw}x${vh} joystickSize=${m.joystickSize}`);
+    assert.ok(m.dashBtnSize >= 64 && m.dashBtnSize <= 92, `${vw}x${vh} dashBtnSize=${m.dashBtnSize}`);
+    assert.ok(m.minimapSize >= 48 && m.minimapSize <= 108, `${vw}x${vh} minimapSize=${m.minimapSize}`);
+    const bossScale = Math.min(2, (vw * 0.45) / 240, (vh * 0.2) / 60);
+    const bossBarW = Math.round(240 * bossScale);
+    const totalTop = m.hudLeftWidth + bossBarW + m.minimapSize + Math.max(44, m.pauseBtnSize) + 60;
     assert.ok(totalTop <= vw, `${vw}x${vh} top HUD widths (${totalTop}) exceed viewport ${vw}`);
-    assert.ok(m.cameraZoom >= 0.72 && m.cameraZoom <= 1.0);
+    assert.ok(m.cameraZoom >= 0.68 && m.cameraZoom <= 1.0);
   }
 
+  assert.equal(computeUiScale(640, 360), 0.55);
+  assert.equal(computeUiScale(1366, 768), 1);
   assert.equal(computeCameraZoom(1920, 1080), 1);
-  assert.equal(computeCameraZoom(1024, 768), 1);
-  assert.ok(computeCameraZoom(568, 320) < 0.8);
+  assert.equal(computeCameraZoom(1280, 800), 1);
+  assert.ok(computeCameraZoom(640, 360) < 0.75);
+});
+
+test('bossSkills integration maps all 8 boss variants and validates summons, slow, and hitsBoss', () => {
+  assert.equal(toBossKey('treantBoss'), 'mocVuong');
+  assert.equal(toBossKey('crimsonBoss'), 'huyetGiap');
+  assert.equal(toBossKey('overlord'), 'nhatThuc');
+  assert.equal(toBossKey('boss'), 'hacVuong');
+  assert.equal(toBossKey('bangHau'), 'bangHau');
+  assert.equal(toBossKey('viemMa'), 'viemMa');
+  assert.equal(toBossKey('docHau'), 'docHau');
+  assert.equal(toBossKey('loiVuong'), 'loiVuong');
+
+  for (const key of [
+    'mocVuong',
+    'huyetGiap',
+    'nhatThuc',
+    'hacVuong',
+    'bangHau',
+    'viemMa',
+    'docHau',
+    'loiVuong',
+  ] as const) {
+    assert.ok(BOSS_CONFIG[key].scale > 0 && BOSS_CONFIG[key].hit.rx > 0 && BOSS_CONFIG[key].hit.ry > 0);
+    const ai = createBossSkill(key);
+    const boss = { x: 0, y: 0, hp: 1000, maxHp: 1000 };
+    const player = { x: 180, y: 0, r: 12 };
+    const r = ai.update(0.016, boss, player);
+    assert.equal(typeof r.damage, 'number');
+    assert.equal(typeof r.slow, 'number');
+    assert.equal(typeof r.busy, 'boolean');
+    assert.equal(typeof r.attack, 'number');
+    assert.equal(Array.isArray(r.summon), true);
+    assert.equal(hitsBoss(key, boss, 0, 0, 10), true);
+    assert.equal(hitsBoss(key, boss, 400, 0, 10), false);
+    ai.reset();
+  }
+
+  // Doc Hau summons 4 spiderlings
+  const docHauAi = createBossSkill('docHau');
+  let summonedSpiders = 0;
+  for (let t = 0; t < 3.0; t += 0.1) {
+    const res = docHauAi.update(0.1, { x: 0, y: 0, hp: 1000, maxHp: 1000 }, { x: 140, y: 0, r: 12 });
+    summonedSpiders += res.summon.filter((s) => s.type === 'spider').length;
+  }
+  assert.equal(summonedSpiders, 4);
+
+  // Bang Hau ice spike hits apply 2s slow
+  const bangHauAi = createBossSkill('bangHau');
+  let hitDamage = 0;
+  let slowDuration = 0;
+  for (let t = 0; t < 3.5; t += 0.05) {
+    const res = bangHauAi.update(0.05, { x: 0, y: 0, hp: 1000, maxHp: 1000 }, { x: 140, y: 0, r: 12 });
+    hitDamage += res.damage;
+    slowDuration = Math.max(slowDuration, res.slow);
+  }
+  assert.ok(hitDamage > 0);
+  assert.equal(slowDuration, 2.0);
 });
 
 test('menu backdrop slides provide 6 distinct themes separate from combat loading slides', () => {

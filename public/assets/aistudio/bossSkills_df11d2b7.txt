@@ -1,0 +1,225 @@
+// Hitbox + chiêu thức riêng cho 4 boss. Không phụ thuộc engine, không đụng tới thanh máu.
+// Toạ độ là toạ độ thế giới (pixel). boss = {x, y, hp, maxHp}; player = {x, y, r}
+
+// ox, oy: lệch tâm so với tâm sprite; rx, ry: bán trục elip (đơn vị pixel sprite, nhân với scale)
+export const BOSS_CONFIG = {
+  mocVuong:  { scale: 3, hit: { ox: 0, oy: 4, rx: 11, ry: 9 },  cooldown: 3.2, damage: 14 },
+  huyetGiap: { scale: 3, hit: { ox: 0, oy: 3, rx: 9,  ry: 11 }, cooldown: 2.8, damage: 18 },
+  nhatThuc:  { scale: 3, hit: { ox: 0, oy: 1, rx: 7,  ry: 12 }, cooldown: 3.0, damage: 12 },
+  hacVuong:  { scale: 4, hit: { ox: 0, oy: 3, rx: 11, ry: 11 }, cooldown: 3.4, damage: 16 },
+};
+
+// hình tròn (x, y, r) có chạm thân boss không: dùng cho đạn của người chơi và va chạm thân
+export function hitsBoss(key, boss, x, y, r = 0) {
+  const { scale: s, hit: h } = BOSS_CONFIG[key];
+  const dx = (x - boss.x - h.ox * s) / (h.rx * s + r);
+  const dy = (y - boss.y - h.oy * s) / (h.ry * s + r);
+  return dx * dx + dy * dy <= 1;
+}
+
+// ---------- vẽ kiểu pixel ----------
+const P = 3;
+const snap = (v) => Math.round(v / P) * P;
+function dot(g, x, y, s, c, a = 1) { g.globalAlpha = Math.max(0, Math.min(1, a)); g.fillStyle = c; g.fillRect(snap(x - s / 2), snap(y - s / 2), s, s); }
+function disc(g, x, y, r, c, a = 1, flat = 1) {
+  g.globalAlpha = Math.max(0, Math.min(1, a)); g.fillStyle = c;
+  for (let j = -r * flat; j < r * flat; j += P) {
+    const w = r * Math.sqrt(Math.max(0, 1 - ((j + P / 2) / (r * flat)) ** 2));
+    g.fillRect(snap(x - w), snap(y + j), snap(w * 2), P);
+  }
+}
+function ring(g, x, y, r, c, a = 1, flat = 1) {
+  const n = Math.max(12, Math.round(r / 3));
+  for (let i = 0; i < n; i++) { const d = i / n * Math.PI * 2; dot(g, x + Math.cos(d) * r, y + Math.sin(d) * r * flat, P, c, a); }
+}
+function lane(g, x, y, angle, from, to, width, c, a) {
+  g.save(); g.globalAlpha = Math.max(0, Math.min(1, a)); g.fillStyle = c;
+  g.translate(x, y); g.rotate(angle); g.fillRect(from, -width / 2, to - from, width); g.restore();
+}
+function segDist(px, py, ax, ay, bx, by) {
+  const dx = bx - ax, dy = by - ay;
+  const f = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy || 1)));
+  return Math.hypot(px - ax - dx * f, py - ay - dy * f);
+}
+const near = (p, x, y, r) => Math.hypot(p.x - x, p.y - y) <= r + p.r;
+
+// Mỗi "hazard": cảnh báo trong `warn` giây rồi gây sát thương trong `life` giây.
+// test(p) = có trúng không; warnDraw / draw(g, k) với k chạy 0 -> 1
+const hazard = (warn, life, o) => ({ t: -warn, warn, life, hit: false, started: false, ...o });
+
+// ---------- 1) MỘC VƯƠNG: Rễ Cổ Thụ + gọi Slime ----------
+function mocVuong(boss, player, rage, add) {
+  const aim = Math.atan2(player.y - boss.y, player.x - boss.x);
+  const lines = rage ? 5 : 3;
+  for (let l = 0; l < lines; l++) {
+    const a = aim + (l - (lines - 1) / 2) * 0.45;
+    for (let i = 0; i < 7; i++) {
+      const x = boss.x + Math.cos(a) * (60 + i * 46), y = boss.y + Math.sin(a) * (60 + i * 46);
+      add(hazard(0.8 + i * 0.08, 0.45, {
+        test: (p) => near(p, x, y, 20),
+        warnDraw(g, k) { // vết nứt đất
+          disc(g, x, y, 22, '#6fae32', 0.25 + 0.35 * k, 0.55);
+          ring(g, x, y, 22, '#b8f26a', 0.35 + 0.65 * k, 0.55);
+          for (let j = -2; j <= 2; j++) dot(g, x + j * 7, y + (j % 2) * 4, P, '#b8f26a', k);
+        },
+        draw(g, k) { // rễ gai đâm lên rồi thụt xuống
+          const h = Math.sin(Math.min(1, k * 1.2) * Math.PI * 0.85) * 46;
+          for (const [ox, f] of [[-12, 0.65], [0, 1], [12, 0.8]])
+            for (let y2 = 0; y2 < h * f; y2 += P) {
+              const w = Math.max(P, snap(10 * (1 - y2 / (h * f))));
+              g.globalAlpha = 1;
+              g.fillStyle = '#1d1208'; g.fillRect(snap(x + ox - w / 2 - P), snap(y - y2), w + P * 2, P);
+              g.fillStyle = y2 > h * f - 9 ? '#d4ff66' : '#8a5c34'; g.fillRect(snap(x + ox - w / 2), snap(y - y2), w, P);
+            }
+        },
+      }));
+    }
+  }
+  add(hazard(1.1, 0.1, {
+    test: () => false,
+    start(out) { const n = rage ? 5 : 3; for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2; out.summon.push({ type: 'slime', x: boss.x + Math.cos(a) * 80, y: boss.y + Math.sin(a) * 80 }); } },
+  }));
+  return { windup: 0.8, busy: 1.5 };
+}
+
+// ---------- 2) HUYẾT GIÁP: lao tới rồi Thập Tự Trảm ----------
+function huyetGiap(boss, player, rage, add) {
+  const cross = (at, delay, angles) => {
+    for (const a of angles) {
+      const c = Math.cos(a) * 180, s = Math.sin(a) * 180;
+      add(hazard(delay, 0.22, {
+        test: (p) => segDist(p.x, p.y, at.x - c, at.y - s, at.x + c, at.y + s) <= 18 + p.r,
+        warnDraw(g, k) { if (k > 0 && at.ready) lane(g, at.x, at.y, a, -180, 180, 36, '#ff3b30', 0.12 + 0.3 * k); },
+        draw(g, k) {
+          lane(g, at.x, at.y, a, -180, 180, 36 * (1 - k), '#ff5a4a', 0.85);
+          lane(g, at.x, at.y, a, -180, 180, 10 * (1 - k), '#ffffff', 1);
+        },
+      }));
+    }
+  };
+  // một cú lao: ngắm lúc bắt đầu cảnh báo, không đổi hướng nữa nên né được
+  const dash = (delay, last) => {
+    const d = { x0: 0, y0: 0, x1: 0, y1: 0, ready: false }, at = { x: 0, y: 0, ready: false };
+    add(hazard(delay, 0.26, {
+      aimAt: delay - 0.55,
+      aim(p) {
+        const a = Math.atan2(p.y - boss.y, p.x - boss.x), len = Math.min(440, Math.hypot(p.x - boss.x, p.y - boss.y) + 90);
+        Object.assign(d, { x0: boss.x, y0: boss.y, x1: boss.x + Math.cos(a) * len, y1: boss.y + Math.sin(a) * len, ready: true });
+        Object.assign(at, { x: d.x1, y: d.y1, ready: true });
+      },
+      move(k) { boss.x = d.x0 + (d.x1 - d.x0) * k; boss.y = d.y0 + (d.y1 - d.y0) * k; },
+      test: (p) => hitsBoss('huyetGiap', boss, p.x, p.y, p.r),
+      warnDraw(g) {
+        if (!d.ready) return;
+        const len = Math.hypot(d.x1 - d.x0, d.y1 - d.y0), a = Math.atan2(d.y1 - d.y0, d.x1 - d.x0);
+        lane(g, d.x0, d.y0, a, 0, len, 46, '#ff3b30', 0.22);
+        for (let i = 40; i < len; i += 40) lane(g, d.x0, d.y0, a, i, i + 10, 30, '#ff9a8c', 0.6);
+      },
+      draw(g, k) { for (let i = 1; i <= 4; i++) { const f = Math.max(0, k - i * 0.12); disc(g, d.x0 + (d.x1 - d.x0) * f, d.y0 + (d.y1 - d.y0) * f, 24 - i * 4, '#ff3b30', 0.35 / i); } },
+    }));
+    cross(at, delay + 0.26 + 0.4, [Math.PI / 4, -Math.PI / 4]);
+    if (last && rage) cross(at, delay + 0.26 + 0.9, [0, Math.PI / 2]);
+  };
+  const n = rage ? 3 : 1;
+  for (let i = 0; i < n; i++) dash(0.7 + i * 1.15, i === n - 1);
+  return { windup: 0.7, busy: 1.9 + (n - 1) * 1.15 + (rage ? 0.5 : 0) };
+}
+
+// ---------- 3) NHẬT THỰC: cầu nhật thực 10 hướng ----------
+function nhatThuc(boss, player, rage, add) {
+  const waves = rage ? 4 : 3, base = Math.atan2(player.y - boss.y, player.x - boss.x) + Math.PI / 10;
+  const ox = boss.x, oy = boss.y;
+  for (let w = 0; w < waves; w++) for (let i = 0; i < 10; i++) {
+    const a0 = base + i * Math.PI / 5 + w * Math.PI / 10, curve = rage ? (w % 2 ? 0.35 : -0.35) : 0;
+    const pos = (t) => [ox + Math.cos(a0 + curve * t) * 190 * t, oy + Math.sin(a0 + curve * t) * 190 * t];
+    add(hazard(0.75 + w * 0.5, 2.6, {
+      once: true, // trúng thì viên cầu biến mất
+      test(p) { const [x, y] = pos(this.t); return near(p, x, y, 9); },
+      warnDraw(g, k) { if (w === 0) lane(g, ox, oy, a0, 30, 30 + 150 * k, 4, '#ffd034', 0.35 + 0.4 * k); },
+      draw(g, k) {
+        const t = k * this.life;
+        for (let j = 3; j >= 1; j--) { const [x, y] = pos(Math.max(0, t - j * 0.04)); disc(g, x, y, 9 - j * 2, '#ff7a1a', 0.5 / j); }
+        const [x, y] = pos(t);
+        disc(g, x, y, 12, '#ffd034'); disc(g, x, y, 8, '#1b0d12'); dot(g, x - 3, y - 3, P, '#fff3a8');
+      },
+    }));
+  }
+  return { windup: 0.75, busy: 0.75 + waves * 0.5 };
+}
+
+// ---------- 4) HẮC VƯƠNG: mưa cầu tối ----------
+function hacVuong(boss, player, rage, add) {
+  const n = rage ? 22 : 13;
+  const drop = (delay, r, follow, i) => {
+    const at = { x: 0, y: 0, ready: false };
+    add(hazard(delay + 0.9, 0.3, {
+      aimAt: delay,
+      aim(p) { // cứ 3 quả thì 1 quả nhắm thẳng người chơi
+        const a = i * 2.4, d = follow ? 0 : 60 + (i * 53) % 170;
+        Object.assign(at, { x: p.x + Math.cos(a) * d, y: p.y + Math.sin(a) * d * 0.75, ready: true });
+      },
+      test: (p) => near(p, at.x, at.y, r),
+      warnDraw(g) {
+        if (!at.ready) return;
+        const k = Math.max(0, Math.min(1, (this.t + 0.9) / 0.9));
+        disc(g, at.x, at.y, r * k, '#8430cc', 0.35);
+        ring(g, at.x, at.y, r, '#d9a8ff', 0.5 + 0.5 * k);
+        const y = at.y - (1 - k * k) * 360; // quả cầu đang rơi
+        for (let j = 1; j <= 4; j++) disc(g, at.x, y - j * 12, r * 0.4 - j * 2, '#8a4fbd', 0.4 / j);
+        disc(g, at.x, y, r * 0.45, '#2c0f4a'); disc(g, at.x, y, r * 0.3, '#b45cff'); dot(g, at.x - 4, y - 4, P * 2, '#f1d8ff');
+      },
+      draw(g, k) {
+        disc(g, at.x, at.y, r * (1 - k * 0.3), '#b45cff', 0.6 * (1 - k));
+        ring(g, at.x, at.y, r * (0.6 + k), '#f1d8ff', 1 - k);
+        for (let j = 0; j < 8; j++) { const a = j * Math.PI / 4; dot(g, at.x + Math.cos(a) * r * k * 1.4, at.y + Math.sin(a) * r * k * 1.4, P * 2, '#d9a8ff', 1 - k); }
+      },
+    }));
+  };
+  for (let i = 0; i < n; i++) drop(i * 0.13, 30, i % 3 === 0, i);
+  if (rage) drop(n * 0.13 + 0.4, 80, true, n); // quả đại hắc cầu kết thúc
+  return { windup: 0.9, busy: 1.4 };
+}
+
+const SKILLS = { mocVuong, huyetGiap, nhatThuc, hacVuong };
+
+export function createBossSkill(key) {
+  const cfg = BOSS_CONFIG[key];
+  let list = [], cooldown = 1.5, busy = 0, windup = 0;
+  return {
+    // Trả về { damage, summon: [{type, x, y}], attack: 0|1, busy: bool, rage: bool }
+    update(dt, boss, player) {
+      const out = { damage: 0, summon: [], attack: 0, busy: false, rage: boss.hp / boss.maxHp < 0.4 };
+      busy -= dt; windup -= dt;
+      if (busy <= 0) cooldown -= dt;
+      if (cooldown <= 0) {
+        const r = SKILLS[key](boss, player, out.rage, (h) => list.push(h));
+        busy = r.busy; windup = r.windup;
+        cooldown = cfg.cooldown * (out.rage ? 0.75 : 1);
+      }
+      for (const h of list) {
+        h.t += dt;
+        if (h.aim && !h.aimed && h.t + h.warn >= h.aimAt) { h.aim(player); h.aimed = true; }
+        if (h.t < 0) continue;
+        if (!h.started) { h.started = true; if (h.start) h.start(out); }
+        if (h.move) h.move(Math.min(1, h.t / h.life));
+        if (!h.hit && h.test(player)) { h.hit = true; out.damage += cfg.damage; if (h.once) h.t = h.life; }
+      }
+      list = list.filter((h) => h.t < h.life);
+      out.attack = windup > 0 ? 1 : 0;
+      out.busy = busy > 0;
+      return out;
+    },
+    // gọi TRƯỚC khi vẽ nhân vật (vùng cảnh báo) và SAU khi vẽ (đòn đánh)
+    drawGround(g, camX = 0, camY = 0) {
+      g.save(); g.translate(-camX, -camY);
+      for (const h of list) if (h.t < 0 && h.warnDraw) h.warnDraw(g, Math.max(0, 1 + h.t / h.warn));
+      g.restore();
+    },
+    drawTop(g, camX = 0, camY = 0) {
+      g.save(); g.translate(-camX, -camY);
+      for (const h of list) if (h.t >= 0 && h.draw) h.draw(g, Math.min(1, h.t / h.life));
+      g.restore();
+    },
+    reset() { list = []; cooldown = 1.5; busy = 0; windup = 0; },
+  };
+}

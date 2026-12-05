@@ -150,20 +150,20 @@ export function AnimatedLogoBanner({
       }
       ctx.globalAlpha = 1;
 
-      // Subtitle aligned cleanly inside exact horizontal width of ASHVIGIL
       const subText = subtitleRef.current;
       const subLeft = marginX + 2;
-      const subRight = marginX + wordSpan - 2;
-      const subWidth = Math.max(120, subRight - subLeft);
+      const minSubWidth = compact ? 248 : 120;
+      const subRight = Math.min(w - 6, Math.max(marginX + wordSpan - 2, subLeft + minSubWidth));
+      const subWidth = Math.max(minSubWidth, subRight - subLeft);
       const subY = baseTextY + (compact ? 25 : 37);
-      const subFontSize = compact ? 9.5 : 12.5;
+      const subFontSize = compact ? 11 : 12.5;
       ctx.font = `700 ${subFontSize}px "Chakra Petch", "Be Vietnam Pro", sans-serif`;
       ctx.textBaseline = 'middle';
       ctx.lineWidth = 3;
       ctx.strokeStyle = '#07080b';
       ctx.fillStyle = '#e2e8f0';
 
-      // Spread subtitle characters cleanly across the exact wordSpan width so it fits flush beneath ASHVIGIL
+      // Spread subtitle characters cleanly beneath ASHVIGIL with >= 11px readability
       const rawChars = subText.split('');
       const charCount = Math.max(2, rawChars.length - 1);
       ctx.textAlign = 'center';
@@ -199,7 +199,7 @@ export function AnimatedLogoBanner({
     >
       <canvas
         ref={canvasRef}
-        width={compact ? 270 : 376}
+        width={compact ? 276 : 376}
         height={compact ? 62 : 84}
         className="w-full h-full block"
       />

@@ -78,6 +78,58 @@ const BOSS_PALETTES: Record<BossVariant, BossPalette> = {
     particleColor: '#fbbf24',
     glowRgba: 'rgba(251, 191, 36, 0.42)',
   },
+  bangHau: {
+    splitTitle: {
+      vi: ['Băng Hậu', 'Tuyết Nguyên'],
+      en: ['Frost', 'Empress'],
+    },
+    titleColor: '#b8eeff',
+    barGrad: 'linear-gradient(180deg, #e0f8ff 0%, #3aa3eb 52%, #19568f 100%)',
+    barTopHighlight: '#f0f9ff',
+    barBottomShadow: '#082040',
+    ghostColor: '#bae6fd',
+    particleColor: '#7dd3fc',
+    glowRgba: 'rgba(56, 189, 248, 0.42)',
+  },
+  viemMa: {
+    splitTitle: {
+      vi: ['Viêm Ma', 'Nham Thạch'],
+      en: ['Magma', 'Fiend'],
+    },
+    titleColor: '#ffb732',
+    barGrad: 'linear-gradient(180deg, #fff0a8 0%, #ff5a1f 52%, #99220e 100%)',
+    barTopHighlight: '#fffbeb',
+    barBottomShadow: '#450a0a',
+    ghostColor: '#fde047',
+    particleColor: '#fb923c',
+    glowRgba: 'rgba(249, 115, 22, 0.42)',
+  },
+  docHau: {
+    splitTitle: {
+      vi: ['Độc Hậu', 'Tri Chu'],
+      en: ['Venom', 'Arachne'],
+    },
+    titleColor: '#f4a4d8',
+    barGrad: 'linear-gradient(180deg, #ffc4e8 0%, #d84ca8 52%, #862066 100%)',
+    barTopHighlight: '#fdf2f8',
+    barBottomShadow: '#4a044e',
+    ghostColor: '#bef264',
+    particleColor: '#e879f9',
+    glowRgba: 'rgba(217, 70, 239, 0.42)',
+  },
+  loiVuong: {
+    splitTitle: {
+      vi: ['Lôi Vương', 'Thiết Giáp'],
+      en: ['Thunder', 'Overlord'],
+    },
+    titleColor: '#8ee6ff',
+    barGrad: 'linear-gradient(180deg, #c2f4ff 0%, #3894ff 52%, #1a4ca8 100%)',
+    barTopHighlight: '#ecfeff',
+    barBottomShadow: '#172554',
+    ghostColor: '#fde047',
+    particleColor: '#38bdf8',
+    glowRgba: 'rgba(56, 189, 248, 0.42)',
+  },
 };
 
 function BossWingSvg({

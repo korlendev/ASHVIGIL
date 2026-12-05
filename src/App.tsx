@@ -204,7 +204,6 @@ export default function App() {
     }
   });
   const [screenShake, setScreenShake] = useState(true);
-  const [portraitDismissed, setPortraitDismissed] = useState(false);
   const [touchMode, setTouchMode] = useState<TouchControlMode>(() => {
     try {
       const saved = localStorage.getItem(TOUCH_MODE_STORAGE_KEY);
@@ -226,6 +225,7 @@ export default function App() {
   const showTouchControls =
     touchMode === 'on' ? true : touchMode === 'off' ? false : viewport.isMobile;
   const t = TRANSLATIONS[language];
+  const wasPortraitRef = useRef(viewport.isPortrait);
 
   useEffect(() => {
     document.documentElement.lang = language;
@@ -235,6 +235,19 @@ export default function App() {
     document.body.dataset.device = viewport.deviceKind;
     document.body.dataset.standalone = viewport.isStandaloneApp ? '1' : '0';
   }, [viewport.deviceKind, viewport.isStandaloneApp]);
+
+  useEffect(() => {
+    if (viewport.isMobile && viewport.isPortrait && gameState === 'playing') {
+      engineRef.current?.pauseGame();
+    }
+    if (wasPortraitRef.current && !viewport.isPortrait) {
+      window.dispatchEvent(new Event('resize'));
+      if (viewport.isMobile) {
+        void requestImmersiveLandscape(true);
+      }
+    }
+    wasPortraitRef.current = viewport.isPortrait;
+  }, [viewport.isMobile, viewport.isPortrait, gameState]);
 
   useEffect(() => {
     if (!viewport.isMobile) return;
@@ -324,7 +337,11 @@ export default function App() {
         paramBoss === 'treantBoss' ||
         paramBoss === 'crimsonBoss' ||
         paramBoss === 'overlord' ||
-        paramBoss === 'boss'
+        paramBoss === 'boss' ||
+        paramBoss === 'bangHau' ||
+        paramBoss === 'viemMa' ||
+        paramBoss === 'docHau' ||
+        paramBoss === 'loiVuong'
           ? paramBoss
           : undefined;
       setSelectedMap(startMap);
@@ -803,10 +820,10 @@ export default function App() {
         />
       )}
 
-      {viewport.isMobile && viewport.isPortrait && !portraitDismissed && (
+      {viewport.isMobile && viewport.isPortrait && (
         <div
           data-testid="portrait-rotate-overlay"
-          className="fixed inset-0 z-[60] bg-[#070a10]/95 flex flex-col items-center justify-center p-6 text-center modal-backdrop-enter"
+          className="fixed inset-0 z-[60] bg-[#070a10]/96 flex flex-col items-center justify-center p-6 text-center modal-backdrop-enter"
           role="dialog"
           aria-modal="true"
           aria-label={t.landscapeHint}
@@ -818,7 +835,7 @@ export default function App() {
             >
               <span className="font-pixel text-[#ffcb57] text-xs">16:9</span>
             </div>
-            <p className="font-pixel text-xs sm:text-sm text-[#f8fafc] leading-relaxed">
+            <p className="font-pixel text-sm text-[#f8fafc] leading-relaxed">
               {t.landscapeHint}
             </p>
             <button
@@ -827,9 +844,8 @@ export default function App() {
               onClick={() => {
                 retroAudio.playUiClick();
                 void requestImmersiveLandscape(true);
-                setPortraitDismissed(true);
               }}
-              className="btn-forge-start glass-hover w-full py-2.5 px-4 font-pixel text-xs cursor-pointer"
+              className="btn-forge-start glass-hover w-full min-h-[44px] py-2.5 px-4 font-pixel text-xs cursor-pointer"
             >
               {t.landscapeAction}
             </button>

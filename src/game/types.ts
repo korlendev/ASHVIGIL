@@ -69,7 +69,15 @@ export interface MetaSaveData {
   upgrades: MetaUpgrades;
 }
 
-export type BossVariant = 'treantBoss' | 'crimsonBoss' | 'boss' | 'overlord';
+export type BossVariant =
+  | 'treantBoss'
+  | 'crimsonBoss'
+  | 'boss'
+  | 'overlord'
+  | 'bangHau'
+  | 'viemMa'
+  | 'docHau'
+  | 'loiVuong';
 
 export type RegularEnemyKind =
   | 'slime'

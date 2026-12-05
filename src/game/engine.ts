@@ -1,5 +1,15 @@
 import { retroAudio, type ImpactMaterial } from './audio';
+import './bossMoi';
+import './bossCu';
 import { BOSS_THEMES, createBossBar, type BossBarInstance } from './bossBar';
+import { createBossSprite, type BossSpriteInstance } from './bossMoi';
+import {
+  BOSS_CONFIG,
+  createBossSkill,
+  hitsBoss,
+  type BossSkillInstance,
+  type BossSkillKey,
+} from './bossSkills';
 import {
   BOSS_SPAWN_SECONDS,
   CAMPAIGN_STAGE_ORDER,
@@ -29,6 +39,7 @@ import {
   computeWeaponStats,
   createZeroPassives,
   generateUpgradeDraft,
+  getCampaignBossForSequence,
   getCampaignBossHpMult,
   getEndlessBossForCycle,
   isBossKind,
@@ -71,6 +82,14 @@ import type {
 } from './types';
 import { computeCameraZoom } from './viewport';
 
+export function toBossKey(kind: BossVariant): BossSkillKey {
+  if (kind === 'treantBoss') return 'mocVuong';
+  if (kind === 'crimsonBoss') return 'huyetGiap';
+  if (kind === 'overlord') return 'nhatThuc';
+  if (kind === 'boss') return 'hacVuong';
+  return kind;
+}
+
 export const ARENA_HALF_W = 4200;
 export const ARENA_HALF_H = 4200;
 const DASH_DURATION = 0.16;
@@ -112,6 +131,10 @@ interface EnemyEntity {
   aimY: number;
   stridePhase: number;
   xpValue: number;
+  bossSprite?: BossSpriteInstance;
+  bossSkill?: BossSkillInstance;
+  bossAttack?: 0 | 1;
+  skillDamageMult?: number;
 }
 
 interface ArenaLandmark {
@@ -370,6 +393,8 @@ export class PixelSwarmEngine {
   private lowHpBeatTimer = 0;
   private regenAccum = 0;
   private fangKillCounter = 0;
+  private playerSlowTimer = 0;
+  private playerSlowFactor = 1;
 
   // Progression
   private level = 1;
@@ -421,7 +446,9 @@ export class PixelSwarmEngine {
   private miniBoss2Spawned = false;
   private overlordSpawned = false;
   private bossSpawned = false;
+  private stageFinalBossSpawned = false;
   private bossDefeated = false;
+  private campaignBossIndex = 0;
   private endlessBossCycle = 0;
   private nextEndlessBossAt = 65;
   private defeatBeatTimer = 0;
@@ -1266,6 +1293,8 @@ export class PixelSwarmEngine {
     this.lowHpBeatTimer = 0;
     this.regenAccum = 0;
     this.fangKillCounter = 0;
+    this.playerSlowTimer = 0;
+    this.playerSlowFactor = 1;
 
     this.level = 1;
     this.xp = 0;
@@ -1297,6 +1326,9 @@ export class PixelSwarmEngine {
     ];
     this.passives = createZeroPassives();
 
+    for (const enemy of this.enemies) {
+      enemy.bossSkill?.reset();
+    }
     this.enemies = [];
     this.projectiles = [];
     this.mines = [];
@@ -1314,7 +1346,9 @@ export class PixelSwarmEngine {
     this.miniBoss2Spawned = false;
     this.overlordSpawned = false;
     this.bossSpawned = false;
+    this.stageFinalBossSpawned = false;
     this.bossDefeated = false;
+    this.campaignBossIndex = 0;
     this.endlessBossCycle = 0;
     this.nextEndlessBossAt = 65;
     this.defeatBeatTimer = 0;
@@ -1379,6 +1413,9 @@ export class PixelSwarmEngine {
     this.hp = Math.min(this.maxHp, this.hp + Math.round(this.maxHp * 0.4));
     this.invulnTimer = 2.0;
 
+    for (const enemy of this.enemies) {
+      enemy.bossSkill?.reset();
+    }
     this.enemies = [];
     this.projectiles = [];
     this.mines = [];
@@ -1393,7 +1430,10 @@ export class PixelSwarmEngine {
     this.miniBoss2Spawned = false;
     this.overlordSpawned = false;
     this.bossSpawned = false;
+    this.stageFinalBossSpawned = false;
     this.bossDefeated = false;
+    this.playerSlowTimer = 0;
+    this.playerSlowFactor = 1;
     this.spawnTimer = 0.6;
     this.eliteTimer = 24;
     this.chestCooldownTimer = 15;
@@ -1423,7 +1463,12 @@ export class PixelSwarmEngine {
     retroAudio.unlock();
     this.mode = 'endless';
     this.bossDefeated = false;
-    this.nextEndlessBossAt = this.elapsedSeconds + 60;
+    this.playerSlowTimer = 0;
+    this.playerSlowFactor = 1;
+    // Standard mode already concluded with Hắc Vương Cổ Thành (index 3);
+    // continue sequentially with bangHau -> viemMa -> docHau -> loiVuong.
+    this.endlessBossCycle = 4;
+    this.nextEndlessBossAt = this.elapsedSeconds + 52;
     this.hp = Math.max(Math.round(this.maxHp * 0.5), this.hp);
     this.invulnTimer = 1.2;
     this.clearInputs();
@@ -1450,6 +1495,9 @@ export class PixelSwarmEngine {
 
   public returnToTitle(): void {
     this.clearInputs();
+    for (const enemy of this.enemies) {
+      enemy.bossSkill?.reset();
+    }
     this.bossBar = null;
     this.bossBarEntityId = null;
     this.buildArenaLayout();
@@ -1517,6 +1565,9 @@ export class PixelSwarmEngine {
 
   public destroy(): void {
     if (this.rafId !== null) cancelAnimationFrame(this.rafId);
+    for (const enemy of this.enemies) {
+      enemy.bossSkill?.reset();
+    }
     this.resizeObserver?.disconnect();
     window.removeEventListener('keydown', this.onKeyDownBound);
     window.removeEventListener('keyup', this.onKeyUpBound);
@@ -1592,6 +1643,12 @@ export class PixelSwarmEngine {
     this.chestCooldownTimer = Math.max(0, this.chestCooldownTimer - dt);
     this.invulnTimer = Math.max(0, this.invulnTimer - dt);
     this.playerFlashTimer = Math.max(0, this.playerFlashTimer - dt);
+    if (this.playerSlowTimer > 0) {
+      this.playerSlowTimer = Math.max(0, this.playerSlowTimer - dt);
+      if (this.playerSlowTimer <= 0) {
+        this.playerSlowFactor = 1;
+      }
+    }
     this.dashCooldownTimer = Math.max(0, this.dashCooldownTimer - dt);
     this.dashBufferTimer = Math.max(0, this.dashBufferTimer - dt);
     this.gemComboTimer = Math.max(0, this.gemComboTimer - dt);
@@ -1786,7 +1843,7 @@ export class PixelSwarmEngine {
             retroAudio.playBellRing();
           }
           this.forEachEnemyNear(lm.x, lm.y, r + 15, (enemy) => {
-            if (circlesOverlap(lm.x, lm.y, r, enemy.x, enemy.y, enemy.radius)) {
+            if (this.enemyHitsCircle(enemy, lm.x, lm.y, r)) {
               this.damageEnemy(enemy, 34, lm.x, lm.y, 240);
             }
           });
@@ -1806,7 +1863,7 @@ export class PixelSwarmEngine {
             );
           }
           this.forEachEnemyNear(lm.x, lm.y, 88, (enemy) => {
-            if (circlesOverlap(lm.x, lm.y, 74, enemy.x, enemy.y, enemy.radius)) {
+            if (this.enemyHitsCircle(enemy, lm.x, lm.y, 74)) {
               enemy.burnTimer = Math.max(enemy.burnTimer, 1.5);
               if (Math.random() < dt * 6) {
                 this.damageEnemy(enemy, 14, lm.x, lm.y, 40);
@@ -1956,7 +2013,8 @@ export class PixelSwarmEngine {
       const canSprint = sprintHeld && !this.sprintExhausted && this.stamina > 1.5;
       this.isSprinting = canSprint;
       const baseSpeed = computeMoveSpeed(this.heroId, this.passives, this.metaUpgrades.stride);
-      const speed = canSprint ? baseSpeed * SPRINT_SPEED_MULT : baseSpeed;
+      const slowMult = this.playerSlowTimer > 0 ? this.playerSlowFactor : 1;
+      const speed = (canSprint ? baseSpeed * SPRINT_SPEED_MULT : baseSpeed) * slowMult;
       moveX = ix * speed * dt;
       moveY = iy * speed * dt;
       if (canSprint) {
@@ -2004,7 +2062,7 @@ export class PixelSwarmEngine {
       if (nowPerf - this.lastEvadeChimeAt > 240) {
         let nearEnemy: EnemyEntity | null = null;
         this.forEachEnemyNear(this.px, this.py, 92, (e) => {
-          if (!nearEnemy && circlesOverlap(this.px, this.py, 48, e.x, e.y, e.radius + 14)) {
+          if (!nearEnemy && this.enemyHitsCircle(e, this.px, this.py, 62)) {
             nearEnemy = e;
           }
         });
@@ -2103,7 +2161,7 @@ export class PixelSwarmEngine {
     const activeBoss = this.enemies.some((e) => isBossKind(e.kind) && e.koTimer === 0);
     if (!activeBoss) {
       let bossToSpawn: BossVariant | null = null;
-      if (this.mode === 'standard' || this.mode === 'campaign') {
+      if (this.mode === 'standard') {
         if (!this.miniBoss1Spawned && this.elapsedSeconds >= MINI_BOSS_1_SECONDS) {
           this.miniBoss1Spawned = true;
           bossToSpawn = 'treantBoss';
@@ -2115,7 +2173,23 @@ export class PixelSwarmEngine {
           bossToSpawn = 'overlord';
         } else if (!this.bossSpawned && this.elapsedSeconds >= BOSS_SPAWN_SECONDS) {
           this.bossSpawned = true;
+          this.stageFinalBossSpawned = true;
           bossToSpawn = 'boss';
+        }
+      } else if (this.mode === 'campaign') {
+        if (!this.miniBoss1Spawned && this.elapsedSeconds >= MINI_BOSS_1_SECONDS) {
+          this.miniBoss1Spawned = true;
+          bossToSpawn = getCampaignBossForSequence(this.campaignBossIndex++);
+        } else if (!this.miniBoss2Spawned && this.elapsedSeconds >= MINI_BOSS_2_SECONDS) {
+          this.miniBoss2Spawned = true;
+          bossToSpawn = getCampaignBossForSequence(this.campaignBossIndex++);
+        } else if (!this.overlordSpawned && this.elapsedSeconds >= OVERLORD_SPAWN_SECONDS) {
+          this.overlordSpawned = true;
+          bossToSpawn = getCampaignBossForSequence(this.campaignBossIndex++);
+        } else if (!this.bossSpawned && this.elapsedSeconds >= BOSS_SPAWN_SECONDS) {
+          this.bossSpawned = true;
+          this.stageFinalBossSpawned = true;
+          bossToSpawn = getCampaignBossForSequence(this.campaignBossIndex++);
         }
       } else if (this.elapsedSeconds >= this.nextEndlessBossAt) {
         bossToSpawn = getEndlessBossForCycle(this.endlessBossCycle++);
@@ -2248,6 +2322,30 @@ export class PixelSwarmEngine {
       speed = 84;
       damage = 30;
       xpValue = 200;
+    } else if (kind === 'bangHau') {
+      baseHp = 9200;
+      radius = 34;
+      speed = 82;
+      damage = 28;
+      xpValue = 210;
+    } else if (kind === 'viemMa') {
+      baseHp = 10500;
+      radius = 38;
+      speed = 78;
+      damage = 32;
+      xpValue = 220;
+    } else if (kind === 'docHau') {
+      baseHp = 9600;
+      radius = 36;
+      speed = 88;
+      damage = 29;
+      xpValue = 215;
+    } else if (kind === 'loiVuong') {
+      baseHp = 10200;
+      radius = 36;
+      speed = 90;
+      damage = 31;
+      xpValue = 230;
     }
 
     const bossUnit = isBossKind(kind);
@@ -2258,8 +2356,27 @@ export class PixelSwarmEngine {
 
     const campaignBossMult =
       bossUnit && this.mode === 'campaign' ? getCampaignBossHpMult(this.campaignStage) : 1;
-    const scaledHp = Math.round(baseHp * diff.hpMultiplier * campaignBossMult);
-    const scaledDamage = Math.max(2, Math.round(damage * diffCfg.enemyDamageMult));
+    const endlessBossHpScale =
+      bossUnit && this.mode === 'endless'
+        ? 1 +
+          Math.max(0, this.totalElapsedSeconds - RUN_TARGET_SECONDS) / 220 +
+          Math.max(0, this.endlessBossCycle - 1) * 0.16
+        : 1;
+    const bossDmgTimeScale =
+      bossUnit && this.mode !== 'standard'
+        ? 1 +
+          Math.max(0, this.totalElapsedSeconds - 150) / 360 +
+          Math.max(0, this.campaignStage - 1) * 0.2
+        : 1;
+    const scaledHp = Math.round(
+      baseHp * diff.hpMultiplier * campaignBossMult * endlessBossHpScale
+    );
+    const scaledDamage = Math.max(
+      2,
+      Math.round(damage * diffCfg.enemyDamageMult * bossDmgTimeScale)
+    );
+    const skillDamageMult = bossUnit ? diffCfg.enemyDamageMult * bossDmgTimeScale : 1;
+    const bossKey = bossUnit ? toBossKey(kind) : null;
     this.enemies.push({
       id: this.nextEnemyId++,
       kind,
@@ -2293,7 +2410,18 @@ export class PixelSwarmEngine {
       aimY: 0,
       stridePhase: Math.random() * 6,
       xpValue,
+      bossSprite: bossKey ? createBossSprite(bossKey) : undefined,
+      bossSkill: bossKey ? createBossSkill(bossKey) : undefined,
+      bossAttack: 0,
+      skillDamageMult,
     });
+  }
+
+  private enemyHitsCircle(enemy: EnemyEntity, x: number, y: number, r: number): boolean {
+    if (isBossKind(enemy.kind)) {
+      return hitsBoss(toBossKey(enemy.kind), enemy, x, y, r);
+    }
+    return circlesOverlap(x, y, r, enemy.x, enemy.y, enemy.radius);
   }
 
   private rebuildSpatialGrid(): void {
@@ -2321,10 +2449,11 @@ export class PixelSwarmEngine {
   }
 
   private forEachEnemyNear(x: number, y: number, radius: number, cb: (enemy: EnemyEntity) => void): void {
-    const minCx = (Math.floor((x - radius) / 72) + 1024) | 0;
-    const maxCx = (Math.floor((x + radius) / 72) + 1024) | 0;
-    const minCy = (Math.floor((y - radius) / 72) + 1024) | 0;
-    const maxCy = (Math.floor((y + radius) / 72) + 1024) | 0;
+    const searchRadius = radius + 48;
+    const minCx = (Math.floor((x - searchRadius) / 72) + 1024) | 0;
+    const maxCx = (Math.floor((x + searchRadius) / 72) + 1024) | 0;
+    const minCy = (Math.floor((y - searchRadius) / 72) + 1024) | 0;
+    const maxCy = (Math.floor((y + searchRadius) / 72) + 1024) | 0;
     for (let cx = minCx; cx <= maxCx; cx++) {
       const rowOffset = cx * 2048;
       for (let cy = minCy; cy <= maxCy; cy++) {
@@ -2407,7 +2536,7 @@ export class PixelSwarmEngine {
           const bx = this.px + Math.cos(a) * stats.range;
           const by = this.py + Math.sin(a) * stats.range;
           this.forEachEnemyNear(bx, by, (blades.evolved ? 24 : 18) + 34, (enemy) => {
-            if (circlesOverlap(bx, by, blades.evolved ? 22 : 16, enemy.x, enemy.y, enemy.radius)) {
+            if (this.enemyHitsCircle(enemy, bx, by, blades.evolved ? 22 : 16)) {
               this.damageEnemy(enemy, stats.damage, bx, by, 160 * aoeMult, 'blades');
             }
           });
@@ -2428,7 +2557,7 @@ export class PixelSwarmEngine {
           const ly = this.py + Math.sin(a) * 68;
           const burnRad = stats.range * aoeMult;
           this.forEachEnemyNear(lx, ly, burnRad + 24, (enemy) => {
-            if (circlesOverlap(lx, ly, burnRad, enemy.x, enemy.y, enemy.radius)) {
+            if (this.enemyHitsCircle(enemy, lx, ly, burnRad)) {
               enemy.burnTimer = Math.max(enemy.burnTimer, lamp.evolved ? 2.6 : 1.4);
               this.damageEnemy(enemy, stats.damage, lx, ly, 45, 'lamp');
             }
@@ -2509,7 +2638,7 @@ export class PixelSwarmEngine {
           this.hp = Math.min(this.maxHp, this.hp + 2);
         }
         this.forEachEnemyNear(this.px, this.py, blastR + 36, (enemy) => {
-          if (circlesOverlap(this.px, this.py, blastR, enemy.x, enemy.y, enemy.radius)) {
+          if (this.enemyHitsCircle(enemy, this.px, this.py, blastR)) {
             enemy.frostTimer = Math.max(enemy.frostTimer, weapon.evolved ? 2.6 : 1.6);
             if (weapon.evolved || weapon.level >= 3) {
               enemy.burnTimer = Math.max(enemy.burnTimer, weapon.evolved ? 3.2 : 2.0);
@@ -2654,7 +2783,7 @@ export class PixelSwarmEngine {
           const hitCenterX = this.px + Math.cos(a) * (swingR * 0.52);
           const hitCenterY = this.py + Math.sin(a) * (swingR * 0.52);
           this.forEachEnemyNear(hitCenterX, hitCenterY, swingR * 0.72 + 24, (enemy) => {
-            if (circlesOverlap(hitCenterX, hitCenterY, swingR * 0.68, enemy.x, enemy.y, enemy.radius)) {
+            if (this.enemyHitsCircle(enemy, hitCenterX, hitCenterY, swingR * 0.68)) {
               this.damageEnemy(enemy, stats.damage, this.px, this.py, 260 * aoeMult, 'flail');
             }
           });
@@ -2677,7 +2806,7 @@ export class PixelSwarmEngine {
 
       let triggered = false;
       this.forEachEnemyNear(m.x, m.y, 44, (e) => {
-        if (!triggered && circlesOverlap(m.x, m.y, 26, e.x, e.y, e.radius)) {
+        if (!triggered && this.enemyHitsCircle(e, m.x, m.y, 26)) {
           triggered = true;
         }
       });
@@ -2699,7 +2828,7 @@ export class PixelSwarmEngine {
           this.spawnParticle(m.x, m.y, Math.cos(a) * 190, Math.sin(a) * 190, 4, 0.32, '#ff8a3a');
         }
         this.forEachEnemyNear(m.x, m.y, m.radius + 24, (enemy) => {
-          if (circlesOverlap(m.x, m.y, m.radius, enemy.x, enemy.y, enemy.radius)) {
+          if (this.enemyHitsCircle(enemy, m.x, m.y, m.radius)) {
             if (m.evolved) enemy.burnTimer = Math.max(enemy.burnTimer, 2.8);
             this.damageEnemy(enemy, m.damage, m.x, m.y, 240, 'mine');
           }
@@ -2813,7 +2942,7 @@ export class PixelSwarmEngine {
         let removed = false;
         this.forEachEnemyNear(p.x, p.y, p.radius + 36, (enemy) => {
           if (removed || p.hitIds.has(enemy.id)) return;
-          if (circlesOverlap(p.x, p.y, p.radius, enemy.x, enemy.y, enemy.radius)) {
+          if (this.enemyHitsCircle(enemy, p.x, p.y, p.radius)) {
             p.hitIds.add(enemy.id);
             this.damageEnemy(
               enemy,
@@ -2894,7 +3023,6 @@ export class PixelSwarmEngine {
 
       const enraged = isBossKind(e.kind) && e.hp < e.maxHp * 0.4;
       const rageSpeedMult = enraged ? 1.2 : 1;
-      const rageCdMult = enraged ? 0.78 : 1;
 
       if (e.kind === 'slime' || e.kind === 'golem' || e.kind === 'bomber' || e.kind === 'shieldman' || e.kind === 'skeleton') {
         const dashFactor = e.kind === 'bomber' && dist < 130 ? 1.24 : 1;
@@ -3039,234 +3167,67 @@ export class PixelSwarmEngine {
             retroAudio.playMenderCast();
           }
         }
-      } else if (e.kind === 'treantBoss') {
-        if (e.aiState === 'seek') {
-          e.x += nx * e.speed * rageSpeedMult * slowFactor * dt;
-          e.y += ny * e.speed * rageSpeedMult * slowFactor * dt;
-          e.aimX = nx;
-          e.aimY = ny;
-          e.stridePhase += e.speed * dt * 0.1;
-          e.aiTimer -= dt;
-          if (e.aiTimer <= 0) {
-            e.aiState = 'windup';
-            e.aiTimer = 0.58;
-            retroAudio.playTelegraph();
+      } else if (isBossKind(e.kind)) {
+        if (e.bossSkill) {
+          const bossProxy = { x: e.x, y: e.y, hp: e.hp, maxHp: e.maxHp };
+          const res = e.bossSkill.update(dt, bossProxy, { x: this.px, y: this.py, r: 12 });
+          e.x = Math.max(-ARENA_HALF_W + e.radius, Math.min(ARENA_HALF_W - e.radius, bossProxy.x));
+          e.y = Math.max(-ARENA_HALF_H + e.radius + 30, Math.min(ARENA_HALF_H - e.radius, bossProxy.y));
+          e.bossAttack = res.attack;
+          e.aiState = res.attack ? 'windup' : res.busy ? 'dash' : 'seek';
+          if (res.damage > 0) {
+            this.damagePlayer(Math.round(res.damage * (e.skillDamageMult ?? 1)));
           }
-        } else if (e.aiState === 'windup') {
-          e.aiTimer -= dt;
-          if (e.aiTimer <= 0) {
-            const count = enraged ? 8 : 6;
-            for (let k = 0; k < count; k++) {
-              const a = (k / count) * Math.PI * 2 + this.elapsedSeconds * 0.5;
-              this.projectiles.push({
-                fromPlayer: false,
-                kind: 'enemy_orb',
-                orbSprite: 'orbRed',
-                x: e.x,
-                y: e.y,
-                vx: Math.cos(a) * 205,
-                vy: Math.sin(a) * 205,
-                radius: 7,
-                damage: 15,
-                pierce: 1,
-                life: 2.6,
-                targetEnemyId: -1,
-                color: '#7fb83a',
-                hitIds: new Set(),
-              });
-            }
-            if (this.enemies.length < 130) {
-              this.spawnEnemy('slime', e.x + 28, e.y, false);
-              this.spawnEnemy('spider', e.x - 28, e.y, false);
-            }
-            e.aiState = 'seek';
-            e.aiTimer = 2.5 * rageCdMult;
+          if (res.slow > 0) {
+            this.playerSlowTimer = Math.max(this.playerSlowTimer, res.slow);
+            this.playerSlowFactor = Math.min(this.playerSlowFactor, res.slowFactor || 0.52);
           }
-        }
-      } else if (e.kind === 'crimsonBoss') {
-        if (e.aiState === 'seek') {
-          e.x += nx * e.speed * rageSpeedMult * slowFactor * dt;
-          e.y += ny * e.speed * rageSpeedMult * slowFactor * dt;
-          e.aimX = nx;
-          e.aimY = ny;
-          e.stridePhase += e.speed * dt * 0.11;
-          e.aiTimer -= dt;
-          if (e.aiTimer <= 0) {
-            e.aiState = 'windup';
-            e.aiTimer = 0.52;
+          if (res.summon.length > 0 && this.enemies.length < 130) {
+            for (const s of res.summon) {
+              const summonKind: EnemyKind = s.type === 'spider' ? 'spider' : 'slime';
+              this.spawnEnemy(
+                summonKind,
+                Math.max(-ARENA_HALF_W + 40, Math.min(ARENA_HALF_W - 40, s.x)),
+                Math.max(-ARENA_HALF_H + 64, Math.min(ARENA_HALF_H - 40, s.y)),
+                false
+              );
+            }
+          }
+          if (!res.busy) {
+            e.x += nx * e.speed * rageSpeedMult * slowFactor * dt;
+            e.y += ny * e.speed * rageSpeedMult * slowFactor * dt;
             e.aimX = nx;
             e.aimY = ny;
-            retroAudio.playTelegraph();
-          }
-        } else if (e.aiState === 'windup') {
-          e.aiTimer -= dt;
-          if (e.aiTimer <= 0) {
-            const aimAngle = Math.atan2(e.aimY, e.aimX);
-            const spreadLimit = enraged ? 2 : 1;
-            for (let k = -spreadLimit; k <= spreadLimit; k++) {
-              const a = aimAngle + k * 0.26;
-              this.projectiles.push({
-                fromPlayer: false,
-                kind: 'enemy_orb',
-                orbSprite: 'orbRed',
-                x: e.x,
-                y: e.y,
-                vx: Math.cos(a) * 290,
-                vy: Math.sin(a) * 290,
-                radius: 8,
-                damage: 17,
-                pierce: 1,
-                life: 2.4,
-                targetEnemyId: -1,
-                color: '#d84a3a',
-                hitIds: new Set(),
-              });
-            }
-            e.aiState = 'dash';
-            e.aiTimer = 0.45;
-          }
-        } else if (e.aiState === 'dash') {
-          e.x += e.aimX * 365 * rageSpeedMult * slowFactor * dt;
-          e.y += e.aimY * 365 * rageSpeedMult * slowFactor * dt;
-          e.aiTimer -= dt;
-          if (e.aiTimer <= 0) {
-            e.aiState = 'seek';
-            e.aiTimer = 2.0 * rageCdMult;
-          }
-        }
-      } else if (e.kind === 'overlord') {
-        if (e.aiState === 'seek') {
-          e.x += nx * e.speed * rageSpeedMult * slowFactor * dt;
-          e.y += ny * e.speed * rageSpeedMult * slowFactor * dt;
-          e.aimX = nx;
-          e.aimY = ny;
-          e.stridePhase += e.speed * dt * 0.1;
-          e.aiTimer -= dt;
-          if (e.aiTimer <= 0) {
-            e.aiState = 'windup';
-            e.aiTimer = 0.56;
-            e.aimX = nx;
-            e.aimY = ny;
-            retroAudio.playTelegraph();
-          }
-        } else if (e.aiState === 'windup') {
-          e.aiTimer -= dt;
-          if (e.aiTimer <= 0) {
-            const count = enraged ? 14 : 10;
-            for (let k = 0; k < count; k++) {
-              const a = (k / count) * Math.PI * 2 + this.elapsedSeconds * 0.65;
-              this.projectiles.push({
-                fromPlayer: false,
-                kind: 'enemy_orb',
-                orbSprite: 'orbDark',
-                x: e.x,
-                y: e.y,
-                vx: Math.cos(a) * 230,
-                vy: Math.sin(a) * 230,
-                radius: 8,
-                damage: 17,
-                pierce: 1,
-                life: 2.8,
-                targetEnemyId: -1,
-                color: '#a855f7',
-                hitIds: new Set(),
-              });
-            }
-            if (e.hp < e.maxHp * 0.65 && this.enemies.length < 130) {
-              this.spawnEnemy('wraith', e.x + 36, e.y - 24, false);
-              this.spawnEnemy('mender', e.x - 36, e.y + 24, false);
-            }
-            e.aiState = 'dash';
-            e.aiTimer = 0.38;
-          }
-        } else if (e.aiState === 'dash') {
-          e.x += e.aimX * 275 * rageSpeedMult * slowFactor * dt;
-          e.y += e.aimY * 275 * rageSpeedMult * slowFactor * dt;
-          e.aiTimer -= dt;
-          if (e.aiTimer <= 0) {
-            e.aiState = 'seek';
-            e.aiTimer = 2.0 * rageCdMult;
-          }
-        }
-      } else if (e.kind === 'boss') {
-        if (e.aiState === 'seek') {
-          e.x += nx * e.speed * rageSpeedMult * slowFactor * dt;
-          e.y += ny * e.speed * rageSpeedMult * slowFactor * dt;
-          e.aimX = nx;
-          e.aimY = ny;
-          e.stridePhase += e.speed * dt * 0.1;
-          e.aiTimer -= dt;
-          if (e.aiTimer <= 0) {
-            e.aiState = 'windup';
-            e.aiTimer = 0.58;
-            e.aimX = nx;
-            e.aimY = ny;
-            retroAudio.playTelegraph();
-          }
-        } else if (e.aiState === 'windup') {
-          e.aiTimer -= dt;
-          if (e.aiTimer <= 0) {
-            const count = enraged ? 14 : 10;
-            for (let k = 0; k < count; k++) {
-              const a = (k / count) * Math.PI * 2 + this.elapsedSeconds;
-              this.projectiles.push({
-                fromPlayer: false,
-                kind: 'enemy_orb',
-                orbSprite: 'orbDark',
-                x: e.x,
-                y: e.y,
-                vx: Math.cos(a) * 230,
-                vy: Math.sin(a) * 230,
-                radius: 8,
-                damage: 18,
-                pierce: 1,
-                life: 2.8,
-                targetEnemyId: -1,
-                color: '#a05af0',
-                hitIds: new Set(),
-              });
-            }
-            if (e.hp < e.maxHp * 0.6 && this.enemies.length < 130) {
-              this.spawnEnemy('skeleton', e.x + 34, e.y - 20, false);
-              this.spawnEnemy('cultist', e.x - 34, e.y + 20, false);
-            }
-            e.aiState = 'dash';
-            e.aiTimer = 0.44;
-          }
-        } else if (e.aiState === 'dash') {
-          e.x += e.aimX * 320 * rageSpeedMult * slowFactor * dt;
-          e.y += e.aimY * 320 * rageSpeedMult * slowFactor * dt;
-          e.aiTimer -= dt;
-          if (e.aiTimer <= 0) {
-            e.aiState = 'seek';
-            e.aiTimer = 2.0 * rageCdMult;
+            e.stridePhase += e.speed * dt * 0.1;
           }
         }
       }
 
-      const cx = (Math.floor(e.x / 72) + 1024) | 0;
-      const cy = (Math.floor(e.y / 72) + 1024) | 0;
-      for (let ox = cx - 1; ox <= cx + 1; ox++) {
-        const rowOff = ox * 2048;
-        for (let oy = cy - 1; oy <= cy + 1; oy++) {
-          const bucket = this.spatialGrid.get(rowOff + oy);
-          if (!bucket) continue;
-          for (let bi = 0; bi < bucket.length; bi++) {
-            const o = bucket[bi];
-            if (o.id <= e.id || o.koTimer > 0) continue;
-            const sdx = e.x - o.x;
-            const sdy = e.y - o.y;
-            const minR = e.radius + o.radius;
-            const d2 = sdx * sdx + sdy * sdy;
-            if (d2 > 0.01 && d2 < minR * minR) {
-              const d = Math.sqrt(d2);
-              const push = (minR - d) * 0.35;
-              const sx = (sdx / d) * push;
-              const sy = (sdy / d) * push;
-              e.x += sx;
-              e.y += sy;
-              o.x -= sx;
-              o.y -= sy;
+      if (!(isBossKind(e.kind) && e.aiState === 'dash')) {
+        const cx = (Math.floor(e.x / 72) + 1024) | 0;
+        const cy = (Math.floor(e.y / 72) + 1024) | 0;
+        for (let ox = cx - 1; ox <= cx + 1; ox++) {
+          const rowOff = ox * 2048;
+          for (let oy = cy - 1; oy <= cy + 1; oy++) {
+            const bucket = this.spatialGrid.get(rowOff + oy);
+            if (!bucket) continue;
+            for (let bi = 0; bi < bucket.length; bi++) {
+              const o = bucket[bi];
+              if (o.id <= e.id || o.koTimer > 0) continue;
+              const sdx = e.x - o.x;
+              const sdy = e.y - o.y;
+              const minR = e.radius + o.radius;
+              const d2 = sdx * sdx + sdy * sdy;
+              if (d2 > 0.01 && d2 < minR * minR) {
+                const d = Math.sqrt(d2);
+                const push = (minR - d) * 0.35;
+                const sx = (sdx / d) * push;
+                const sy = (sdy / d) * push;
+                e.x += sx;
+                e.y += sy;
+                o.x -= sx;
+                o.y -= sy;
+              }
             }
           }
         }
@@ -3275,7 +3236,10 @@ export class PixelSwarmEngine {
       e.x = Math.max(-ARENA_HALF_W + e.radius, Math.min(ARENA_HALF_W - e.radius, e.x));
       e.y = Math.max(-ARENA_HALF_H + e.radius + 30, Math.min(ARENA_HALF_H - e.radius, e.y));
 
-      if (this.invulnTimer <= 0 && circlesOverlap(this.px, this.py, 13, e.x, e.y, e.radius - 2)) {
+      const touchedPlayer = isBossKind(e.kind)
+        ? hitsBoss(toBossKey(e.kind), e, this.px, this.py, 12)
+        : circlesOverlap(this.px, this.py, 13, e.x, e.y, e.radius - 2);
+      if (this.invulnTimer <= 0 && touchedPlayer) {
         this.damagePlayer(e.damage);
       }
     }
@@ -3354,7 +3318,7 @@ export class PixelSwarmEngine {
 
     const actualDamage = Math.min(Math.max(0, enemy.hp), remaining);
     enemy.hp -= remaining;
-    enemy.hitFlashTimer = 0.06;
+    enemy.hitFlashTimer = 0.08;
 
     if (sourceWeaponId) {
       const w = this.weapons.find((item) => item.id === sourceWeaponId);
@@ -3409,6 +3373,7 @@ export class PixelSwarmEngine {
 
     if (enemy.hp <= 0) {
       enemy.koTimer = 0.24;
+      enemy.bossSkill?.reset();
       this.kills += 1;
       this.killStreak += 1;
       this.killStreakTimer = 3.8;
@@ -3445,14 +3410,17 @@ export class PixelSwarmEngine {
           this.damagePlayer(16);
         }
         this.forEachEnemyNear(enemy.x, enemy.y, 82, (near) => {
-          if (near.id !== enemy.id && near.koTimer === 0 && circlesOverlap(enemy.x, enemy.y, 78, near.x, near.y, near.radius)) {
+          if (near.id !== enemy.id && near.koTimer === 0 && this.enemyHitsCircle(near, enemy.x, enemy.y, 78)) {
             near.hp -= 28;
-            near.hitFlashTimer = 0.06;
+            near.hitFlashTimer = 0.08;
           }
         });
       }
 
-      if (enemy.kind === 'boss') {
+      if (
+        (this.mode === 'standard' && enemy.kind === 'boss') ||
+        (this.mode === 'campaign' && bossUnit && this.stageFinalBossSpawned)
+      ) {
         this.bossDefeated = true;
         this.hitstopTimer = 0.07;
         this.trauma = Math.min(1, this.trauma + 0.65);
@@ -3479,19 +3447,23 @@ export class PixelSwarmEngine {
 
       const burstCount = isHeavy ? 14 : 6;
       const burstColor =
-        enemy.kind === 'wasp' || enemy.kind === 'bomber'
+        enemy.kind === 'wasp' || enemy.kind === 'bomber' || enemy.kind === 'viemMa'
           ? '#d97b38'
           : enemy.kind === 'cultist' || enemy.kind === 'crimsonBoss'
             ? '#b84040'
             : enemy.kind === 'leech' || enemy.kind === 'overlord'
               ? '#a855f7'
-              : enemy.kind === 'mender' || enemy.kind === 'wraith'
+              : enemy.kind === 'mender' || enemy.kind === 'wraith' || enemy.kind === 'bangHau'
                 ? '#38bdf8'
-                : enemy.kind === 'golem' || enemy.kind === 'shieldman' || enemy.kind === 'skeleton'
-                  ? '#8c7a6b'
-                  : enemy.kind === 'boss'
-                    ? '#d99b38'
-                    : '#7da151';
+                : enemy.kind === 'docHau'
+                  ? '#22c55e'
+                  : enemy.kind === 'loiVuong'
+                    ? '#fde047'
+                    : enemy.kind === 'golem' || enemy.kind === 'shieldman' || enemy.kind === 'skeleton'
+                      ? '#8c7a6b'
+                      : enemy.kind === 'boss'
+                        ? '#d99b38'
+                        : '#7da151';
       for (let i = 0; i < burstCount; i++) {
         const a = Math.random() * Math.PI * 2;
         const spd = 60 + Math.random() * (isHeavy ? 180 : 120);
@@ -3667,7 +3639,7 @@ export class PixelSwarmEngine {
         dualRing: false,
       });
       this.forEachEnemyNear(this.px, this.py, 120, (enemy) => {
-        if (circlesOverlap(this.px, this.py, 110, enemy.x, enemy.y, enemy.radius)) {
+        if (this.enemyHitsCircle(enemy, this.px, this.py, 110)) {
           this.damageEnemy(enemy, thornsDmg, this.px, this.py, 210);
         }
       });
@@ -3925,14 +3897,7 @@ export class PixelSwarmEngine {
       return;
     }
     if (!this.bossBar || this.bossBarEntityId !== boss.id) {
-      const theme =
-        boss.kind === 'treantBoss'
-          ? BOSS_THEMES.mocVuong
-          : boss.kind === 'crimsonBoss'
-            ? BOSS_THEMES.huyetGiap
-            : boss.kind === 'overlord'
-              ? BOSS_THEMES.nhatThuc
-              : BOSS_THEMES.hacVuong;
+      const theme = BOSS_THEMES[toBossKey(boss.kind as BossVariant)];
       this.bossBar = createBossBar(theme);
       this.bossBarEntityId = boss.id;
     }
@@ -4211,6 +4176,33 @@ export class PixelSwarmEngine {
       }
     }
 
+    const activeBoss = this.enemies.find((e) => e.koTimer === 0 && isBossKind(e.kind));
+    if (activeBoss) {
+      const bossColor =
+        activeBoss.kind === 'treantBoss'
+          ? '#9be03c'
+          : activeBoss.kind === 'crimsonBoss'
+            ? '#ff4a3a'
+            : activeBoss.kind === 'overlord'
+              ? '#ffc52e'
+              : activeBoss.kind === 'bangHau'
+                ? '#7dd3fc'
+                : activeBoss.kind === 'viemMa'
+                  ? '#ff6b2b'
+                  : activeBoss.kind === 'docHau'
+                    ? '#22c55e'
+                    : activeBoss.kind === 'loiVuong'
+                      ? '#fde047'
+                      : '#b45cff';
+      lights.push({
+        x: activeBoss.x,
+        y: activeBoss.y,
+        radius: 210,
+        color: bossColor,
+        flicker: 0.07,
+      });
+    }
+
     return lights;
   }
 
@@ -4313,11 +4305,11 @@ export class PixelSwarmEngine {
     } else {
       for (let i = 0; i < this.enemies.length; i++) {
         const e = this.enemies[i];
-        if (e.koTimer > 0) continue;
+        if (e.koTimer > 0 || isBossKind(e.kind)) continue;
         if (Math.abs(e.x - camX) > halfViewW || Math.abs(e.y - camY) > halfViewH) continue;
         const spriteName = this.getEnemySpriteName(e);
         if (!EYE_GLOW_SPECS[spriteName]) continue;
-        const scale = isBossKind(e.kind) ? 5 : e.kind === 'golem' || e.kind === 'shieldman' ? 4 : 3;
+        const scale = e.kind === 'golem' || e.kind === 'shieldman' ? 4 : 3;
         const eyeRes = getEyeGlowCanvas(spriteName, scale);
         if (!eyeRes) continue;
 
@@ -4433,8 +4425,18 @@ export class PixelSwarmEngine {
     this.renderMines(ctx, nowSec);
     this.renderNovaRings(ctx);
     this.renderTelegraphs(ctx);
+    for (const e of this.enemies) {
+      if (e.koTimer === 0 && isBossKind(e.kind)) {
+        e.bossSkill?.drawGround(ctx, 0, 0);
+      }
+    }
     this.renderDashGhosts(ctx);
     this.renderDepthSortedWorld(ctx);
+    for (const e of this.enemies) {
+      if (e.koTimer === 0 && isBossKind(e.kind)) {
+        e.bossSkill?.drawTop(ctx, 0, 0);
+      }
+    }
     this.renderOrbitingWeapons(ctx, nowSec);
     this.renderFlailSwings(ctx);
     this.renderProjectiles(ctx);
@@ -4470,7 +4472,7 @@ export class PixelSwarmEngine {
     if (this.state === 'playing') {
       this.renderBossDirectionIndicator(ctx);
       if (this.bossBar) {
-        const bossScale = this.width >= 1180 ? 2 : 1;
+        const bossScale = Math.min(2, (this.width * 0.45) / 240, (this.height * 0.2) / 60);
         ctx.save();
         ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
         this.bossBar.draw(ctx, this.width * 0.5, 8, bossScale);
@@ -4933,16 +4935,6 @@ export class PixelSwarmEngine {
         ctx.beginPath();
         ctx.arc(e.x, e.y, e.radius + 8 + Math.sin(nowSec * 30) * 3, 0, Math.PI * 2);
         ctx.stroke();
-      } else if (isBossKind(e.kind)) {
-        const shrink = Math.max(0, e.aiTimer / 0.65);
-        ctx.strokeStyle =
-          e.kind === 'treantBoss'
-            ? 'rgba(127, 184, 58, 0.9)'
-            : 'rgba(230, 80, 60, 0.9)';
-        ctx.lineWidth = 3;
-        ctx.beginPath();
-        ctx.arc(e.x, e.y, 24 + 54 * shrink, 0, Math.PI * 2);
-        ctx.stroke();
       }
     }
   }
@@ -4960,6 +4952,31 @@ export class PixelSwarmEngine {
   }
 
   private drawEnemy(ctx: CanvasRenderingContext2D, e: EnemyEntity, nowSec: number): void {
+    if (isBossKind(e.kind)) {
+      const bossKey = toBossKey(e.kind);
+      const bossScale = BOSS_CONFIG[bossKey].scale;
+      ctx.save();
+      if (e.koTimer > 0) {
+        const ratio = Math.max(0, e.koTimer / 0.24);
+        ctx.globalAlpha = ratio;
+      }
+      e.bossSprite?.draw(ctx, Math.round(e.x), Math.round(e.y), bossScale, {
+        t: nowSec,
+        attack: e.koTimer === 0 ? (e.bossAttack ?? 0) : 0,
+        hit: e.hitFlashTimer > 0,
+      });
+      ctx.restore();
+      if (e.koTimer === 0 && (e.frostTimer > 0 || e.burnTimer > 0)) {
+        const statusSprite = getSprite(e.burnTimer > 0 ? 'burn' : 'frost', 2);
+        ctx.drawImage(
+          statusSprite,
+          Math.round(e.x - statusSprite.width * 0.5),
+          Math.round(e.y - 16 * bossScale - 14)
+        );
+      }
+      return;
+    }
+
     const isWindup = e.aiState === 'windup';
     const isDash = e.aiState === 'dash';
     const hop =
@@ -5000,7 +5017,7 @@ export class PixelSwarmEngine {
     const facingRight = e.aimX >= 0;
 
     const spriteName = this.getEnemySpriteName(e);
-    const scale = isBossKind(e.kind) ? 5 : e.kind === 'golem' || e.kind === 'shieldman' ? 4 : 3;
+    const scale = e.kind === 'golem' || e.kind === 'shieldman' ? 4 : 3;
     const sprite = flash ? getWhiteSprite(spriteName, scale) : getSprite(spriteName, scale);
     const halfSprW = Math.round(sprite.width * 0.5);
     const halfSprH = Math.round(sprite.height * 0.5);
@@ -5017,8 +5034,7 @@ export class PixelSwarmEngine {
         e.kind === 'bat' ||
         e.kind === 'skeleton' ||
         e.kind === 'wraith' ||
-        e.kind === 'spider' ||
-        isBossKind(e.kind)) &&
+        e.kind === 'spider') &&
       !facingRight;
 
     ctx.save();
@@ -5074,9 +5090,9 @@ export class PixelSwarmEngine {
           ctx.lineTo(leg * 9 - 4, 10 + swing);
         }
         ctx.stroke();
-      } else if (e.kind === 'skeleton' || e.kind === 'shieldman' || e.kind === 'golem' || e.kind === 'bomber' || isBossKind(e.kind)) {
-        const footSpread = isBossKind(e.kind) ? 9 : e.kind === 'golem' ? 7 : 5;
-        const stepAmp = isBossKind(e.kind) ? 6 : 4;
+      } else if (e.kind === 'skeleton' || e.kind === 'shieldman' || e.kind === 'golem' || e.kind === 'bomber') {
+        const footSpread = e.kind === 'golem' ? 7 : 5;
+        const stepAmp = 4;
         const footY = halfSprH - 4;
         const lx = Math.round(-footSpread + stride * stepAmp - 3);
         const ly = Math.round(footY - strideLift * 3);
@@ -5090,9 +5106,7 @@ export class PixelSwarmEngine {
             ? '#cbd5e1'
             : e.kind === 'golem'
               ? '#78716c'
-              : isBossKind(e.kind)
-                ? '#7f1d1d'
-                : '#3f3f46';
+              : '#3f3f46';
         ctx.fillRect(lx + 1, ly + 1, 4, 3);
         ctx.fillRect(rx + 1, ry + 1, 4, 3);
       }
@@ -5109,21 +5123,12 @@ export class PixelSwarmEngine {
         ctx.fillRect(0, -10, 4, 12);
         ctx.fillStyle = '#e2e8f0';
         ctx.fillRect(1, -9, 2, 10);
-      } else if (e.kind === 'cultist' || e.kind === 'mender' || e.kind === 'overlord') {
+      } else if (e.kind === 'cultist' || e.kind === 'mender') {
         const raise = isWindup ? -5 : Math.sin(nowSec * 5 + e.id) * 2;
         ctx.fillStyle = '#5c4028';
         ctx.fillRect(10, Math.round(-8 + raise), 3, 18);
-        ctx.fillStyle =
-          e.kind === 'mender' ? '#38bdf8' : e.kind === 'overlord' ? '#a855f7' : '#ef4444';
+        ctx.fillStyle = e.kind === 'mender' ? '#38bdf8' : '#ef4444';
         ctx.fillRect(9, Math.round(-11 + raise), 5, 5);
-      } else if (e.kind === 'crimsonBoss' || e.kind === 'boss') {
-        const swing = isWindup ? -1.05 : isDash ? 0.8 : stride * 0.38;
-        ctx.translate(16, -2);
-        ctx.rotate(swing);
-        ctx.fillStyle = '#0c0d0b';
-        ctx.fillRect(-1, -22, 6, 24);
-        ctx.fillStyle = e.kind === 'boss' ? '#f2cf7e' : '#ef4444';
-        ctx.fillRect(0, -20, 4, 20);
       }
     }
 
@@ -5207,12 +5212,14 @@ export class PixelSwarmEngine {
 
     ctx.strokeStyle = isDashing
       ? '#fde047'
-      : this.isSprinting
-        ? '#ffcb57'
-        : this.sprintExhausted
-          ? 'rgba(239, 68, 68, 0.72)'
-          : 'rgba(242, 207, 126, 0.85)';
-    ctx.lineWidth = this.isSprinting || isDashing ? 2.5 : 2;
+      : this.playerSlowTimer > 0
+        ? '#7dd3fc'
+        : this.isSprinting
+          ? '#ffcb57'
+          : this.sprintExhausted
+            ? 'rgba(239, 68, 68, 0.72)'
+            : 'rgba(242, 207, 126, 0.85)';
+    ctx.lineWidth = this.isSprinting || isDashing || this.playerSlowTimer > 0 ? 2.5 : 2;
     ctx.beginPath();
     ctx.ellipse(0, 17, 17, 6.5, 0, 0, Math.PI * 2);
     ctx.stroke();

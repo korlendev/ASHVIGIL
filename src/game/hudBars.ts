@@ -122,6 +122,8 @@ export class HudBars {
     return lim(Math.min(w / 844, h / 390), 0.82, 1.35);
   }
 
+  private compact = false;
+
   layout() {
     const w = this.root.offsetWidth, h = this.root.offsetHeight;
     if (w <= 0 || h <= 0) return;
@@ -131,11 +133,16 @@ export class HudBars {
     const pt = parseFloat(cs.paddingTop) || 0, pr = parseFloat(cs.paddingRight) || 0;
     const pb = parseFloat(cs.paddingBottom) || 0, pl = parseFloat(cs.paddingLeft) || 0;
     this.s = this.scale();
+    this.compact = w < 960 || h < 520;
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const m = Math.round(8 * this.s);
+    const m = Math.round((this.compact ? 6 : 8) * this.s);
     // Giới hạn bề rộng để chừa giữa màn hình cho thanh máu boss.
-    this.topW = Math.round(lim(w * 0.3, 160, 330));
-    this.topH = Math.round((this.opt.difficulty ? 62 : 48) * this.s);
+    const bossScale = Math.min(2, (w * 0.45) / 240, (h * 0.2) / 60);
+    const maxLeftForBoss = Math.floor((w - 240 * bossScale) / 2) - pl - m - 8;
+    this.topW = this.compact
+      ? Math.round(lim(Math.min(w * 0.24, maxLeftForBoss), 124, 210))
+      : Math.round(lim(w * 0.3, 160, 330));
+    this.topH = Math.round((this.opt.difficulty ? (this.compact ? 66 : 62) : 48) * this.s);
     this.botW = Math.round(w - pl - pr - m * 2);
     this.botH = Math.round(26 * this.s);
     this.fit(this.top, this.topW, this.topH, pl + m, pt + m);
@@ -221,12 +228,27 @@ export class HudBars {
     for (let i = 1; i < n; i++) g.fillRect(Math.round(x + (w * i) / n), y, 1.5, h);
   }
 
-  private label(g: CanvasRenderingContext2D, text: string, x: number, y: number, size: number, color: string, align: CanvasTextAlign = 'center') {
-    g.font = `700 ${Math.round(size)}px "JetBrains Mono", ui-monospace, monospace`;
+  private label(
+    g: CanvasRenderingContext2D,
+    text: string,
+    x: number,
+    y: number,
+    size: number,
+    color: string,
+    align: CanvasTextAlign = 'center',
+    maxW?: number
+  ) {
+    const fontPx = this.compact ? Math.max(11, Math.round(size)) : Math.round(size);
+    g.font = `700 ${fontPx}px "JetBrains Mono", ui-monospace, monospace`;
     g.textAlign = align; g.textBaseline = 'middle';
     g.lineJoin = 'round'; g.lineWidth = 3; g.strokeStyle = 'rgba(5,6,5,0.9)';
-    g.strokeText(text, x, y + 0.5);
-    g.fillStyle = color; g.fillText(text, x, y + 0.5);
+    if (maxW && maxW > 0) {
+      g.strokeText(text, x, y + 0.5, maxW);
+      g.fillStyle = color; g.fillText(text, x, y + 0.5, maxW);
+    } else {
+      g.strokeText(text, x, y + 0.5);
+      g.fillStyle = color; g.fillText(text, x, y + 0.5);
+    }
   }
 
   private icon(g: CanvasRenderingContext2D, art: string[], cx: number, cy: number, px: number, main: string, light: string) {
@@ -246,12 +268,14 @@ export class HudBars {
     g.clearRect(0, 0, this.topW, this.topH);
     let y = 0;
     if (this.opt.difficulty) {
-      g.font = `700 ${Math.round(9 * s)}px "Chakra Petch", system-ui, sans-serif`;
-      const tw = g.measureText(this.opt.difficulty).width + 20 * s;
-      this.frameBox(g, 0, 0, tw, 13 * s, H.bronze);
+      const diffFontPx = this.compact ? Math.max(11, Math.round(10 * s)) : Math.round(9 * s);
+      g.font = `700 ${diffFontPx}px "Chakra Petch", system-ui, sans-serif`;
+      const tw = Math.min(this.topW - 2, g.measureText(this.opt.difficulty).width + 18 * s);
+      const bh = this.compact ? 16 * s : 13 * s;
+      this.frameBox(g, 0, 0, tw, bh, H.bronze);
       g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = H.gold;
-      g.fillText(this.opt.difficulty, tw / 2, 7 * s);
-      y = 15 * s;
+      g.fillText(this.opt.difficulty, tw / 2, bh / 2 + 0.5, Math.max(20, tw - 8 * s));
+      y = bh + 2 * s;
     }
     const box = 24 * s, barX = box + 3 * s, barW = this.topW - barX - 4 * s;
     const low = st.hp / st.maxHp <= 0.3;
@@ -274,11 +298,14 @@ export class HudBars {
     if (this.healed > 0) {
       g.globalAlpha = this.healed * 0.45; g.fillStyle = H.heal; g.fillRect(a.x, a.y, a.w * this.hpFill, a.h); g.globalAlpha = 1;
     }
-    this.label(g, `${Math.ceil(st.hp)} / ${Math.round(st.maxHp)} ${this.opt.labels.hp}`, a.x + a.w / 2, a.y + a.h / 2, 11.5 * s, H.white);
+    const hpText = this.compact
+      ? `${Math.ceil(st.hp)}/${Math.round(st.maxHp)}`
+      : `${Math.ceil(st.hp)} / ${Math.round(st.maxHp)} ${this.opt.labels.hp}`;
+    this.label(g, hpText, a.x + a.w / 2, a.y + a.h / 2, 11.5 * s, H.white, 'center', Math.max(20, a.w - 4));
     g.restore();
 
     // ── NĂNG LƯỢNG ──
-    const ey = y + box + 3 * s, eh = 17 * s;
+    const ey = y + box + 3 * s, eh = (this.compact ? 18 : 17) * s;
     const lowEn = st.energy < this.opt.dashCost;
     this.frameBox(g, 0, ey, box, eh, this.enReady > 0.3 ? H.white : H.edge);
     this.icon(g, BOLT, box / 2, ey + eh / 2, 1.3 * s, lowEn ? H.enLow[1] : H.en[1], lowEn ? H.enLow[0] : H.en[0]);
@@ -288,7 +315,7 @@ export class HudBars {
     this.ticks(g, b.x, b.y, b.w, b.h, Math.max(1, Math.round(1 / this.opt.dashCost)));
     g.fillStyle = H.white; g.fillRect(b.x + b.w * this.opt.dashCost - 1, ey, 2, eh);
     if (this.enReady > 0) { g.globalAlpha = this.enReady * 0.55; g.fillStyle = H.white; g.fillRect(b.x, b.y, b.w * this.enFill, b.h); g.globalAlpha = 1; }
-    this.label(g, `${Math.round(st.energy * 100)}%`, b.x + b.w / 2, b.y + b.h / 2, 9.5 * s, H.white);
+    this.label(g, `${Math.round(st.energy * 100)}%`, b.x + b.w / 2, b.y + b.h / 2, 9.5 * s, H.white, 'center', Math.max(20, b.w - 4));
   }
 
   private drawBottom() {
@@ -322,6 +349,6 @@ export class HudBars {
       g.globalAlpha = 1;
     }
     const shown = st.level > this.level ? st.xpNext : st.xp;
-    this.label(g, `${this.opt.labels.xp} ${Math.floor(shown)} / ${Math.round(st.xpNext)}`, a.x + a.w / 2, a.y + a.h / 2, 10.5 * s, H.white);
+    this.label(g, `${this.opt.labels.xp} ${Math.floor(shown)} / ${Math.round(st.xpNext)}`, a.x + a.w / 2, a.y + a.h / 2, 10.5 * s, H.white, 'center', Math.max(20, a.w - 4));
   }
 }

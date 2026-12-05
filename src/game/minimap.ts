@@ -76,8 +76,11 @@ export class Minimap {
     const cs = getComputedStyle(this.root);
     const pt = parseFloat(cs.paddingTop) || 0;
     this.pr = parseFloat(cs.paddingRight) || 0;
-    // Gọn: khoảng 19% cạnh ngắn, không nhỏ hơn 68px, không lớn hơn 108px.
-    this.size = Math.round(Math.max(68, Math.min(108, Math.min(w, h) * 0.19)));
+    // Gọn hơn trên điện thoại/màn hình thấp, giữ nguyên kích thước máy tính.
+    const compact = w < 960 || h < 520;
+    this.size = compact
+      ? Math.round(Math.max(48, Math.min(80, Math.min(w * 0.082, h * 0.145))))
+      : Math.round(Math.max(68, Math.min(108, Math.min(w, h) * 0.19)));
     this.margin = Math.round(Math.max(6, this.size * 0.09));
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
     const px = Math.round(this.size * this.dpr);

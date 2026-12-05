@@ -333,9 +333,9 @@ export class TouchControls {
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
     const short = Math.min(this.w, this.h);
     const fit = (this.w / 2 - this.pad.l) / (STICK_EXTENT * 2);
-    this.R = Math.min(clamp(short * 0.16, 46, 74), fit);
-    this.B = clamp(short * 0.125, 38, 58);
-    const m = clamp(short * 0.04, 10, 28);
+    this.R = Math.min(clamp(short * 0.145, 42, 68), fit);
+    this.B = clamp(short * 0.12, 36, 56);
+    const m = clamp(short * 0.04, 10, 24);
     const res = this.opt.bottomReserve;
     const bottom = this.h - this.pad.b - (typeof res === 'function' ? res() : res) - m;
     this.home = this.keepLeft(this.pad.l + m + this.R * STICK_EXTENT, bottom - this.R * STICK_EXTENT);
@@ -704,11 +704,11 @@ export class TouchControls {
     g.textAlign = 'center';
     g.textBaseline = 'middle';
     g.fillStyle = ready ? C.gold : '#9b927a';
-    g.font = `700 ${Math.round(B * 0.3)}px "Chakra Petch", system-ui, sans-serif`;
-    g.fillText(this.sprinting ? this.opt.labels.sprint : this.opt.labels.dash, 0, B * 0.24);
+    g.font = `700 ${Math.max(11, Math.round(B * 0.29))}px "Chakra Petch", system-ui, sans-serif`;
+    g.fillText(this.sprinting ? this.opt.labels.sprint : this.opt.labels.dash, 0, B * 0.23, B * 1.45);
     g.fillStyle = '#b8ad8e';
-    g.font = `600 ${Math.max(8, Math.round(B * 0.15))}px "Be Vietnam Pro", system-ui, sans-serif`;
-    g.fillText(this.opt.labels.hint, 0, B * 0.51, B * 1.35);
+    g.font = `600 ${Math.max(11, Math.round(B * 0.2))}px "Be Vietnam Pro", system-ui, sans-serif`;
+    g.fillText(this.opt.labels.hint, 0, B * 0.52, B * 1.48);
 
     if (this.cooldown > 0) {
       g.fillStyle = 'rgba(4,5,4,0.62)';

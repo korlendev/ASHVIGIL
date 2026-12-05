@@ -262,6 +262,9 @@ export function GameHud({
   const isFinalStretch =
     (hud.mode === 'standard' || hud.mode === 'campaign') &&
     hud.targetDurationSeconds - hud.elapsedSeconds <= 30;
+  const bossScale = Math.min(2, (viewport.vw * 0.45) / 240, (viewport.vh * 0.2) / 60);
+  const bannerTopPx = Math.round(8 + 60 * bossScale + 8);
+  const compactStatsTopPx = Math.max(58, Math.round(viewport.layout.minimapSize + 14));
 
   return (
     <div
@@ -288,9 +291,9 @@ export function GameHud({
         style={{
           top: `${topHeightPx + 5}px`,
           left: compactHud
-            ? 'max(8px, env(safe-area-inset-left, 0px))'
+            ? 'max(6px, env(safe-area-inset-left, 0px))'
             : 'max(10px, env(safe-area-inset-left, 0px))',
-          maxWidth: compactHud ? '34vw' : '330px',
+          maxWidth: compactHud ? '27vw' : '330px',
         }}
       >
         {hud.weapons.map((w) => {
@@ -301,7 +304,7 @@ export function GameHud({
             <div
               key={w.id}
               className={`relative flex items-center justify-center border-2 shadow-[0_0_0_1px_#080a08] ${
-                compactHud ? 'w-6 h-6' : 'w-8 h-8'
+                compactHud ? 'w-7 h-7' : 'w-8 h-8'
               } ${
                 w.evolved
                   ? 'bg-[#2b2316]/95 border-[#f2cf7e]'
@@ -312,9 +315,13 @@ export function GameHud({
               <PixelSprite
                 name={spriteName}
                 scale={2}
-                className={compactHud ? 'scale-[0.68]' : 'scale-[0.86]'}
+                className={compactHud ? 'scale-[0.72]' : 'scale-[0.86]'}
               />
-              <span className="absolute bottom-0 right-0.5 font-mono-num text-[7.5px] sm:text-[9px] font-bold text-[#f2cf7e] hud-text-stroke leading-none">
+              <span
+                className={`absolute bottom-0 right-0.5 font-mono-num font-bold text-[#f2cf7e] hud-text-stroke leading-none ${
+                  compactHud ? 'text-[11px]' : 'text-[9px]'
+                }`}
+              >
                 {w.evolved ? '★' : `${t.lvShortPrefix}${w.level}`}
               </span>
             </div>
@@ -327,16 +334,20 @@ export function GameHud({
             <div
               key={p.id}
               className={`relative flex items-center justify-center bg-[#141a15]/95 border-2 border-[#4d755a] shadow-[0_0_0_1px_#080a08] ${
-                compactHud ? 'w-6 h-6' : 'w-8 h-8'
+                compactHud ? 'w-7 h-7' : 'w-8 h-8'
               }`}
               title={`${passiveText.name} (${t.lvShortPrefix}${p.level}) · ${passiveText.role}`}
             >
               <PixelSprite
                 name={PASSIVE_SPRITES[p.id]}
                 scale={2}
-                className={compactHud ? 'scale-[0.68]' : 'scale-[0.86]'}
+                className={compactHud ? 'scale-[0.72]' : 'scale-[0.86]'}
               />
-              <span className="absolute bottom-0 right-0.5 font-mono-num text-[7.5px] sm:text-[9px] font-bold text-[#bfe38a] hud-text-stroke leading-none">
+              <span
+                className={`absolute bottom-0 right-0.5 font-mono-num font-bold text-[#bfe38a] hud-text-stroke leading-none ${
+                  compactHud ? 'text-[11px]' : 'text-[9px]'
+                }`}
+              >
                 {t.lvShortPrefix}
                 {p.level}
               </span>
@@ -345,13 +356,13 @@ export function GameHud({
         })}
       </div>
 
-      {/* Campaign Stage Banner (centered below Canvas2D bossBar slot when active) */}
+      {/* Campaign Stage Banner (centered strictly below Canvas2D bossBar slot when active) */}
       {hud.stageTransitionLabel && (
         <div
           className="fixed left-1/2 -translate-x-1/2 z-25 pointer-events-none ornate-gold rivets stage-banner-enter px-3 py-1"
-          style={{ top: viewport.vw >= 1180 ? '122px' : '72px' }}
+          style={{ top: `${bannerTopPx}px` }}
         >
-          <div className="font-pixel text-[10px] sm:text-xs text-[#fef08a] tracking-wide whitespace-nowrap">
+          <div className="font-pixel text-[11px] sm:text-xs text-[#fef08a] tracking-wide whitespace-nowrap">
             ✦ {hud.stageTransitionLabel} ✦
           </div>
         </div>
@@ -374,7 +385,7 @@ export function GameHud({
           <div
             data-testid="hud-timer"
             className={`font-pixel hud-text-stroke font-mono-num leading-none ${
-              compactHud ? 'text-xs' : 'text-lg sm:text-xl'
+              compactHud ? 'text-[13px]' : 'text-lg sm:text-xl'
             } ${isFinalStretch ? 'text-[#ff705c]' : 'text-[#ffcb57]'}`}
           >
             {formatTime(hud.elapsedSeconds)}
@@ -391,34 +402,32 @@ export function GameHud({
               />
             </div>
           )}
-          <div
-            className={`font-mono-num text-[#e2e8f0] hud-text-stroke mt-0.5 flex items-center gap-1 whitespace-nowrap ${
-              compactHud ? 'text-[8px]' : 'text-[10px] sm:text-[11px]'
-            }`}
-          >
-            <span>
-              {t.waveLabel} {hud.subWaveCode} · {hud.kills}
-            </span>
-            <span className="text-[#ffcb57] font-bold inline-flex items-center gap-0.5">
-              <PixelSprite name="coin" scale={1} />+{hud.goldEarned}
-            </span>
-          </div>
           {!compactHud && (
-            <div className="hidden md:flex items-center gap-1.5 font-mono-num text-[10px] text-[#cbd5e1] hud-text-stroke mt-0.5 whitespace-nowrap">
-              {hud.killStreak >= 5 && (
-                <span className="text-[#ff9c4a] font-bold">
-                  {hud.killStreak} {t.killStreakLabel} ·
+            <>
+              <div className="font-mono-num text-[#e2e8f0] hud-text-stroke mt-0.5 flex items-center gap-1 whitespace-nowrap text-[10px] sm:text-[11px]">
+                <span>
+                  {t.waveLabel} {hud.subWaveCode} · {hud.kills}
                 </span>
-              )}
-              <span>
-                {t.scoreLabel}:{' '}
-                <strong className="text-white">{hud.score.toLocaleString()}</strong>
-              </span>
-            </div>
+                <span className="text-[#ffcb57] font-bold inline-flex items-center gap-0.5">
+                  <PixelSprite name="coin" scale={1} />+{hud.goldEarned}
+                </span>
+              </div>
+              <div className="hidden md:flex items-center gap-1.5 font-mono-num text-[10px] text-[#cbd5e1] hud-text-stroke mt-0.5 whitespace-nowrap">
+                {hud.killStreak >= 5 && (
+                  <span className="text-[#ff9c4a] font-bold">
+                    {hud.killStreak} {t.killStreakLabel} ·
+                  </span>
+                )}
+                <span>
+                  {t.scoreLabel}:{' '}
+                  <strong className="text-white">{hud.score.toLocaleString()}</strong>
+                </span>
+              </div>
+            </>
           )}
         </div>
 
-        {/* Pause Button: >= 44x44 hit target on touch devices, placed cleanly left of Minimap */}
+        {/* Pause Button: >= 44x44 hit target on touch/compact devices, placed cleanly left of Minimap */}
         <button
           type="button"
           tabIndex={-1}
@@ -431,7 +440,7 @@ export function GameHud({
             onPause();
           }}
           className={`pointer-events-auto relative z-30 flex items-center justify-center cursor-pointer shrink-0 ${
-            showTouchControls || compactHud ? 'min-w-[44px] min-h-[44px] -my-1.5' : ''
+            showTouchControls || compactHud ? 'min-w-[44px] min-h-[44px]' : ''
           }`}
         >
           <span
@@ -449,6 +458,31 @@ export function GameHud({
           </span>
         </button>
       </div>
+
+      {/* Compact Mobile Stats Strip cleanly below Minimap/Pause (keeps >=11px Score, Gold, Wave clear of BossBar) */}
+      {compactHud && (
+        <div
+          data-testid="hud-compact-stats"
+          className="fixed z-25 pointer-events-none flex flex-col items-end text-right font-mono-num text-[11px] leading-tight hud-text-stroke"
+          style={{
+            top: `calc(${compactStatsTopPx}px + env(safe-area-inset-top, 0px))`,
+            right: 'max(8px, env(safe-area-inset-right, 0px))',
+          }}
+        >
+          <div className="flex items-center gap-1.5 whitespace-nowrap text-[#e2e8f0]">
+            <span>
+              {t.waveLabel} {hud.subWaveCode} · {hud.kills}
+            </span>
+            <span className="text-[#ffcb57] font-bold inline-flex items-center gap-0.5">
+              <PixelSprite name="coin" scale={1} />+{hud.goldEarned}
+            </span>
+          </div>
+          <div className="flex items-center gap-1 whitespace-nowrap text-[#cbd5e1]">
+            <PixelSprite name="trophy" scale={1} />
+            <strong className="text-white">{hud.score.toLocaleString()}</strong>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

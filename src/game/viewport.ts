@@ -58,10 +58,16 @@ function clamp(min: number, value: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }
 
+export function computeUiScale(vw: number, vh: number): number {
+  const safeW = Math.max(320, vw);
+  const safeH = Math.max(240, vh);
+  return Math.round(clamp(0.55, Math.min(safeW / 1366, safeH / 768), 1) * 1000) / 1000;
+}
+
 export function computeCameraZoom(vw: number, vh: number): number {
-  if (vw >= 920 && vh >= 480) return 1;
-  const ratio = Math.min(vw / 880, vh / 470);
-  return Math.round(clamp(0.72, ratio, 1) * 100) / 100;
+  if (vw >= 960 && vh >= 500) return 1;
+  const ratio = Math.min(vw / 940, vh / 520);
+  return Math.round(clamp(0.68, ratio, 1) * 100) / 100;
 }
 
 export function computeResponsiveLayout(
@@ -72,12 +78,9 @@ export function computeResponsiveLayout(
   const safeW = Math.max(320, vw);
   const safeH = Math.max(240, vh);
   const isNarrowMobile = safeW < 760;
-  const isTinyHeight = safeH <= 360;
+  const isTinyHeight = safeH <= 380;
   const cameraZoom = computeCameraZoom(safeW, safeH);
-
-  const uiScale = isCompact
-    ? Math.round(clamp(0.74, Math.min(safeW / 820, safeH / 390), 1.06) * 100) / 100
-    : Math.round(clamp(0.92, Math.min(safeW / 1280, safeH / 720), 1.06) * 100) / 100;
+  const uiScale = computeUiScale(safeW, safeH);
 
   if (!isCompact) {
     const minimapSize = safeW >= 1120 ? 94 : 82;
@@ -109,30 +112,36 @@ export function computeResponsiveLayout(
     };
   }
 
-  const hudLeftWidth = Math.round(clamp(132, safeW * 0.225, 198));
-  const minimapSize = Math.round(clamp(44, Math.min(safeW * 0.082, safeH * 0.145), 74));
-  const pauseBtnSize = Math.round(clamp(28, safeH * 0.082, 34));
-  const estTimerBlock = Math.round(clamp(68, safeW * 0.115, 102));
-  const estRightCluster = minimapSize + Math.max(44, pauseBtnSize) + estTimerBlock + 22;
+  const bossScale = Math.min(2, (safeW * 0.45) / 240, (safeH * 0.2) / 60);
+  const bossBarW = Math.round(240 * bossScale);
+  const sideRoom = Math.max(120, Math.floor((safeW - bossBarW) / 2) - 10);
+
+  const hudLeftWidth = Math.round(clamp(124, Math.min(safeW * 0.22, sideRoom - 6), 192));
+  const minimapSize = Math.round(clamp(48, Math.min(safeW * 0.082, safeH * 0.145), 76));
+  const pauseBtnSize = Math.round(clamp(30, safeH * 0.085, 36));
+  const estTimerBlock = Math.round(clamp(56, safeW * 0.095, 92));
+  const estRightCluster = minimapSize + 44 + estTimerBlock + 18;
   const centerRoom = Math.max(168, safeW - hudLeftWidth - estRightCluster);
-  const bossBarMaxWidth = Math.round(clamp(168, centerRoom - 14, 336));
+  const bossBarMaxWidth = Math.round(Math.min(bossBarW, centerRoom));
 
-  const joystickSize = Math.round(clamp(68, Math.min(safeW * 0.118, safeH * 0.215), 96));
-  const dashBtnSize = Math.round(clamp(64, Math.min(safeW * 0.11, safeH * 0.2), 88));
+  const joystickSize = Math.round(clamp(68, Math.min(safeW * 0.115, safeH * 0.21), 94));
+  const dashBtnSize = Math.round(clamp(64, Math.min(safeW * 0.105, safeH * 0.195), 86));
 
-  const logoWidth = Math.round(clamp(192, Math.min(safeW * 0.34, safeH * 0.64), 296));
+  const logoWidth = Math.round(clamp(190, Math.min(safeW * 0.34, safeH * 0.56, 376 * uiScale + 44), 296));
   const logoHeight = Math.round(logoWidth * 0.225);
-  const navWidth = Math.round(clamp(196, Math.min(safeW * 0.33, safeH * 0.65), 286));
+  const navWidth = Math.round(clamp(200, Math.min(safeW * 0.34, safeH * 0.62), 286));
 
-  const deployHeroScale = safeH <= 355 || safeW <= 630 ? 4 : safeH <= 425 ? 5 : 6;
-  const deployCardW = Math.round(clamp(124, safeW * 0.205, 184));
-  const deployHeroCardH = Math.round(clamp(96, safeH * 0.34, 162));
-  const deployMapCardH = Math.round(clamp(82, safeH * 0.27, 128));
-  const deployCarouselStepX = Math.round(clamp(74, safeW * 0.115, 118));
-  const deployCtaW = Math.round(clamp(132, safeW * 0.21, 196));
-  const deployCtaH = Math.round(clamp(48, safeH * 0.14, 62));
-  const deployRuleBtnW = Math.round(clamp(86, safeW * 0.145, 114));
-  const deployRuleBtnH = Math.round(clamp(25, safeH * 0.075, 32));
+  // Panel width in 2-col Deploy screen (minus padding and grid gap)
+  const panelWidth = Math.max(240, (safeW - 28) * 0.5);
+  const deployHeroScale = safeH <= 375 || safeW <= 680 ? 4 : safeH <= 440 ? 5 : 6;
+  const deployCardW = Math.round(clamp(112, panelWidth * 0.44, 184));
+  const deployHeroCardH = Math.round(clamp(92, safeH * 0.29, 160));
+  const deployMapCardH = Math.round(clamp(82, safeH * 0.25, 132));
+  const deployCarouselStepX = Math.round(clamp(62, panelWidth * 0.25, 118));
+  const deployCtaW = Math.round(clamp(128, safeW * 0.205, 196));
+  const deployCtaH = Math.round(clamp(46, safeH * 0.14, 62));
+  const deployRuleBtnW = Math.round(clamp(84, safeW * 0.145, 114));
+  const deployRuleBtnH = Math.round(clamp(30, safeH * 0.082, 36));
 
   return {
     uiScale,
@@ -197,7 +206,7 @@ export function classifyDevice(sig: DeviceEnvSignals): {
   }
 
   const isTouch = forceTouch || (!forcePc && (isMobile || sig.coarsePointer));
-  const isCompact = sig.vh <= 560 || sig.vw <= 920 || isMobile;
+  const isCompact = sig.vh < 500 || sig.vw <= 920 || isMobile;
 
   return {
     deviceKind: isMobile ? 'mobile' : 'pc',
@@ -306,6 +315,7 @@ export function useViewportProfile(): ViewportProfile {
   useEffect(() => {
     const update = () => {
       const next = measureViewport();
+      document.documentElement.style.setProperty('--ui-scale', String(next.layout.uiScale));
       setProfile((prev) =>
         prev.vw === next.vw &&
         prev.vh === next.vh &&

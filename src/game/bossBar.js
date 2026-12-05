@@ -6,7 +6,7 @@ export const W = 240, H = 60;
 const BAR = { x0: 40, x1: 200, y: 31, h: 7, gap0: 103, gap1: 137 };
 
 // ---------- bộ vẽ pixel ----------
-function layer() {
+export function layer() {
   const px = new Array(W * H).fill(null);
   const L = {
     px,
@@ -67,7 +67,7 @@ function layer() {
   return L;
 }
 // ghép các phần, mỗi phần có viền đen riêng để tách lớp rõ
-function compose(ink, ...parts) {
+export function compose(ink, ...parts) {
   const out = layer();
   for (const p of parts) { p.outline(ink); out.stamp(p); }
   return out;
@@ -158,8 +158,8 @@ function blade(L, a, b, w, bend, color) {
           at(0.7, -w * 0.3 + bend * 0.6), at(0, -w * 0.3)], color);
 }
 // điểm theo toạ độ cực, góc tính bằng độ, 180 là bên trái
-const polar = (cx, cy, deg, r) => [cx + Math.cos(deg * Math.PI / 180) * r, cy + Math.sin(deg * Math.PI / 180) * r];
-function orb(L, x, y, r, body, shine) { L.disc(x, y, r, body); L.set(x - 1, y - 1, shine); }
+export const polar = (cx, cy, deg, r) => [cx + Math.cos(deg * Math.PI / 180) * r, cy + Math.sin(deg * Math.PI / 180) * r];
+export function orb(L, x, y, r, body, shine) { L.disc(x, y, r, body); L.set(x - 1, y - 1, shine); }
 
 // ---------- BOSS 2: Huyết Giáp Đao Vương ----------
 const huyetGiap = {

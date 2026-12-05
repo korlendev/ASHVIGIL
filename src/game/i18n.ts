@@ -58,7 +58,17 @@ export interface TranslationDict {
   minimapTitle: string;
   bossName: string;
   bossRageTag: string;
-  bossNames: Record<'treantBoss' | 'crimsonBoss' | 'overlord' | 'boss', string>;
+  bossNames: Record<
+    | 'treantBoss'
+    | 'crimsonBoss'
+    | 'overlord'
+    | 'boss'
+    | 'bangHau'
+    | 'viemMa'
+    | 'docHau'
+    | 'loiVuong',
+    string
+  >;
   burstLogoLabel: string;
   loadingForging: string;
   loadingNight: string;
@@ -140,7 +150,11 @@ export interface TranslationDict {
     | 'treantBoss'
     | 'crimsonBoss'
     | 'overlord'
-    | 'boss',
+    | 'boss'
+    | 'bangHau'
+    | 'viemMa'
+    | 'docHau'
+    | 'loiVuong',
     { name: string; desc: string }
   >;
   handbookPickups: Record<
@@ -257,6 +271,10 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
       crimsonBoss: 'Huyết Giáp Đao Vương',
       overlord: 'Ác Thần Nhật Thực',
       boss: 'Hắc Vương Cổ Thành',
+      bangHau: 'Băng Hậu Tuyết Nguyên',
+      viemMa: 'Viêm Ma Nham Thạch',
+      docHau: 'Độc Hậu Tri Chu',
+      loiVuong: 'Lôi Vương Thiết Giáp',
     },
     burstLogoLabel: 'Bùng Lửa',
     loadingForging: 'ĐANG RÈN ĐẤU TRƯỜNG...',
@@ -347,6 +365,10 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
       crimsonBoss: { name: 'Huyết Giáp Đao Vương', desc: 'Giáp đỏ, lao chém chữ thập · Trùm 01:28' },
       overlord: { name: 'Ác Thần Nhật Thực', desc: 'Bắn cầu nhật thực 10 hướng · Trùm 02:02' },
       boss: { name: 'Hắc Vương Cổ Thành', desc: 'Vương miện vàng, mưa cầu tối · Trùm cuối' },
+      bangHau: { name: 'Băng Hậu Tuyết Nguyên', desc: 'Bắn vòng 12 gai băng, trúng làm chậm 2s' },
+      viemMa: { name: 'Viêm Ma Nham Thạch', desc: 'Đập đất sóng tròn, để lại vệt lửa 3s' },
+      docHau: { name: 'Độc Hậu Tri Chu', desc: 'Phun 3 vũng độc, giăng tơ & gọi 4 nhện con' },
+      loiVuong: { name: 'Lôi Vương Thiết Giáp', desc: 'Đánh sét 3 điểm rồi lao thẳng về người chơi' },
     },
     handbookPickups: {
       gem: { name: 'Ngọc XP', desc: 'Tích kinh nghiệm lên cấp' },
@@ -360,8 +382,8 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
     defeatTitle: 'THẤT BẠI',
     dawnTitle: 'BÌNH MINH',
     flameOutTitle: 'LỬA ĐÃ TẮT',
-    landscapeHint: 'Xoay ngang màn hình để trải nghiệm ASHVIGIL trọn vẹn',
-    landscapeAction: 'Tiếp tục xem',
+    landscapeHint: 'Xoay ngang điện thoại',
+    landscapeAction: 'Thử khóa ngang',
     dashBtnLabel: 'LƯỚT',
     sprintHoldHint: 'GIỮ CHẠY',
     timeStat: 'THỜI GIAN',
@@ -557,6 +579,10 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
       crimsonBoss: 'Crimson Executioner',
       overlord: 'Eclipse Overlord',
       boss: 'Dread Warden',
+      bangHau: 'Frost Empress',
+      viemMa: 'Magma Fiend',
+      docHau: 'Venom Arachne',
+      loiVuong: 'Thunder Overlord',
     },
     burstLogoLabel: 'Ember FX',
     loadingForging: 'FORGING ARENA...',
@@ -647,6 +673,10 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
       crimsonBoss: { name: 'Crimson Executioner', desc: 'Cross crimson bolts & heavy dash · 01:28 Boss' },
       overlord: { name: 'Eclipse Overlord', desc: '10-way eclipse orbs & escorts · 02:02 Boss' },
       boss: { name: 'Dread Warden', desc: 'Golden crown, dark spiral · Final Boss' },
+      bangHau: { name: 'Frost Empress', desc: '12 ice spike ring · slows player for 2s' },
+      viemMa: { name: 'Magma Fiend', desc: 'Shockwave slam leaving burning fire trails (3s)' },
+      docHau: { name: 'Venom Arachne', desc: '3 poison puddles, slowing webs & 4 spiderlings' },
+      loiVuong: { name: 'Thunder Overlord', desc: '3 marked lightning strikes then direct dash' },
     },
     handbookPickups: {
       gem: { name: 'XP Gem', desc: 'Fills level bar' },
@@ -660,8 +690,8 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
     defeatTitle: 'DEFEATED',
     dawnTitle: 'DAWN BREAKS',
     flameOutTitle: 'FLAME EXTINGUISHED',
-    landscapeHint: 'Rotate your device to landscape for the best ASHVIGIL combat view',
-    landscapeAction: 'Continue anyway',
+    landscapeHint: 'Rotate your phone to landscape',
+    landscapeAction: 'Lock landscape',
     dashBtnLabel: 'DASH',
     sprintHoldHint: 'HOLD SPRINT',
     timeStat: 'TIME',

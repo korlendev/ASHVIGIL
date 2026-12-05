@@ -1,4 +1,5 @@
 import type {
+  BossVariant,
   DifficultyConfig,
   DifficultyId,
   GameMode,
@@ -144,27 +145,48 @@ export function getCampaignBossHpMult(stage: number): number {
   return Number((1 + (safeStage - 1) * 1.45 + Math.max(0, safeStage - 2) * 0.45).toFixed(2));
 }
 
-export function isBossKind(
-  kind: string
-): kind is 'treantBoss' | 'crimsonBoss' | 'boss' | 'overlord' {
+export const BASIC_BOSS_ORDER: BossVariant[] = [
+  'treantBoss',
+  'crimsonBoss',
+  'overlord',
+  'boss',
+];
+
+export const NEW_BOSS_ORDER: BossVariant[] = [
+  'bangHau',
+  'viemMa',
+  'docHau',
+  'loiVuong',
+];
+
+export const ALL_BOSS_ORDER: BossVariant[] = [...BASIC_BOSS_ORDER, ...NEW_BOSS_ORDER];
+
+export function isBossKind(kind: string): kind is BossVariant {
   return (
     kind === 'boss' ||
     kind === 'treantBoss' ||
     kind === 'crimsonBoss' ||
-    kind === 'overlord'
+    kind === 'overlord' ||
+    kind === 'bangHau' ||
+    kind === 'viemMa' ||
+    kind === 'docHau' ||
+    kind === 'loiVuong'
   );
 }
 
-export function getEndlessBossForCycle(
-  cycleIndex: number
-): 'treantBoss' | 'crimsonBoss' | 'overlord' | 'boss' {
-  const order: Array<'treantBoss' | 'crimsonBoss' | 'overlord' | 'boss'> = [
-    'treantBoss',
-    'crimsonBoss',
-    'overlord',
-    'boss',
-  ];
-  return order[Math.abs(cycleIndex) % order.length];
+export function getEndlessBossForCycle(cycleIndex: number): BossVariant {
+  return ALL_BOSS_ORDER[Math.abs(cycleIndex) % ALL_BOSS_ORDER.length];
+}
+
+export function getCampaignBossForSequence(
+  spawnIndex: number,
+  rng: () => number = Math.random
+): BossVariant {
+  if (spawnIndex >= 0 && spawnIndex < ALL_BOSS_ORDER.length) {
+    return ALL_BOSS_ORDER[spawnIndex];
+  }
+  const idx = Math.floor(rng() * ALL_BOSS_ORDER.length);
+  return ALL_BOSS_ORDER[Math.max(0, Math.min(ALL_BOSS_ORDER.length - 1, idx))];
 }
 
 export const DEFAULT_META_SAVE: MetaSaveData = {
