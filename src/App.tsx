@@ -12,7 +12,9 @@ import {
 } from './components/Modals';
 import { TitleScreen, type TitleMenuStep } from './components/TitleScreen';
 import { retroAudio } from './game/audio';
-import { PixelSwarmEngine } from './game/engine';
+import { PixelSwarmEngine, type LiveFrameTelemetry } from './game/engine';
+import { TRANSLATIONS } from './game/i18n';
+import { prewarmSceneArt } from './game/sceneArt';
 import {
   ALL_META_UPGRADE_IDS,
   CAMPAIGN_STAGE_ORDER,
@@ -46,6 +48,8 @@ const LANG_STORAGE_KEY = 'pixel_swarm_language';
 const META_STORAGE_KEY = 'pixel_swarm_meta_v1';
 const MUSIC_STORAGE_KEY = 'ashvigil_music_enabled';
 const SFX_STORAGE_KEY = 'ashvigil_sfx_enabled';
+const MUSIC_VOL_STORAGE_KEY = 'ashvigil_music_volume';
+const SFX_VOL_STORAGE_KEY = 'ashvigil_sfx_volume';
 const TOUCH_MODE_STORAGE_KEY = 'ashvigil_touch_mode';
 
 const INITIAL_HUD: HudSnapshot = {
@@ -135,6 +139,14 @@ export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<PixelSwarmEngine | null>(null);
   const bankedRunGoldRef = useRef(0);
+  const frameListenerRef = useRef<((frame: LiveFrameTelemetry) => void) | null>(null);
+
+  const registerFrameListener = useCallback(
+    (listener: ((frame: LiveFrameTelemetry) => void) | null) => {
+      frameListenerRef.current = listener;
+    },
+    []
+  );
 
   const viewport = useViewportProfile();
 
@@ -175,7 +187,24 @@ export default function App() {
       return true;
     }
   });
+  const [musicVolume, setMusicVolume] = useState<number>(() => {
+    try {
+      const saved = parseFloat(localStorage.getItem(MUSIC_VOL_STORAGE_KEY) || '');
+      return Number.isFinite(saved) ? Math.max(0, Math.min(1, saved)) : 0.85;
+    } catch {
+      return 0.85;
+    }
+  });
+  const [sfxVolume, setSfxVolume] = useState<number>(() => {
+    try {
+      const saved = parseFloat(localStorage.getItem(SFX_VOL_STORAGE_KEY) || '');
+      return Number.isFinite(saved) ? Math.max(0, Math.min(1, saved)) : 0.85;
+    } catch {
+      return 0.85;
+    }
+  });
   const [screenShake, setScreenShake] = useState(true);
+  const [portraitDismissed, setPortraitDismissed] = useState(false);
   const [touchMode, setTouchMode] = useState<TouchControlMode>(() => {
     try {
       const saved = localStorage.getItem(TOUCH_MODE_STORAGE_KEY);
@@ -196,6 +225,7 @@ export default function App() {
 
   const showTouchControls =
     touchMode === 'on' ? true : touchMode === 'off' ? false : viewport.isMobile;
+  const t = TRANSLATIONS[language];
 
   useEffect(() => {
     document.documentElement.lang = language;
@@ -209,7 +239,9 @@ export default function App() {
   useEffect(() => {
     if (!viewport.isMobile) return;
     // Standalone / APK contexts allow immediate orientation/fullscreen lock; web mobile unlocks on first tap
-    void requestImmersiveLandscape(true);
+    if (viewport.isStandaloneApp) {
+      void requestImmersiveLandscape(true);
+    }
     const onFirstMobileGesture = () => {
       void requestImmersiveLandscape(true);
     };
@@ -217,13 +249,16 @@ export default function App() {
     return () => {
       window.removeEventListener('pointerdown', onFirstMobileGesture);
     };
-  }, [viewport.isMobile]);
+  }, [viewport.isMobile, viewport.isStandaloneApp]);
 
   useEffect(() => {
     document.body.dataset.state = 'title';
+    prewarmSceneArt();
     retroAudio.initAutoAudio();
     retroAudio.setMusicEnabled(musicEnabled);
     retroAudio.setSfxEnabled(sfxEnabled);
+    retroAudio.setMusicVolume(musicVolume);
+    retroAudio.setSfxVolume(sfxVolume);
     retroAudio.setMusicScene('title');
 
     const mountEl = mountRef.current;
@@ -235,10 +270,12 @@ export default function App() {
       onStateChange: (next) => {
         setGameState(next);
         if (next === 'title') {
+          prewarmSceneArt();
           setMenuStep('home');
         }
       },
       onHudUpdate: (snapshot) => setHud(snapshot),
+      onFrameTelemetry: (frame) => frameListenerRef.current?.(frame),
       onLevelUpDraft: (options) => setDraftOptions(options),
       onStageClear: (summary) => {
         const cur = metaSaveRef.current;
@@ -383,6 +420,30 @@ export default function App() {
       }
       return next;
     });
+  }, []);
+
+  const handleChangeMusicVolume = useCallback((volume: number) => {
+    retroAudio.unlock();
+    const clamped = Math.max(0, Math.min(1, volume));
+    setMusicVolume(clamped);
+    retroAudio.setMusicVolume(clamped);
+    try {
+      localStorage.setItem(MUSIC_VOL_STORAGE_KEY, String(clamped));
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  const handleChangeSfxVolume = useCallback((volume: number) => {
+    retroAudio.unlock();
+    const clamped = Math.max(0, Math.min(1, volume));
+    setSfxVolume(clamped);
+    retroAudio.setSfxVolume(clamped);
+    try {
+      localStorage.setItem(SFX_VOL_STORAGE_KEY, String(clamped));
+    } catch {
+      // Ignore storage errors
+    }
   }, []);
 
   const handleToggleScreenShake = useCallback(() => {
@@ -647,12 +708,15 @@ export default function App() {
         gameState === 'paused' ||
         gameState === 'stage_clear') && (
         <GameHud
+          visible={gameState === 'playing'}
           language={language}
           hud={hud}
           showTouchControls={showTouchControls}
+          torches={engineRef.current?.getArenaTorches() ?? []}
+          registerFrameListener={registerFrameListener}
           onPause={() => engineRef.current?.pauseGame()}
           onTouchMove={(dx, dy) => engineRef.current?.setTouchMove(dx, dy)}
-          onTouchDash={() => engineRef.current?.triggerDash()}
+          onTouchDash={() => engineRef.current?.triggerDash() ?? false}
           onTouchSprint={(held) => engineRef.current?.setTouchSprint(held)}
         />
       )}
@@ -713,12 +777,16 @@ export default function App() {
           muted={muted}
           musicEnabled={musicEnabled}
           sfxEnabled={sfxEnabled}
+          musicVolume={musicVolume}
+          sfxVolume={sfxVolume}
           screenShake={screenShake}
           touchMode={touchMode}
           onChangeLanguage={handleChangeLanguage}
           onToggleMute={handleToggleMute}
           onToggleMusic={handleToggleMusic}
           onToggleSfx={handleToggleSfx}
+          onChangeMusicVolume={handleChangeMusicVolume}
+          onChangeSfxVolume={handleChangeSfxVolume}
           onToggleScreenShake={handleToggleScreenShake}
           onChangeTouchMode={handleChangeTouchMode}
           onClose={() => setSettingsOpen(false)}
@@ -733,6 +801,40 @@ export default function App() {
           onPlayAgain={startConfiguredRunDirect}
           onTitle={() => engineRef.current?.returnToTitle()}
         />
+      )}
+
+      {viewport.isMobile && viewport.isPortrait && !portraitDismissed && (
+        <div
+          data-testid="portrait-rotate-overlay"
+          className="fixed inset-0 z-[60] bg-[#070a10]/95 flex flex-col items-center justify-center p-6 text-center modal-backdrop-enter"
+          role="dialog"
+          aria-modal="true"
+          aria-label={t.landscapeHint}
+        >
+          <div className="forge-panel-gold rivets max-w-sm w-full p-5 flex flex-col items-center gap-4">
+            <div
+              className="w-16 h-11 border-2 border-[#ffcb57] bg-[#141822] flex items-center justify-center relative"
+              aria-hidden="true"
+            >
+              <span className="font-pixel text-[#ffcb57] text-xs">16:9</span>
+            </div>
+            <p className="font-pixel text-xs sm:text-sm text-[#f8fafc] leading-relaxed">
+              {t.landscapeHint}
+            </p>
+            <button
+              type="button"
+              data-testid="portrait-rotate-action"
+              onClick={() => {
+                retroAudio.playUiClick();
+                void requestImmersiveLandscape(true);
+                setPortraitDismissed(true);
+              }}
+              className="btn-forge-start glass-hover w-full py-2.5 px-4 font-pixel text-xs cursor-pointer"
+            >
+              {t.landscapeAction}
+            </button>
+          </div>
+        </div>
       )}
     </main>
   );

@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import sceneCathedral from '../assets/images/loading_scene_cathedral_1796395567628.jpg';
-import sceneCaverns from '../assets/images/loading_scene_caverns_1796395568901.jpg';
-import sceneCourtyard from '../assets/images/loading_scene_courtyard_1796395566949.jpg';
-import sceneFoundry from '../assets/images/loading_scene_foundry_1796395569055.jpg';
-import sceneOverlord from '../assets/images/loading_scene_overlord_1796395570650.jpg';
 import { retroAudio } from '../game/audio';
 import { TRANSLATIONS } from '../game/i18n';
+import {
+  MENU_PLACEHOLDER_SVG_URI,
+  ensureImageDecoded,
+  getOrderedLoadingSlides,
+  prewarmSceneArt,
+} from '../game/sceneArt';
 import { HERO_SPRITES, MAP_SPRITES } from '../game/sprites';
 import type { HeroId, Language, MapId } from '../game/types';
 import { useViewportProfile } from '../game/viewport';
@@ -19,46 +20,6 @@ interface LoadingOverlayProps {
   onComplete: () => void;
 }
 
-interface SceneSlide {
-  id: MapId | 'overlord';
-  src: string;
-  altEn: string;
-  altVi: string;
-}
-
-const ALL_SCENE_SLIDES: SceneSlide[] = [
-  {
-    id: 'courtyard',
-    src: sceneCourtyard,
-    altEn: 'Moss Courtyard — Ranger firing amber bolts under castle torches',
-    altVi: 'Sân Đá Cổ Thành — Xạ Thủ bắn tên trong ánh đuốc cổ thành',
-  },
-  {
-    id: 'cathedral',
-    src: sceneCathedral,
-    altEn: 'Ruined Cathedral — Sentinel casting frost and flame rings',
-    altVi: 'Thánh Đường Đổ Nát — Vệ Binh tung vòng băng hỏa giữa kính màu',
-  },
-  {
-    id: 'caverns',
-    src: sceneCaverns,
-    altEn: 'Crystal Caverns — Blademaster cleaving golems with lightning',
-    altVi: 'Hang Tinh Thể — Kiếm Sĩ Lôi Ảnh chém sét qua bầy quái đá',
-  },
-  {
-    id: 'foundry',
-    src: sceneFoundry,
-    altEn: 'Molten Foundry — Blood Cleric unleashing crimson soul shards',
-    altVi: 'Xưởng Rèn Nham Thạch — Huyết Tu Sĩ phóng mảnh truy hồn',
-  },
-  {
-    id: 'overlord',
-    src: sceneOverlord,
-    altEn: 'Obsidian Throne — Knight confronting the Shadow Crown Overlord',
-    altVi: 'Ngai Bóng Tối — Kỵ Sĩ đối đầu Hắc Vương Cổ Thành',
-  },
-];
-
 export function LoadingOverlay({
   language,
   heroId,
@@ -69,37 +30,20 @@ export function LoadingOverlay({
   const t = TRANSLATIONS[language];
   const { isCompact } = useViewportProfile();
   const [progress, setProgress] = useState(0);
-  const [gateClosed, setGateClosed] = useState(false);
   const [isRevealing, setIsRevealing] = useState(false);
   const [walkFrame, setWalkFrame] = useState(0);
   const [tipIndex, setTipIndex] = useState(0);
   const [slideIndex, setSlideIndex] = useState(0);
-  const [failedSlides, setFailedSlides] = useState<Record<number, boolean>>({});
   const sceneStartedRef = useRef(false);
   const completedRef = useRef(false);
 
-  const orderedSlides = useMemo(() => {
-    const startIdx =
-      mapId === 'cathedral'
-        ? 1
-        : mapId === 'caverns'
-          ? 2
-          : mapId === 'foundry'
-            ? 3
-            : mapId === 'tundra'
-              ? 4
-              : 0;
-    return ALL_SCENE_SLIDES.map(
-      (_, idx) => ALL_SCENE_SLIDES[(startIdx + idx) % ALL_SCENE_SLIDES.length]
-    );
-  }, [mapId]);
+  const orderedSlides = useMemo(() => getOrderedLoadingSlides(mapId), [mapId]);
 
   const beginSmoothReveal = () => {
     if (sceneStartedRef.current) return;
     sceneStartedRef.current = true;
     setProgress(1);
     onStartScene();
-    setGateClosed(false);
     setIsRevealing(true);
     window.setTimeout(() => {
       if (completedRef.current) return;
@@ -108,9 +52,16 @@ export function LoadingOverlay({
     }, 390);
   };
 
+  // Pre-warm and decode all slides immediately; never wait for a file decode before showing Slide 0
+  useEffect(() => {
+    prewarmSceneArt(mapId);
+    for (const slide of orderedSlides) {
+      void ensureImageDecoded(slide.src);
+    }
+  }, [mapId, orderedSlides]);
+
   useEffect(() => {
     retroAudio.playGateSlam();
-    const gateTimer = window.setTimeout(() => setGateClosed(true), 70);
     const frameTimer = window.setInterval(() => {
       setWalkFrame((prev) => (prev === 0 ? 1 : 0));
     }, 115);
@@ -143,7 +94,6 @@ export function LoadingOverlay({
 
     rafId = window.requestAnimationFrame(tick);
     return () => {
-      window.clearTimeout(gateTimer);
       window.clearInterval(frameTimer);
       window.cancelAnimationFrame(rafId);
     };
@@ -156,39 +106,48 @@ export function LoadingOverlay({
   return (
     <div
       data-testid="loading-overlay"
-      className={`fixed inset-0 z-50 bg-[#07080b] flex flex-col justify-between overflow-hidden modal-backdrop-enter ${
+      className={`fixed inset-0 z-50 bg-[#070a10] flex flex-col justify-between overflow-hidden box-border ${
         isRevealing ? 'loading-reveal-exit' : ''
-      } ${isCompact ? 'px-3 py-2.5' : 'px-5 sm:px-8 py-4 sm:py-6'}`}
+      }`}
+      style={{
+        paddingTop: isCompact
+          ? 'max(10px, env(safe-area-inset-top, 0px))'
+          : 'max(20px, env(safe-area-inset-top, 0px))',
+        paddingBottom: isCompact
+          ? 'max(10px, env(safe-area-inset-bottom, 0px))'
+          : 'max(20px, env(safe-area-inset-bottom, 0px))',
+        paddingLeft: isCompact
+          ? 'max(12px, env(safe-area-inset-left, 0px))'
+          : 'max(28px, env(safe-area-inset-left, 0px))',
+        paddingRight: isCompact
+          ? 'max(12px, env(safe-area-inset-right, 0px))'
+          : 'max(28px, env(safe-area-inset-right, 0px))',
+      }}
       role="status"
       aria-live="polite"
       aria-label={t.loadingForging}
     >
-      {/* Full-Bleed Continuous 5-Scene Artwork Slideshow */}
-      <div className="absolute inset-0 bg-[#07080b] pointer-events-none" aria-hidden="true">
+      {/* Full-Bleed Continuous Combat Slideshow — Slide 0 visible immediately on frame 0 */}
+      <div className="absolute inset-0 bg-[#070a10] pointer-events-none" aria-hidden="true">
         {orderedSlides.map((slide, idx) => {
           const isCurrent = idx === slideIndex;
-          const isFailed = Boolean(failedSlides[idx]);
           return (
             <div
               key={slide.id}
-              className={`absolute inset-0 transition-opacity duration-700 ease-out ${
+              className={`absolute inset-0 transition-opacity duration-600 ease-out ${
                 isCurrent ? 'opacity-100' : 'opacity-0'
               }`}
             >
-              {isFailed ? (
-                <div className="w-full h-full bg-gradient-to-br from-[#17121c] via-[#0c0e14] to-[#1a130b]" />
-              ) : (
-                <img
-                  src={slide.src}
-                  alt={language === 'vi' ? slide.altVi : slide.altEn}
-                  referrerPolicy="no-referrer"
-                  onError={() => setFailedSlides((prev) => ({ ...prev, [idx]: true }))}
-                  className="w-full h-full object-cover transition-transform duration-[1400ms] ease-out"
-                  style={{
-                    transform: isCurrent ? 'scale(1.04)' : 'scale(1.0)',
-                  }}
-                />
-              )}
+              <img
+                src={slide.src || MENU_PLACEHOLDER_SVG_URI}
+                alt={language === 'vi' ? slide.altVi : slide.altEn}
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover transition-transform duration-[1400ms] ease-out"
+                style={{
+                  imageRendering: 'pixelated',
+                  transform: isCurrent ? 'scale(1.04)' : 'scale(1.0)',
+                }}
+              />
             </div>
           );
         })}
@@ -198,35 +157,17 @@ export function LoadingOverlay({
           className="absolute inset-0"
           style={{
             background:
-              'linear-gradient(180deg, rgba(6,7,10,0.82) 0%, rgba(6,7,10,0.18) 28%, rgba(6,7,10,0.22) 64%, rgba(6,7,10,0.94) 100%)',
+              'linear-gradient(180deg, rgba(6,7,10,0.78) 0%, rgba(6,7,10,0.16) 28%, rgba(6,7,10,0.2) 64%, rgba(6,7,10,0.92) 100%)',
           }}
         />
         <div
           className="absolute inset-0"
           style={{
             background:
-              'radial-gradient(circle at center, transparent 42%, rgba(5,6,9,0.68) 100%)',
+              'radial-gradient(circle at center, transparent 44%, rgba(5,6,9,0.65) 100%)',
           }}
         />
       </div>
-
-      {/* Closing / parting steel shutters */}
-      <div
-        className="absolute inset-x-0 top-0 bg-[#090a0d] transition-transform duration-300 pointer-events-none z-20"
-        style={{
-          height: '50%',
-          transform: gateClosed ? 'translateY(-100%)' : 'translateY(0%)',
-        }}
-        aria-hidden="true"
-      />
-      <div
-        className="absolute inset-x-0 bottom-0 bg-[#090a0d] transition-transform duration-300 pointer-events-none z-20"
-        style={{
-          height: '50%',
-          transform: gateClosed ? 'translateY(100%)' : 'translateY(0%)',
-        }}
-        aria-hidden="true"
-      />
 
       {/* Top Strip: Arena Header + Slide Progress Indicators */}
       <div className="relative z-10 flex items-start justify-between gap-3">

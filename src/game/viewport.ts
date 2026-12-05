@@ -49,6 +49,7 @@ export interface ViewportProfile {
   isCompact: boolean;
   isTouch: boolean;
   isMobile: boolean;
+  isPortrait: boolean;
   isStandaloneApp: boolean;
   layout: ResponsiveLayoutMetrics;
 }
@@ -108,16 +109,16 @@ export function computeResponsiveLayout(
     };
   }
 
-  const hudLeftWidth = Math.round(clamp(118, safeW * 0.215, 194));
+  const hudLeftWidth = Math.round(clamp(132, safeW * 0.225, 198));
   const minimapSize = Math.round(clamp(44, Math.min(safeW * 0.082, safeH * 0.145), 74));
-  const pauseBtnSize = Math.round(clamp(24, safeH * 0.074, 32));
-  const estTimerBlock = Math.round(clamp(66, safeW * 0.11, 102));
-  const estRightCluster = minimapSize + pauseBtnSize + estTimerBlock + 26;
-  const centerRoom = Math.max(176, safeW - hudLeftWidth - estRightCluster);
-  const bossBarMaxWidth = Math.round(clamp(176, centerRoom - 14, 336));
+  const pauseBtnSize = Math.round(clamp(28, safeH * 0.082, 34));
+  const estTimerBlock = Math.round(clamp(68, safeW * 0.115, 102));
+  const estRightCluster = minimapSize + Math.max(44, pauseBtnSize) + estTimerBlock + 22;
+  const centerRoom = Math.max(168, safeW - hudLeftWidth - estRightCluster);
+  const bossBarMaxWidth = Math.round(clamp(168, centerRoom - 14, 336));
 
-  const joystickSize = Math.round(clamp(62, Math.min(safeW * 0.115, safeH * 0.21), 94));
-  const dashBtnSize = Math.round(clamp(58, Math.min(safeW * 0.108, safeH * 0.198), 88));
+  const joystickSize = Math.round(clamp(68, Math.min(safeW * 0.118, safeH * 0.215), 96));
+  const dashBtnSize = Math.round(clamp(64, Math.min(safeW * 0.11, safeH * 0.2), 88));
 
   const logoWidth = Math.round(clamp(192, Math.min(safeW * 0.34, safeH * 0.64), 296));
   const logoHeight = Math.round(logoWidth * 0.225);
@@ -130,8 +131,8 @@ export function computeResponsiveLayout(
   const deployCarouselStepX = Math.round(clamp(74, safeW * 0.115, 118));
   const deployCtaW = Math.round(clamp(132, safeW * 0.21, 196));
   const deployCtaH = Math.round(clamp(48, safeH * 0.14, 62));
-  const deployRuleBtnW = Math.round(clamp(74, safeW * 0.125, 112));
-  const deployRuleBtnH = Math.round(clamp(24, safeH * 0.072, 32));
+  const deployRuleBtnW = Math.round(clamp(86, safeW * 0.145, 114));
+  const deployRuleBtnH = Math.round(clamp(25, safeH * 0.075, 32));
 
   return {
     uiScale,
@@ -216,6 +217,7 @@ function measureViewport(): ViewportProfile {
       isCompact: false,
       isTouch: false,
       isMobile: false,
+      isPortrait: false,
       isStandaloneApp: false,
       layout: computeResponsiveLayout(1280, 720, false),
     };
@@ -265,6 +267,7 @@ function measureViewport(): ViewportProfile {
     vw,
     vh,
     ...classified,
+    isPortrait: vw < vh,
     layout: computeResponsiveLayout(vw, vh, classified.isCompact),
   };
 }
@@ -310,6 +313,7 @@ export function useViewportProfile(): ViewportProfile {
         prev.isCompact === next.isCompact &&
         prev.isTouch === next.isTouch &&
         prev.isMobile === next.isMobile &&
+        prev.isPortrait === next.isPortrait &&
         prev.isStandaloneApp === next.isStandaloneApp
           ? prev
           : next
@@ -320,11 +324,15 @@ export function useViewportProfile(): ViewportProfile {
     ro?.observe(document.documentElement);
     window.addEventListener('resize', update);
     window.addEventListener('orientationchange', update);
+    window.visualViewport?.addEventListener('resize', update);
+    window.visualViewport?.addEventListener('scroll', update);
     document.addEventListener('fullscreenchange', update);
     return () => {
       ro?.disconnect();
       window.removeEventListener('resize', update);
       window.removeEventListener('orientationchange', update);
+      window.visualViewport?.removeEventListener('resize', update);
+      window.visualViewport?.removeEventListener('scroll', update);
       document.removeEventListener('fullscreenchange', update);
     };
   }, []);

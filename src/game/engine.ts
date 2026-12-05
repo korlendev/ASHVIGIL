@@ -1,4 +1,5 @@
 import { retroAudio, type ImpactMaterial } from './audio';
+import { BOSS_THEMES, createBossBar, type BossBarInstance } from './bossBar';
 import {
   BOSS_SPAWN_SECONDS,
   CAMPAIGN_STAGE_ORDER,
@@ -68,6 +69,7 @@ import type {
   WeaponId,
   WeaponState,
 } from './types';
+import { computeCameraZoom } from './viewport';
 
 export const ARENA_HALF_W = 4200;
 export const ARENA_HALF_H = 4200;
@@ -263,9 +265,27 @@ interface LightSource {
   flicker: number;
 }
 
+export interface LiveFrameTelemetry {
+  hp: number;
+  maxHp: number;
+  energy: number;
+  dashCooldownLeft: number;
+  xp: number;
+  xpNext: number;
+  level: number;
+  playerX: number;
+  playerY: number;
+  dirX: number;
+  dirY: number;
+  enemies: Array<{ x: number; y: number; kind: 'normal' | 'elite' | 'boss' }>;
+  hearts: Array<{ x: number; y: number }>;
+  torches: Array<{ x: number; y: number }>;
+}
+
 export interface EngineCallbacks {
   onStateChange: (state: GameState) => void;
   onHudUpdate: (hud: HudSnapshot) => void;
+  onFrameTelemetry?: (frame: LiveFrameTelemetry) => void;
   onLevelUpDraft: (options: UpgradeOption[]) => void;
   onStageClear?: (summary: StageClearSummary) => void;
   onRunEnd: (summary: RunSummary) => void;
@@ -293,6 +313,9 @@ export class PixelSwarmEngine {
 
   private width = 1280;
   private height = 720;
+  private cameraZoom = 1;
+  private viewW = 1280;
+  private viewH = 720;
   private dpr = 1;
   private needsStaticRender = true;
   private resizeObserver: ResizeObserver | null = null;
@@ -424,6 +447,27 @@ export class PixelSwarmEngine {
   private renderQueue: Array<{ y: number; kind: 0 | 1 | 2 | 3 | 4 | 5; index: number }> = [];
   private renderQueueLen = 0;
   private frameLights: LightSource[] = [];
+  private bossBar: BossBarInstance | null = null;
+  private bossBarEntityId: number | null = null;
+  private cachedMinimapTorches: Array<{ x: number; y: number }> = [];
+  private liveEnemiesBuffer: Array<{ x: number; y: number; kind: 'normal' | 'elite' | 'boss' }> = [];
+  private liveHeartsBuffer: Array<{ x: number; y: number }> = [];
+  private liveTelemetry: LiveFrameTelemetry = {
+    hp: 100,
+    maxHp: 100,
+    energy: 1,
+    dashCooldownLeft: 0,
+    xp: 0,
+    xpNext: 20,
+    level: 1,
+    playerX: 0,
+    playerY: 0,
+    dirX: 1,
+    dirY: 0,
+    enemies: [],
+    hearts: [],
+    torches: [],
+  };
 
   // Input hub
   private keysHeld = new Set<string>();
@@ -935,6 +979,27 @@ export class PixelSwarmEngine {
         { kind: 'forge', x: -1420, y: 1260, radius: 34, timer: 2.2, phase: 0.3, activeFlash: 0 }
       );
     }
+
+    this.cachedMinimapTorches = [];
+    for (const p of this.pillars) {
+      if (
+        p.kind === 'torch' ||
+        p.kind === 'candelabra' ||
+        p.kind === 'furnace' ||
+        p.kind === 'crystalTeal' ||
+        p.kind === 'crystalAmber'
+      ) {
+        this.cachedMinimapTorches.push({ x: p.x, y: p.y });
+      }
+    }
+    for (const d of this.decors) {
+      if (d.kind === 'campfire' || d.kind === 'lantern') {
+        this.cachedMinimapTorches.push({ x: d.x, y: d.y });
+      }
+    }
+    for (const lm of this.landmarks) {
+      this.cachedMinimapTorches.push({ x: lm.x, y: lm.y });
+    }
   }
 
   private seedTitleShowcase(): void {
@@ -965,7 +1030,10 @@ export class PixelSwarmEngine {
     const rect = this.container.getBoundingClientRect();
     this.width = Math.max(320, Math.floor(rect.width));
     this.height = Math.max(240, Math.floor(rect.height));
-    this.dpr = Math.min(1.5, window.devicePixelRatio || 1);
+    this.dpr = Math.min(2, window.devicePixelRatio || 1);
+    this.cameraZoom = computeCameraZoom(this.width, this.height);
+    this.viewW = this.width / this.cameraZoom;
+    this.viewH = this.height / this.cameraZoom;
     this.needsStaticRender = true;
     this.canvas.width = Math.floor(this.width * this.dpr);
     this.canvas.height = Math.floor(this.height * this.dpr);
@@ -1023,8 +1091,8 @@ export class PixelSwarmEngine {
     const sx = clientX - rect.left;
     const sy = clientY - rect.top;
     return {
-      x: this.camX + (sx - this.width / 2),
-      y: this.camY + (sy - this.height / 2),
+      x: this.camX + (sx - this.width / 2) / this.cameraZoom,
+      y: this.camY + (sy - this.height / 2) / this.cameraZoom,
     };
   }
 
@@ -1097,10 +1165,11 @@ export class PixelSwarmEngine {
     this.touchSprintHeld = held;
   }
 
-  public triggerDash(): void {
-    if (this.state !== 'playing') return;
+  public triggerDash(): boolean {
+    if (this.state !== 'playing') return false;
     retroAudio.unlock();
     this.dashBufferTimer = 0.16;
+    return canTriggerDash(this.stamina, this.dashCooldownTimer, this.dashTimer);
   }
 
   public setHero(heroId: HeroId): void {
@@ -1128,6 +1197,10 @@ export class PixelSwarmEngine {
 
   public setScreenShakeEnabled(enabled: boolean): void {
     this.screenShakeEnabled = enabled;
+  }
+
+  public getArenaTorches(): Array<{ x: number; y: number }> {
+    return this.cachedMinimapTorches;
   }
 
   private getEffectiveMaxStamina(): number {
@@ -1230,6 +1303,8 @@ export class PixelSwarmEngine {
     this.flailSwings = [];
     this.pickups = [];
     this.novaRings = [];
+    this.bossBar = null;
+    this.bossBarEntityId = null;
     this.buildArenaLayout();
     this.spawnTimer = 0.45;
     this.eliteTimer = 30;
@@ -1260,8 +1335,10 @@ export class PixelSwarmEngine {
       this.bossSpawned = true;
     }
 
+    this.syncBossBar(0);
     this.setState('playing');
     this.emitHudSnapshot();
+    this.emitFrameTelemetry();
     this.canvas.focus();
   }
 
@@ -1308,6 +1385,8 @@ export class PixelSwarmEngine {
     this.flailSwings = [];
     this.pickups = [];
     this.novaRings = [];
+    this.bossBar = null;
+    this.bossBarEntityId = null;
 
     this.elapsedSeconds = 0;
     this.miniBoss1Spawned = false;
@@ -1336,6 +1415,7 @@ export class PixelSwarmEngine {
       );
     }
     this.emitHudSnapshot();
+    this.emitFrameTelemetry();
   }
 
   public continueEndless(): void {
@@ -1349,6 +1429,7 @@ export class PixelSwarmEngine {
     this.clearInputs();
     this.setState('playing');
     this.emitHudSnapshot();
+    this.emitFrameTelemetry();
     this.canvas.focus();
   }
 
@@ -1361,12 +1442,16 @@ export class PixelSwarmEngine {
   public resumeGame(): void {
     if (this.state !== 'paused') return;
     this.clearInputs();
+    this.syncBossBar(0);
     this.setState('playing');
+    this.emitFrameTelemetry();
     this.canvas.focus();
   }
 
   public returnToTitle(): void {
     this.clearInputs();
+    this.bossBar = null;
+    this.bossBarEntityId = null;
     this.buildArenaLayout();
     this.seedTitleShowcase();
     this.setState('title');
@@ -1377,8 +1462,10 @@ export class PixelSwarmEngine {
     retroAudio.unlock();
     this.applyUpgradeOption(option);
     this.clearInputs();
+    this.syncBossBar(0);
     this.setState('playing');
     this.emitHudSnapshot();
+    this.emitFrameTelemetry();
     this.canvas.focus();
   }
 
@@ -1537,6 +1624,7 @@ export class PixelSwarmEngine {
     this.updateMines(dt);
     this.updateFlailSwings(dt);
     this.updateEnemies(dt);
+    this.syncBossBar(dt);
     this.updatePickups(dt);
 
     const hasBoss = this.enemies.some((e) => isBossKind(e.kind) && e.koTimer === 0);
@@ -1614,6 +1702,7 @@ export class PixelSwarmEngine {
       return;
     }
 
+    this.emitFrameTelemetry();
     this.hudSyncTimer += dt;
     if (this.hudSyncTimer >= 0.08) {
       this.hudSyncTimer = 0;
@@ -1642,8 +1731,8 @@ export class PixelSwarmEngine {
       }
     } else if (cfg.hasEmbers && Math.random() < dt * 18) {
       this.spawnParticle(
-        this.camX + (Math.random() - 0.5) * this.width,
-        this.camY + this.height * 0.5 + 10,
+        this.camX + (Math.random() - 0.5) * this.viewW,
+        this.camY + this.viewH * 0.5 + 10,
         (Math.random() - 0.5) * 22,
         -38 - Math.random() * 48,
         2,
@@ -1652,8 +1741,8 @@ export class PixelSwarmEngine {
       );
     } else if (cfg.hasSnow && Math.random() < dt * 28) {
       this.spawnParticle(
-        this.camX + (Math.random() - 0.5) * (this.width + 120),
-        this.camY - this.height * 0.52,
+        this.camX + (Math.random() - 0.5) * (this.viewW + 120),
+        this.camY - this.viewH * 0.52,
         52 + Math.random() * 34,
         84 + Math.random() * 42,
         2,
@@ -1942,7 +2031,7 @@ export class PixelSwarmEngine {
   }
 
   private getAudioPan(worldX: number): number {
-    return Math.max(-0.85, Math.min(0.85, (worldX - this.camX) / Math.max(320, this.width * 0.55)));
+    return Math.max(-0.85, Math.min(0.85, (worldX - this.camX) / Math.max(320, this.viewW * 0.55)));
   }
 
   private triggerWeaponAnim(weaponId: WeaponId, angle: number, duration = 0.24): void {
@@ -1970,7 +2059,7 @@ export class PixelSwarmEngine {
         if (this.enemies.length >= diff.maxEnemies) break;
         const kind = this.pickEnemyKind(diff.weights);
         const angle = Math.random() * Math.PI * 2;
-        const dist = Math.max(this.width, this.height) * 0.52 + 80;
+        const dist = Math.max(this.viewW, this.viewH) * 0.52 + 80;
         const sx = Math.max(-ARENA_HALF_W + 36, Math.min(ARENA_HALF_W - 36, this.px + Math.cos(angle) * dist));
         const sy = Math.max(-ARENA_HALF_H + 64, Math.min(ARENA_HALF_H - 36, this.py + Math.sin(angle) * dist));
         this.spawnEnemy(kind, sx, sy, Math.random() < 0.08 && this.elapsedSeconds > 24);
@@ -3767,9 +3856,11 @@ export class PixelSwarmEngine {
       boss && isBossKind(boss.kind) ? boss.kind : 'boss';
     const diff = computeWaveDifficulty(this.elapsedSeconds, this.mapId, this.campaignStage, this.difficulty);
     const dashReadyRatio =
-      this.stamina >= DASH_STAMINA_COST && this.dashCooldownTimer <= 0
-        ? 1
-        : Math.min(0.99, Math.max(0, this.stamina / DASH_STAMINA_COST));
+      this.dashCooldownTimer > 0
+        ? Math.max(0, 1 - this.dashCooldownTimer / DASH_COOLDOWN)
+        : this.stamina >= DASH_STAMINA_COST
+          ? 1
+          : Math.min(0.95, Math.max(0, this.stamina / DASH_STAMINA_COST));
     const maxStam = this.getEffectiveMaxStamina();
 
     this.callbacks.onHudUpdate({
@@ -3824,6 +3915,94 @@ export class PixelSwarmEngine {
         hearts: heartBlips,
       },
     });
+  }
+
+  private syncBossBar(dt: number): void {
+    const boss = this.enemies.find((e) => e.koTimer === 0 && isBossKind(e.kind));
+    if (!boss) {
+      this.bossBar = null;
+      this.bossBarEntityId = null;
+      return;
+    }
+    if (!this.bossBar || this.bossBarEntityId !== boss.id) {
+      const theme =
+        boss.kind === 'treantBoss'
+          ? BOSS_THEMES.mocVuong
+          : boss.kind === 'crimsonBoss'
+            ? BOSS_THEMES.huyetGiap
+            : boss.kind === 'overlord'
+              ? BOSS_THEMES.nhatThuc
+              : BOSS_THEMES.hacVuong;
+      this.bossBar = createBossBar(theme);
+      this.bossBarEntityId = boss.id;
+    }
+    this.bossBar.update(dt, Math.max(0, boss.hp), Math.max(1, boss.maxHp));
+  }
+
+  private emitFrameTelemetry(): void {
+    const cb = this.callbacks.onFrameTelemetry;
+    if (!cb) return;
+
+    let eIdx = 0;
+    let regularCount = 0;
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i];
+      if (e.koTimer > 0) continue;
+      const boss = isBossKind(e.kind);
+      const elite = !boss && (e.isElite || e.kind === 'golem' || e.kind === 'shieldman');
+      if (!boss && !elite) {
+        if (regularCount >= 85) continue;
+        regularCount++;
+      }
+      const kind: 'normal' | 'elite' | 'boss' = boss ? 'boss' : elite ? 'elite' : 'normal';
+      if (eIdx < this.liveEnemiesBuffer.length) {
+        const slot = this.liveEnemiesBuffer[eIdx];
+        slot.x = e.x;
+        slot.y = e.y;
+        slot.kind = kind;
+      } else {
+        this.liveEnemiesBuffer.push({ x: e.x, y: e.y, kind });
+      }
+      eIdx++;
+    }
+    this.liveEnemiesBuffer.length = eIdx;
+
+    let hIdx = 0;
+    for (let i = 0; i < this.pickups.length; i++) {
+      const p = this.pickups[i];
+      if (p.kind !== 'heart' && p.kind !== 'magnet' && p.kind !== 'chest') continue;
+      if (hIdx < this.liveHeartsBuffer.length) {
+        const slot = this.liveHeartsBuffer[hIdx];
+        slot.x = p.x;
+        slot.y = p.y;
+      } else {
+        this.liveHeartsBuffer.push({ x: p.x, y: p.y });
+      }
+      hIdx++;
+    }
+    this.liveHeartsBuffer.length = hIdx;
+
+    const maxStam = Math.max(1, this.getEffectiveMaxStamina());
+    const t = this.liveTelemetry;
+    t.hp = Math.max(0, this.hp);
+    t.maxHp = Math.max(1, this.maxHp);
+    t.energy = Math.max(0, Math.min(1, this.stamina / maxStam));
+    t.dashCooldownLeft =
+      this.dashCooldownTimer > 0
+        ? Math.max(0, Math.min(1, this.dashCooldownTimer / DASH_COOLDOWN))
+        : 0;
+    t.xp = this.xp;
+    t.xpNext = Math.max(1, this.xpToNext);
+    t.level = this.level;
+    t.playerX = this.px;
+    t.playerY = this.py;
+    t.dirX = this.facingX;
+    t.dirY = this.facingY;
+    t.enemies = this.liveEnemiesBuffer;
+    t.hearts = this.liveHeartsBuffer;
+    t.torches = this.cachedMinimapTorches;
+
+    cb(t);
   }
 
   private spawnParticle(
@@ -3969,8 +4148,8 @@ export class PixelSwarmEngine {
       });
     }
 
-    const halfW = this.width * 0.5 + 260;
-    const halfH = this.height * 0.5 + 260;
+    const halfW = this.viewW * 0.5 + 260;
+    const halfH = this.viewH * 0.5 + 260;
 
     for (const p of this.pillars) {
       if (Math.abs(p.x - this.camX) > halfW || Math.abs(p.y - this.camY) > halfH) continue;
@@ -4068,11 +4247,12 @@ export class PixelSwarmEngine {
       lctx.globalAlpha = 1;
       const halfScreenW = this.width * 0.5;
       const halfScreenH = this.height * 0.5;
+      const zoom = this.cameraZoom;
       for (const l of lights) {
-        const sx = l.x - camX + halfScreenW;
-        const sy = l.y - camY + halfScreenH;
+        const sx = (l.x - camX) * zoom + halfScreenW;
+        const sy = (l.y - camY) * zoom + halfScreenH;
         const f = 1 + Math.sin(nowSec * 9 + l.x) * l.flicker;
-        const r = l.radius * f;
+        const r = l.radius * f * zoom;
         lctx.drawImage(this.lightCutoutCanvas, (sx - r) * 0.5, (sy - r) * 0.5, r, r);
       }
 
@@ -4085,9 +4265,9 @@ export class PixelSwarmEngine {
       // Additive warm blooms around light anchors
       ctx.globalCompositeOperation = 'lighter';
       for (const l of lights) {
-        const sx = l.x - camX + halfScreenW;
-        const sy = l.y - camY + halfScreenH;
-        const r = l.radius * 1.32 * (1 + Math.sin(nowSec * 9 + l.x) * l.flicker);
+        const sx = (l.x - camX) * zoom + halfScreenW;
+        const sy = (l.y - camY) * zoom + halfScreenH;
+        const r = l.radius * 1.32 * zoom * (1 + Math.sin(nowSec * 9 + l.x) * l.flicker);
         ctx.globalAlpha = 0.28 * Math.min(1, ambAlpha * 1.5);
         ctx.drawImage(this.getBloomCanvas(l.color), sx - r * 0.5, sy - r * 0.5, r, r);
       }
@@ -4095,8 +4275,8 @@ export class PixelSwarmEngine {
     }
 
     // Additive glowing eyes drawn AFTER darkness so monsters lurk visibly in shadow!
-    const halfViewW = this.width * 0.5 + 120;
-    const halfViewH = this.height * 0.5 + 120;
+    const halfViewW = this.viewW * 0.5 + 120;
+    const halfViewH = this.viewH * 0.5 + 120;
     const ambEyeScale = Math.min(1, 0.45 + ambAlpha * 1.15);
     const lightCount = lights.length;
     ctx.save();
@@ -4199,7 +4379,9 @@ export class PixelSwarmEngine {
     ctx.fillStyle = '#07090b';
     ctx.fillRect(0, 0, this.width, this.height);
 
-    ctx.translate(Math.round(this.width / 2 - this.camX), Math.round(this.height / 2 - this.camY));
+    ctx.translate(this.width * 0.5, this.height * 0.5);
+    ctx.scale(this.cameraZoom, this.cameraZoom);
+    ctx.translate(-this.camX, -this.camY);
     this.renderArenaFloor(ctx);
     this.renderRampartsAndTraps(ctx);
     this.renderDepthSortedWorld(ctx);
@@ -4242,10 +4424,9 @@ export class PixelSwarmEngine {
     const effectiveCamX = this.camX - shakeX;
     const effectiveCamY = this.camY - shakeY;
 
-    ctx.translate(
-      Math.round(this.width / 2 - effectiveCamX),
-      Math.round(this.height / 2 - effectiveCamY)
-    );
+    ctx.translate(this.width * 0.5, this.height * 0.5);
+    ctx.scale(this.cameraZoom, this.cameraZoom);
+    ctx.translate(-effectiveCamX, -effectiveCamY);
 
     this.renderArenaFloor(ctx);
     this.renderRampartsAndTraps(ctx);
@@ -4288,6 +4469,13 @@ export class PixelSwarmEngine {
 
     if (this.state === 'playing') {
       this.renderBossDirectionIndicator(ctx);
+      if (this.bossBar) {
+        const bossScale = this.width >= 1180 ? 2 : 1;
+        ctx.save();
+        ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+        this.bossBar.draw(ctx, this.width * 0.5, 8, bossScale);
+        ctx.restore();
+      }
     }
   }
 
@@ -4296,7 +4484,7 @@ export class PixelSwarmEngine {
     if (!boss) return;
     const dx = boss.x - this.camX;
     const dy = boss.y - this.camY;
-    if (Math.abs(dx) <= this.width * 0.48 && Math.abs(dy) <= this.height * 0.48) {
+    if (Math.abs(dx) <= this.viewW * 0.48 && Math.abs(dy) <= this.viewH * 0.48) {
       return;
     }
     const angle = Math.atan2(dy, dx);
@@ -4333,10 +4521,10 @@ export class PixelSwarmEngine {
   }
 
   private renderArenaFloor(ctx: CanvasRenderingContext2D): void {
-    const viewMinX = Math.max(-ARENA_HALF_W, Math.floor(this.camX - this.width * 0.5 - 32));
-    const viewMinY = Math.max(-ARENA_HALF_H, Math.floor(this.camY - this.height * 0.5 - 32));
-    const viewMaxX = Math.min(ARENA_HALF_W, Math.ceil(this.camX + this.width * 0.5 + 32));
-    const viewMaxY = Math.min(ARENA_HALF_H, Math.ceil(this.camY + this.height * 0.5 + 32));
+    const viewMinX = Math.max(-ARENA_HALF_W, Math.floor(this.camX - this.viewW * 0.5 - 32));
+    const viewMinY = Math.max(-ARENA_HALF_H, Math.floor(this.camY - this.viewH * 0.5 - 32));
+    const viewMaxX = Math.min(ARENA_HALF_W, Math.ceil(this.camX + this.viewW * 0.5 + 32));
+    const viewMaxY = Math.min(ARENA_HALF_H, Math.ceil(this.camY + this.viewH * 0.5 + 32));
     const viewW = Math.max(0, viewMaxX - viewMinX);
     const viewH = Math.max(0, viewMaxY - viewMinY);
 
@@ -4364,7 +4552,7 @@ export class PixelSwarmEngine {
       const rx = viewMinX;
       const rw = viewW;
       if (rw > 0) {
-        if (Math.abs(this.camX) < this.width * 0.5 + 120) {
+        if (Math.abs(this.camX) < this.viewW * 0.5 + 120) {
           ctx.fillStyle = '#3a1a1e';
           ctx.fillRect(-90, viewMinY, 180, viewH);
           ctx.fillStyle = '#b88a30';
@@ -4427,10 +4615,10 @@ export class PixelSwarmEngine {
   }
 
   private renderRampartsAndTraps(ctx: CanvasRenderingContext2D): void {
-    const viewLeft = this.camX - this.width * 0.5 - 90;
-    const viewRight = this.camX + this.width * 0.5 + 90;
-    const viewTop = this.camY - this.height * 0.5 - 90;
-    const viewBottom = this.camY + this.height * 0.5 + 90;
+    const viewLeft = this.camX - this.viewW * 0.5 - 90;
+    const viewRight = this.camX + this.viewW * 0.5 + 90;
+    const viewTop = this.camY - this.viewH * 0.5 - 90;
+    const viewBottom = this.camY + this.viewH * 0.5 + 90;
 
     if (this.mapId === 'courtyard') {
       const wallSprite = getSprite('wall', 4);
@@ -4540,8 +4728,8 @@ export class PixelSwarmEngine {
   }
 
   private renderDepthSortedWorld(ctx: CanvasRenderingContext2D): void {
-    const halfW = this.width * 0.5 + 160;
-    const halfH = this.height * 0.5 + 160;
+    const halfW = this.viewW * 0.5 + 160;
+    const halfH = this.viewH * 0.5 + 160;
     const nowSec = performance.now() * 0.001;
     const time = nowSec * 5;
     this.renderQueueLen = 0;
@@ -5203,8 +5391,8 @@ export class PixelSwarmEngine {
     const arrowSprite = getSprite('arrow', 3);
     const orbRedSprite = getSprite('orbRed', 3);
     const orbDarkSprite = getSprite('orbDark', 3);
-    const halfW = this.width * 0.5 + 80;
-    const halfH = this.height * 0.5 + 80;
+    const halfW = this.viewW * 0.5 + 80;
+    const halfH = this.viewH * 0.5 + 80;
 
     for (const p of this.projectiles) {
       if (Math.abs(p.x - this.camX) > halfW || Math.abs(p.y - this.camY) > halfH) continue;
@@ -5276,8 +5464,8 @@ export class PixelSwarmEngine {
   }
 
   private renderLightningArcs(ctx: CanvasRenderingContext2D): void {
-    const halfW = this.width * 0.5 + 160;
-    const halfH = this.height * 0.5 + 160;
+    const halfW = this.viewW * 0.5 + 160;
+    const halfH = this.viewH * 0.5 + 160;
     ctx.lineJoin = 'round';
     for (const arc of this.lightningArcs) {
       if (!arc.active) continue;
@@ -5304,8 +5492,8 @@ export class PixelSwarmEngine {
   }
 
   private renderParticles(ctx: CanvasRenderingContext2D): void {
-    const halfW = this.width * 0.5 + 50;
-    const halfH = this.height * 0.5 + 50;
+    const halfW = this.viewW * 0.5 + 50;
+    const halfH = this.viewH * 0.5 + 50;
     for (const p of this.particles) {
       if (!p.active) continue;
       if (Math.abs(p.x - this.camX) > halfW || Math.abs(p.y - this.camY) > halfH) continue;
@@ -5320,8 +5508,8 @@ export class PixelSwarmEngine {
     if (this.state === 'title') return;
     if (this.mapId === 'courtyard') {
       const leafSprite = getSprite('leaf', 2);
-      const halfW = this.width * 0.5 + 40;
-      const halfH = this.height * 0.5 + 40;
+      const halfW = this.viewW * 0.5 + 40;
+      const halfH = this.viewH * 0.5 + 40;
       for (const leaf of this.leaves) {
         if (Math.abs(leaf.x - this.camX) > halfW || Math.abs(leaf.y - this.camY) > halfH) continue;
         ctx.save();
@@ -5334,8 +5522,8 @@ export class PixelSwarmEngine {
   }
 
   private renderDamageTexts(ctx: CanvasRenderingContext2D): void {
-    const halfW = this.width * 0.5 + 60;
-    const halfH = this.height * 0.5 + 60;
+    const halfW = this.viewW * 0.5 + 60;
+    const halfH = this.viewH * 0.5 + 60;
     ctx.font = '700 13px "JetBrains Mono", monospace';
     ctx.textAlign = 'center';
     for (const t of this.damageTexts) {

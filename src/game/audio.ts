@@ -45,8 +45,11 @@ class RetroAudioEngine {
   private noiseBuffer: AudioBuffer | null = null;
 
   private muted = false;
+  private autoMutedHidden = false;
   private musicEnabled = true;
   private sfxEnabled = true;
+  private musicVolume = 1;
+  private sfxVolume = 1;
   private initialized = false;
   private unlocked = false;
   private startupPlayed = false;
@@ -71,6 +74,7 @@ class RetroAudioEngine {
   private activeSfxVoices = 0;
   private readonly maxSfxVoices = 16;
 
+  private sceneCrossfadeTimer: number | null = null;
   private musicScene: MusicScene = 'title';
   private musicTimerId: number | null = null;
   private musicStep = 0;
@@ -80,6 +84,19 @@ class RetroAudioEngine {
     if (typeof window === 'undefined' || this.initialized) return;
     this.initialized = true;
     this.ensureContext();
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        this.autoMutedHidden = document.hidden;
+        if (this.masterGain && this.ctx) {
+          this.masterGain.gain.setTargetAtTime(
+            this.computeMasterGainValue(),
+            this.ctx.currentTime,
+            0.03
+          );
+        }
+      });
+    }
 
     if (this.ctx && this.ctx.state === 'running') {
       this.onAudioUnlocked();
@@ -121,16 +138,16 @@ class RetroAudioEngine {
       this.compressor.release.value = 0.12;
 
       this.masterGain = ctx.createGain();
-      this.masterGain.gain.value = this.muted ? 0 : 0.94;
+      this.masterGain.gain.value = this.computeMasterGainValue();
       this.compressor.connect(this.masterGain);
       this.masterGain.connect(ctx.destination);
 
       this.musicGain = ctx.createGain();
-      this.musicGain.gain.value = this.musicEnabled ? 0.34 : 0;
+      this.musicGain.gain.value = this.computeMusicGainValue();
       this.musicGain.connect(this.compressor);
 
       this.sfxGain = ctx.createGain();
-      this.sfxGain.gain.value = this.sfxEnabled ? 0.54 : 0;
+      this.sfxGain.gain.value = this.computeSfxGainValue();
       this.sfxGain.connect(this.compressor);
 
       // Subtle SFX dungeon echo bus
@@ -239,10 +256,26 @@ class RetroAudioEngine {
     }
   }
 
+  private computeMasterGainValue(): number {
+    return this.muted || this.autoMutedHidden ? 0 : 0.94;
+  }
+
+  private computeMusicGainValue(): number {
+    return this.musicEnabled ? 0.34 * this.musicVolume : 0;
+  }
+
+  private computeSfxGainValue(): number {
+    return this.sfxEnabled ? 0.54 * this.sfxVolume : 0;
+  }
+
   setMuted(next: boolean): void {
     this.muted = next;
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(next ? 0 : 0.94, this.ctx.currentTime, 0.03);
+      this.masterGain.gain.setTargetAtTime(
+        this.computeMasterGainValue(),
+        this.ctx.currentTime,
+        0.03
+      );
     }
   }
 
@@ -253,7 +286,11 @@ class RetroAudioEngine {
   setMusicEnabled(next: boolean): void {
     this.musicEnabled = next;
     if (this.musicGain && this.ctx) {
-      this.musicGain.gain.setTargetAtTime(next ? 0.34 : 0, this.ctx.currentTime, 0.03);
+      this.musicGain.gain.setTargetAtTime(
+        this.computeMusicGainValue(),
+        this.ctx.currentTime,
+        0.04
+      );
     }
   }
 
@@ -261,10 +298,29 @@ class RetroAudioEngine {
     return this.musicEnabled;
   }
 
+  setMusicVolume(vol: number): void {
+    this.musicVolume = Math.max(0, Math.min(1, vol));
+    if (this.musicGain && this.ctx) {
+      this.musicGain.gain.setTargetAtTime(
+        this.computeMusicGainValue(),
+        this.ctx.currentTime,
+        0.04
+      );
+    }
+  }
+
+  getMusicVolume(): number {
+    return this.musicVolume;
+  }
+
   setSfxEnabled(next: boolean): void {
     this.sfxEnabled = next;
     if (this.sfxGain && this.ctx) {
-      this.sfxGain.gain.setTargetAtTime(next ? 0.54 : 0, this.ctx.currentTime, 0.03);
+      this.sfxGain.gain.setTargetAtTime(
+        this.computeSfxGainValue(),
+        this.ctx.currentTime,
+        0.03
+      );
     }
   }
 
@@ -272,20 +328,78 @@ class RetroAudioEngine {
     return this.sfxEnabled;
   }
 
+  setSfxVolume(vol: number): void {
+    this.sfxVolume = Math.max(0, Math.min(1, vol));
+    if (this.sfxGain && this.ctx) {
+      this.sfxGain.gain.setTargetAtTime(
+        this.computeSfxGainValue(),
+        this.ctx.currentTime,
+        0.03
+      );
+    }
+  }
+
+  getSfxVolume(): number {
+    return this.sfxVolume;
+  }
+
   setMusicScene(scene: MusicScene): void {
     if (this.musicScene === scene) return;
+    if (typeof window !== 'undefined' && this.sceneCrossfadeTimer !== null) {
+      window.clearTimeout(this.sceneCrossfadeTimer);
+      this.sceneCrossfadeTimer = null;
+    }
+
+    if (
+      typeof window !== 'undefined' &&
+      this.ctx &&
+      this.musicGain &&
+      this.musicEnabled &&
+      !this.muted &&
+      !this.autoMutedHidden &&
+      scene !== 'silent'
+    ) {
+      const now = this.ctx.currentTime;
+      this.musicGain.gain.cancelScheduledValues(now);
+      this.musicGain.gain.setTargetAtTime(0.015, now, 0.045);
+      this.sceneCrossfadeTimer = window.setTimeout(() => {
+        this.sceneCrossfadeTimer = null;
+        this.musicScene = scene;
+        this.musicStep = 0;
+        if (this.ctx && this.musicGain) {
+          this.musicGain.gain.setTargetAtTime(
+            this.computeMusicGainValue(),
+            this.ctx.currentTime,
+            0.09
+          );
+        }
+      }, 125);
+      return;
+    }
+
     this.musicScene = scene;
     this.musicStep = 0;
+    if (this.ctx && this.musicGain) {
+      this.musicGain.gain.setTargetAtTime(
+        scene === 'silent' ? 0 : this.computeMusicGainValue(),
+        this.ctx.currentTime,
+        0.06
+      );
+    }
   }
 
   /** Briefly ducks background music so explosions, level-ups, and boss slams punch through */
   private duckMusic(durationSec = 0.24, targetGain = 0.14): void {
-    if (!this.ctx || !this.musicGain || this.muted || !this.musicEnabled) return;
+    if (!this.ctx || !this.musicGain || this.muted || this.autoMutedHidden || !this.musicEnabled) {
+      return;
+    }
+    const baseGain = this.computeMusicGainValue();
+    if (baseGain <= 0.01) return;
     const now = this.ctx.currentTime;
     this.musicDuckedUntil = Math.max(this.musicDuckedUntil, now + durationSec);
     this.musicGain.gain.cancelScheduledValues(now);
-    this.musicGain.gain.setTargetAtTime(targetGain, now, 0.015);
-    this.musicGain.gain.setTargetAtTime(0.34, now + durationSec, 0.09);
+    this.musicGain.gain.setTargetAtTime(Math.min(targetGain, baseGain * 0.45), now, 0.015);
+    this.musicGain.gain.setTargetAtTime(baseGain, now + durationSec, 0.09);
   }
 
   private getStepIntervalMs(): number {
@@ -318,7 +432,9 @@ class RetroAudioEngine {
   private tickMusicSequencer(): void {
     if (
       this.muted ||
+      this.autoMutedHidden ||
       !this.musicEnabled ||
+      this.musicVolume <= 0.001 ||
       !this.ctx ||
       !this.musicGain ||
       this.ctx.state !== 'running'

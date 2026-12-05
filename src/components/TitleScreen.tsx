@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import titleBgUrl from '../assets/images/title_bg_1796302245641.jpg';
 import { getArenaPreviewDataUrl } from '../game/arenaPreview';
 import { retroAudio } from '../game/audio';
 import {
@@ -14,6 +13,12 @@ import {
   computeHeroMaxHp,
   computeHeroStartingDamage,
 } from '../game/rules';
+import {
+  MENU_PLACEHOLDER_SVG_URI,
+  ensureImageDecoded,
+  getUniqueMenuSlides,
+  prewarmSceneArt,
+} from '../game/sceneArt';
 import { HERO_SPRITES, WEAPON_SPRITES } from '../game/sprites';
 import type {
   DifficultyId,
@@ -71,6 +76,17 @@ const DIFFICULTY_SKULL_COUNTS: Record<DifficultyId, number> = {
 const CAROUSEL_SCALES = [1, 0.62, 0.42] as const;
 const CAROUSEL_OPACITIES = [1, 0.55, 0.2] as const;
 
+const MENU_AMBIENT_MOTES = [
+  { right: '11%', bottom: '18%', size: 3, color: '#fde047', delay: '0s', duration: '5.1s' },
+  { right: '18%', bottom: '28%', size: 2, color: '#a3e635', delay: '1.2s', duration: '4.6s' },
+  { right: '26%', bottom: '14%', size: 3, color: '#fbbf24', delay: '2.1s', duration: '5.8s' },
+  { right: '32%', bottom: '36%', size: 2, color: '#7dd3fc', delay: '0.6s', duration: '4.9s' },
+  { right: '8%', bottom: '42%', size: 2, color: '#f97316', delay: '1.8s', duration: '5.4s' },
+  { right: '22%', bottom: '48%', size: 3, color: '#fef08a', delay: '2.9s', duration: '6.1s' },
+  { right: '15%', bottom: '62%', size: 2, color: '#86efac', delay: '0.9s', duration: '4.7s' },
+  { right: '36%', bottom: '22%', size: 2, color: '#fde68a', delay: '3.4s', duration: '5.5s' },
+] as const;
+
 function getCyclicOffset(index: number, activeIndex: number, length: number): number {
   return ((index - activeIndex + length + 2) % length) - 2;
 }
@@ -97,13 +113,47 @@ export function TitleScreen({
   onOpenSettings,
 }: TitleScreenProps) {
   const t = TRANSLATIONS[language];
-  const { isCompact, vw, vh } = useViewportProfile();
+  const { isCompact, vw, vh, layout } = useViewportProfile();
   const isTight = isCompact || vh < 650 || vw < 1024;
   const showRuleDescriptions = vw >= 1180 && vh >= 640;
 
+  const menuSlides = useMemo(() => getUniqueMenuSlides(), []);
+  const [displaySlideIdx, setDisplaySlideIdx] = useState(0);
+  const [incomingSlideIdx, setIncomingSlideIdx] = useState<number | null>(null);
   const [walkFrame, setWalkFrame] = useState(0);
   const heroSwipeStartX = useRef<number | null>(null);
   const mapSwipeStartX = useRef<number | null>(null);
+
+  useEffect(() => {
+    prewarmSceneArt(selectedMap);
+  }, [selectedMap]);
+
+  // Smoothly crossfade across distinct AI pixel-art backdrops after decoding the incoming image
+  useEffect(() => {
+    if (menuStep !== 'home' || menuSlides.length <= 1) return;
+    let cancelled = false;
+    let swapTimer = 0;
+
+    const cycleTimer = window.setInterval(() => {
+      const nextIdx = (displaySlideIdx + 1) % menuSlides.length;
+      const nextUrl = menuSlides[nextIdx].src;
+      void ensureImageDecoded(nextUrl).then(() => {
+        if (cancelled) return;
+        setIncomingSlideIdx(nextIdx);
+        swapTimer = window.setTimeout(() => {
+          if (cancelled) return;
+          setDisplaySlideIdx(nextIdx);
+          setIncomingSlideIdx(null);
+        }, 950);
+      });
+    }, 5200);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(cycleTimer);
+      window.clearTimeout(swapTimer);
+    };
+  }, [displaySlideIdx, menuSlides, menuStep]);
 
   useEffect(() => {
     if (menuStep !== 'deploy') return;
@@ -214,11 +264,16 @@ export function TitleScreen({
 
   const focusedMapText = t.maps[selectedMap];
 
-  const carouselStepX = isTight ? Math.max(88, Math.round(vw * 0.115)) : 170;
-  const heroCardW = isTight ? 168 : 280;
-  const heroCardH = isTight ? 148 : 250;
-  const mapCardW = isTight ? 164 : 280;
-  const mapCardH = isTight ? 118 : 200;
+  const carouselStepX = layout.deployCarouselStepX;
+  const heroCardW = layout.deployCardW;
+  const heroCardH = layout.deployHeroCardH;
+  const mapCardW = layout.deployCardW;
+  const mapCardH = layout.deployMapCardH;
+
+  const baseSlideSrc = menuSlides[displaySlideIdx]?.src || MENU_PLACEHOLDER_SVG_URI;
+  const incomingSlideSrc =
+    incomingSlideIdx !== null ? menuSlides[incomingSlideIdx]?.src || null : null;
+  const activeSlideMeta = menuSlides[incomingSlideIdx ?? displaySlideIdx] ?? menuSlides[0];
 
   return (
     <div
@@ -226,24 +281,58 @@ export function TitleScreen({
         menuStep === 'deploy' ? 'bg-[#0a0b10] font-chakra' : ''
       }`}
     >
-      {/* Static Cinematic Gothic Hall Artwork Backdrop (Title Step) */}
+      {/* Animated Pixel-Art Citadel Backdrop (Instant Slide 0 + Decoded Crossfade + GPU Motes) */}
       {menuStep === 'home' && (
         <div
-          className="fixed inset-0 -z-10 overflow-hidden bg-[#06070a] pointer-events-none"
+          data-testid="menu-backdrop"
+          data-slide-id={activeSlideMeta?.id ?? 'sanctum_moon'}
+          className="fixed inset-0 -z-10 overflow-hidden bg-[#070a10] pointer-events-none"
           aria-hidden="true"
         >
           <img
-            src={titleBgUrl}
+            src={baseSlideSrc}
             alt=""
-            className="w-full h-full object-cover object-center opacity-92 brightness-[0.86] contrast-[1.06]"
+            referrerPolicy="no-referrer"
+            className="menu-kenburns absolute inset-0 w-full h-full object-cover object-center opacity-100 brightness-[0.92] contrast-[1.06]"
+            style={{ imageRendering: 'pixelated' }}
           />
+
+          {incomingSlideSrc && (
+            <img
+              key={incomingSlideIdx}
+              src={incomingSlideSrc}
+              alt=""
+              referrerPolicy="no-referrer"
+              className="menu-kenburns absolute inset-0 w-full h-full object-cover object-center transition-opacity duration-900 ease-out opacity-100 brightness-[0.92] contrast-[1.06]"
+              style={{ imageRendering: 'pixelated' }}
+            />
+          )}
+
+          {/* Soft dark left contrast scrim so menu stack reads clearly while right scene breathes */}
           <div
             className="absolute inset-0"
             style={{
               background:
-                'linear-gradient(90deg, rgba(6,7,11,0.88) 0%, rgba(6,7,11,0.58) 38%, rgba(6,7,11,0.14) 72%, rgba(6,7,11,0.52) 100%), linear-gradient(180deg, rgba(6,7,11,0.55) 0%, rgba(6,7,11,0.08) 45%, rgba(6,7,11,0.68) 100%)',
+                'linear-gradient(90deg, rgba(6,7,11,0.9) 0%, rgba(6,7,11,0.62) 38%, rgba(6,7,11,0.16) 72%, rgba(6,7,11,0.48) 100%), linear-gradient(180deg, rgba(6,7,11,0.52) 0%, rgba(6,7,11,0.06) 44%, rgba(6,7,11,0.66) 100%)',
             }}
           />
+
+          {/* Subtle right-side GPU drifting ambient spores/embers */}
+          {MENU_AMBIENT_MOTES.map((mote, idx) => (
+            <span
+              key={idx}
+              className="menu-mote-drift absolute pointer-events-none"
+              style={{
+                right: mote.right,
+                bottom: mote.bottom,
+                width: `${mote.size}px`,
+                height: `${mote.size}px`,
+                backgroundColor: mote.color,
+                animationDelay: mote.delay,
+                animationDuration: mote.duration,
+              }}
+            />
+          ))}
         </div>
       )}
 
@@ -253,15 +342,33 @@ export function TitleScreen({
            ========================================================================= */
         <div
           key="step-home"
-          className={`screen-step-enter relative w-full h-full flex flex-col justify-between ${
-            isCompact ? 'px-5 py-3.5' : 'px-6 sm:px-11 py-5 sm:py-8'
-          }`}
+          className="screen-step-enter relative w-full h-full flex flex-col justify-between box-border"
+          style={{
+            paddingTop: isCompact
+              ? 'max(10px, env(safe-area-inset-top, 0px))'
+              : 'max(22px, env(safe-area-inset-top, 0px))',
+            paddingBottom: isCompact
+              ? 'max(10px, env(safe-area-inset-bottom, 0px))'
+              : 'max(22px, env(safe-area-inset-bottom, 0px))',
+            paddingLeft: isCompact
+              ? 'max(16px, env(safe-area-inset-left, 0px))'
+              : 'max(32px, env(safe-area-inset-left, 0px))',
+            paddingRight: isCompact
+              ? 'max(16px, env(safe-area-inset-right, 0px))'
+              : 'max(32px, env(safe-area-inset-right, 0px))',
+          }}
         >
           {/* Top Row: Clean Top-Left Logo & Top-Right Gold/Record Badges */}
-          <div className="flex items-start justify-between gap-4">
-            <AnimatedLogoBanner subtitle={t.titleSubtitle} compact={isCompact} align="left" />
+          <div className="flex items-start justify-between gap-3">
+            <AnimatedLogoBanner
+              subtitle={t.titleSubtitle}
+              compact={isCompact}
+              align="left"
+              widthPx={layout.logoWidth}
+              heightPx={layout.logoHeight}
+            />
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 flex-wrap justify-end">
               <div
                 className={`ornate-frame font-mono-num flex items-center gap-1.5 ${
                   isCompact ? 'px-2 py-1 text-[10px]' : 'px-3 py-1.5 text-xs'
@@ -286,9 +393,8 @@ export function TitleScreen({
           {/* Left Navigation Stack */}
           <nav
             aria-label="Main menu"
-            className={`flex flex-col my-auto ${
-              isCompact ? 'w-[248px] gap-1.5' : 'w-[300px] sm:w-[348px] gap-2.5'
-            }`}
+            className={`flex flex-col my-auto ${isCompact ? 'gap-1.5' : 'gap-2.5'}`}
+            style={{ width: `${layout.navWidth}px`, maxWidth: '100%' }}
           >
             <button
               type="button"
@@ -299,7 +405,11 @@ export function TitleScreen({
                 onEnterDeploy();
               }}
               className={`btn-forge-start glass-hover w-full font-pixel tracking-wider cursor-pointer flex items-center justify-between whitespace-nowrap ${
-                isCompact ? 'h-11 px-4 text-sm' : 'h-[58px] sm:h-[64px] px-5 text-lg sm:text-xl'
+                isCompact
+                  ? layout.isTinyHeight
+                    ? 'h-9 px-3.5 text-xs'
+                    : 'h-10 px-4 text-sm'
+                  : 'h-[58px] sm:h-[64px] px-5 text-lg sm:text-xl'
               }`}
             >
               <span className="inline-flex items-center gap-2.5">
@@ -360,11 +470,25 @@ export function TitleScreen({
             </button>
           </nav>
 
-          {/* Bottom-Right Version Tag */}
-          <div className="flex items-end justify-end">
+          {/* Bottom-Left Slide Progress + Bottom-Right Version Tag */}
+          <div className="flex items-end justify-between gap-3">
+            <div className="flex items-center gap-1" aria-hidden="true">
+              {menuSlides.map((s, idx) => {
+                const active = idx === (incomingSlideIdx ?? displaySlideIdx);
+                return (
+                  <span
+                    key={s.id}
+                    className={`h-1 transition-all duration-300 ${
+                      active ? 'w-4 bg-[#ffcb57]' : 'w-1.5 bg-[#475569]/75'
+                    }`}
+                  />
+                );
+              })}
+            </div>
+
             <span
               data-testid="version-tag"
-              className={`font-mono-num text-[#94a3b8] tracking-wide ${
+              className={`font-mono-num text-[#cbd5e1] hud-text-stroke tracking-wide ${
                 isCompact ? 'text-[10px]' : 'text-xs'
               }`}
             >
@@ -379,17 +503,29 @@ export function TitleScreen({
         <div
           key="step-deploy"
           className={`screen-step-enter font-chakra relative w-full h-full mx-auto flex flex-col text-white overflow-hidden box-border ${
-            isTight ? 'px-3 py-1.5 gap-1.5' : 'max-w-[1400px] px-6 py-4 gap-4'
+            isTight ? 'gap-1.5' : 'max-w-[1400px] gap-4'
           }`}
           style={{
+            paddingTop: isTight
+              ? 'max(6px, env(safe-area-inset-top, 0px))'
+              : 'max(16px, env(safe-area-inset-top, 0px))',
+            paddingBottom: isTight
+              ? 'max(6px, env(safe-area-inset-bottom, 0px))'
+              : 'max(16px, env(safe-area-inset-bottom, 0px))',
+            paddingLeft: isTight
+              ? 'max(10px, env(safe-area-inset-left, 0px))'
+              : 'max(24px, env(safe-area-inset-left, 0px))',
+            paddingRight: isTight
+              ? 'max(10px, env(safe-area-inset-right, 0px))'
+              : 'max(24px, env(safe-area-inset-right, 0px))',
             background:
               'radial-gradient(circle at 25% 32%, rgba(44, 34, 24, 0.32) 0%, transparent 52%), radial-gradient(circle at 75% 32%, rgba(28, 36, 52, 0.34) 0%, transparent 52%), #08090e',
           }}
         >
           {/* Top Header: Back · Title · Gold */}
           <header
-            className={`flex items-center justify-between gap-3 shrink-0 ${
-              isTight ? 'h-[32px]' : 'h-[44px]'
+            className={`flex items-center justify-between gap-2 shrink-0 ${
+              isTight ? 'h-[30px]' : 'h-[44px]'
             }`}
           >
             <button
@@ -401,7 +537,7 @@ export function TitleScreen({
                 onBackHome();
               }}
               className={`deploy-btn-sm btn-iron-nav font-bold cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
-                isTight ? 'h-[30px] px-2.5 text-[11px]' : 'h-[44px] px-[18px] text-[15px]'
+                isTight ? 'h-[28px] px-2.5 text-[11px]' : 'h-[44px] px-[18px] text-[15px]'
               }`}
             >
               <span aria-hidden="true">&lt;</span>
@@ -410,7 +546,7 @@ export function TitleScreen({
 
             <h1
               className={`m-0 font-bold tracking-wider text-[#fff7e6] hud-text-stroke text-center truncate ${
-                isTight ? 'text-[16px]' : 'text-[28px]'
+                isTight ? 'text-[15px]' : 'text-[28px]'
               }`}
             >
               {t.prepareTitle}
@@ -418,7 +554,7 @@ export function TitleScreen({
 
             <div
               className={`ornate-frame flex items-center gap-1.5 text-[#ffd35a] font-bold shrink-0 ${
-                isTight ? 'px-2 py-0.5 text-[12px]' : 'px-3 py-1 text-[17px]'
+                isTight ? 'px-2 py-0.5 text-[11px]' : 'px-3 py-1 text-[17px]'
               }`}
             >
               <PixelSprite name="coin" scale={isTight ? 1 : 2} />
@@ -429,17 +565,12 @@ export function TitleScreen({
           </header>
 
           {/* Center Dual Equal Panels: 1 · Hero Carousel & 2 · In-Game Arena Carousel */}
-          <div
-            className={`grid grid-cols-2 flex-1 min-h-0 ${
-              isTight ? 'gap-2.5' : 'gap-6'
-            }`}
-          >
+          <div className={`grid grid-cols-2 flex-1 min-h-0 ${isTight ? 'gap-2' : 'gap-6'}`}>
             {/* LEFT PANEL: 1 · CHỌN NHÂN VẬT */}
             <section
               aria-label={t.sectionHero}
               className="forge-panel-shell rivets relative flex flex-col justify-between min-h-0 overflow-hidden"
             >
-              {/* Rich Pixel Sanctuary Backdrop matching selected hero */}
               <img
                 src={heroSanctuaries[selectedHero]}
                 alt=""
@@ -452,17 +583,17 @@ export function TitleScreen({
                 style={{
                   paddingLeft: isTight ? 10 : 18,
                   paddingRight: isTight ? 10 : 18,
-                  paddingTop: isTight ? 6 : 14,
+                  paddingTop: isTight ? 5 : 14,
                 }}
               >
                 <h2
-                  className={`m-0 font-bold tracking-wide text-[#ffd35a] hud-text-stroke ${
-                    isTight ? 'text-[11px]' : 'text-[16px]'
+                  className={`m-0 font-bold tracking-wide text-[#ffd35a] hud-text-stroke truncate ${
+                    isTight ? 'text-[10.5px]' : 'text-[16px]'
                   }`}
                 >
                   {t.sectionHero}
                 </h2>
-                <div className="flex items-center gap-1">
+                <div className="flex items-center gap-1 shrink-0">
                   {HERO_IDS.map((id, idx) => (
                     <button
                       key={id}
@@ -500,7 +631,6 @@ export function TitleScreen({
                 aria-label={t.chooseHeroLabel}
                 className="relative flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden touch-pan-y z-10"
               >
-                {/* Soft subtle radial spotlight & floating sanctuary ember motes */}
                 <div
                   className="absolute inset-0 pointer-events-none"
                   style={{
@@ -522,7 +652,7 @@ export function TitleScreen({
                 {/* Flush Left < Arrow */}
                 <div
                   className="absolute top-1/2 -translate-y-1/2 z-20"
-                  style={{ left: isTight ? 8 : 14 }}
+                  style={{ left: isTight ? 6 : 14 }}
                 >
                   <button
                     type="button"
@@ -531,14 +661,14 @@ export function TitleScreen({
                     onMouseEnter={() => retroAudio.playUiHover()}
                     onClick={() => cycleHero(-1)}
                     className={`deploy-btn-sm bg-[#0a0c12]/80 text-[#ffd35a] border-2 border-[#4a5064] font-bold cursor-pointer flex items-center justify-center ${
-                      isTight ? 'w-[30px] h-[46px] text-[16px]' : 'w-[48px] h-[72px] text-[24px]'
+                      isTight ? 'w-[28px] h-[42px] text-[15px]' : 'w-[48px] h-[72px] text-[24px]'
                     }`}
                   >
                     &lt;
                   </button>
                 </div>
 
-                {/* 5 Cyclic Hero Cards (fixed React keys for silky wrap-safe transitions) */}
+                {/* 5 Cyclic Hero Cards */}
                 {HERO_IDS.map((id, idx) => {
                   const d = getCyclicOffset(idx, activeHeroIdx, HERO_IDS.length);
                   const prevD = getCyclicOffset(idx, heroNav.prev, HERO_IDS.length);
@@ -588,7 +718,7 @@ export function TitleScreen({
                         <span className="relative z-10 flex items-end justify-center">
                           <PixelSprite
                             name={HERO_SPRITES[id]}
-                            scale={isTight ? 6 : 10}
+                            scale={layout.deployHeroScale}
                             frame={active ? walkFrame : 0}
                             alt={t.heroes[id].name}
                           />
@@ -596,15 +726,14 @@ export function TitleScreen({
                             <span className="ml-1.5 mb-1 drop-shadow-[0_3px_0_#070907]">
                               <PixelSprite
                                 name={WEAPON_SPRITES[heroDef.startingWeapon]}
-                                scale={isTight ? 3 : 4}
+                                scale={isTight ? 2 : 4}
                               />
                             </span>
                           )}
                         </span>
-                        {/* Square pixel pedestal platform */}
                         <span
                           className={`mt-1 block border-2 ${
-                            isTight ? 'w-16 h-2.5' : 'w-28 h-3.5'
+                            isTight ? 'w-14 h-2' : 'w-28 h-3.5'
                           }`}
                           style={{
                             borderColor: active ? '#ffd35a' : '#353a4c',
@@ -619,7 +748,7 @@ export function TitleScreen({
                 {/* Flush Right > Arrow */}
                 <div
                   className="absolute top-1/2 -translate-y-1/2 z-20"
-                  style={{ right: isTight ? 8 : 14 }}
+                  style={{ right: isTight ? 6 : 14 }}
                 >
                   <button
                     type="button"
@@ -628,7 +757,7 @@ export function TitleScreen({
                     onMouseEnter={() => retroAudio.playUiHover()}
                     onClick={() => cycleHero(1)}
                     className={`deploy-btn-sm bg-[#0a0c12]/80 text-[#ffd35a] border-2 border-[#4a5064] font-bold cursor-pointer flex items-center justify-center ${
-                      isTight ? 'w-[30px] h-[46px] text-[16px]' : 'w-[48px] h-[72px] text-[24px]'
+                      isTight ? 'w-[28px] h-[42px] text-[15px]' : 'w-[48px] h-[72px] text-[24px]'
                     }`}
                   >
                     &gt;
@@ -636,17 +765,19 @@ export function TitleScreen({
                 </div>
               </div>
 
-              {/* Hero Bottom Info Box (#0d0f16, 2px #353a4c) */}
+              {/* Hero Bottom Info Box */}
               <div
                 className={`relative z-10 bg-[#0d0f16]/95 border-2 border-[#353a4c] box-border flex items-center justify-between gap-2 shrink-0 ${
-                  isTight ? 'mx-2 mb-2 px-2.5 py-1.5 h-[46px]' : 'mx-4 mb-4 px-[18px] py-[14px] h-[84px]'
+                  isTight
+                    ? 'mx-1.5 mb-1.5 px-2 py-1 h-[40px]'
+                    : 'mx-4 mb-4 px-[18px] py-[14px] h-[84px]'
                 }`}
               >
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
                     <span
                       className={`font-bold text-white truncate ${
-                        isTight ? 'text-[11.5px]' : 'text-[20px]'
+                        isTight ? 'text-[11px]' : 'text-[20px]'
                       }`}
                     >
                       {focusedHeroText.name}
@@ -662,7 +793,7 @@ export function TitleScreen({
                   </div>
                   <div
                     className={`text-[#ffd35a] font-semibold truncate ${
-                      isTight ? 'text-[9.5px]' : 'text-[14px]'
+                      isTight ? 'text-[9px]' : 'text-[14px]'
                     }`}
                   >
                     {focusedHeroText.weaponLine}
@@ -671,7 +802,7 @@ export function TitleScreen({
 
                 <div
                   className={`flex items-center shrink-0 ${
-                    isTight ? 'gap-2 text-[10px]' : 'gap-5 text-[15px]'
+                    isTight ? 'gap-1.5 text-[9.5px]' : 'gap-5 text-[15px]'
                   }`}
                 >
                   <span className="text-[#9aa1b5] whitespace-nowrap">
@@ -693,7 +824,6 @@ export function TitleScreen({
               aria-label={t.sectionArena}
               className="forge-panel-shell rivets relative flex flex-col justify-between min-h-0 overflow-hidden"
             >
-              {/* Atmospheric Pixel Biome Backdrop matching selected arena */}
               <img
                 src={arenaBackdrops[selectedMap]}
                 alt=""
@@ -706,17 +836,17 @@ export function TitleScreen({
                 style={{
                   paddingLeft: isTight ? 10 : 18,
                   paddingRight: isTight ? 10 : 18,
-                  paddingTop: isTight ? 6 : 14,
+                  paddingTop: isTight ? 5 : 14,
                 }}
               >
                 <h2
-                  className={`m-0 font-bold tracking-wide text-[#ffd35a] hud-text-stroke ${
-                    isTight ? 'text-[11px]' : 'text-[16px]'
+                  className={`m-0 font-bold tracking-wide text-[#ffd35a] hud-text-stroke truncate ${
+                    isTight ? 'text-[10.5px]' : 'text-[16px]'
                   }`}
                 >
                   {t.sectionArena}
                 </h2>
-                <div className="flex items-center gap-1">
+                <div className="flex items-center gap-1 shrink-0">
                   {MAP_IDS.map((mapId, idx) => (
                     <button
                       key={mapId}
@@ -777,10 +907,11 @@ export function TitleScreen({
                   }}
                   aria-hidden="true"
                 />
+
                 {/* Flush Left < Arrow */}
                 <div
                   className="absolute top-1/2 -translate-y-1/2 z-20"
-                  style={{ left: isTight ? 8 : 14 }}
+                  style={{ left: isTight ? 6 : 14 }}
                 >
                   <button
                     type="button"
@@ -789,14 +920,14 @@ export function TitleScreen({
                     onMouseEnter={() => retroAudio.playUiHover()}
                     onClick={() => cycleMap(-1)}
                     className={`deploy-btn-sm bg-[#0a0c12]/80 text-[#ffd35a] border-2 border-[#4a5064] font-bold cursor-pointer flex items-center justify-center ${
-                      isTight ? 'w-[30px] h-[46px] text-[16px]' : 'w-[48px] h-[72px] text-[24px]'
+                      isTight ? 'w-[28px] h-[42px] text-[15px]' : 'w-[48px] h-[72px] text-[24px]'
                     }`}
                   >
                     &lt;
                   </button>
                 </div>
 
-                {/* 5 Cyclic Arena Map Cards displaying authentic in-game arena canvas scenes */}
+                {/* 5 Cyclic Arena Map Cards */}
                 {MAP_IDS.map((mapId, idx) => {
                   const d = getCyclicOffset(idx, activeMapIdx, MAP_IDS.length);
                   const prevD = getCyclicOffset(idx, mapNav.prev, MAP_IDS.length);
@@ -860,7 +991,7 @@ export function TitleScreen({
                 {/* Flush Right > Arrow */}
                 <div
                   className="absolute top-1/2 -translate-y-1/2 z-20"
-                  style={{ right: isTight ? 8 : 14 }}
+                  style={{ right: isTight ? 6 : 14 }}
                 >
                   <button
                     type="button"
@@ -869,7 +1000,7 @@ export function TitleScreen({
                     onMouseEnter={() => retroAudio.playUiHover()}
                     onClick={() => cycleMap(1)}
                     className={`deploy-btn-sm bg-[#0a0c12]/80 text-[#ffd35a] border-2 border-[#4a5064] font-bold cursor-pointer flex items-center justify-center ${
-                      isTight ? 'w-[30px] h-[46px] text-[16px]' : 'w-[48px] h-[72px] text-[24px]'
+                      isTight ? 'w-[28px] h-[42px] text-[15px]' : 'w-[48px] h-[72px] text-[24px]'
                     }`}
                   >
                     &gt;
@@ -877,16 +1008,18 @@ export function TitleScreen({
                 </div>
               </div>
 
-              {/* Arena Bottom Info Box (#0d0f16, 2px #353a4c) */}
+              {/* Arena Bottom Info Box */}
               <div
                 className={`relative z-10 bg-[#0d0f16]/95 border-2 border-[#353a4c] box-border flex items-center justify-between gap-2 shrink-0 ${
-                  isTight ? 'mx-2 mb-2 px-2.5 py-1.5 h-[46px]' : 'mx-4 mb-4 px-[18px] py-[14px] h-[84px]'
+                  isTight
+                    ? 'mx-1.5 mb-1.5 px-2 py-1 h-[40px]'
+                    : 'mx-4 mb-4 px-[18px] py-[14px] h-[84px]'
                 }`}
               >
                 <div className="min-w-0">
                   <div
                     className={`font-bold text-white truncate ${
-                      isTight ? 'text-[11.5px]' : 'text-[20px]'
+                      isTight ? 'text-[11px]' : 'text-[20px]'
                     }`}
                   >
                     {focusedMapText.name}
@@ -900,7 +1033,7 @@ export function TitleScreen({
 
                 <div
                   className={`text-[#ffd35a] font-bold shrink-0 whitespace-nowrap ${
-                    isTight ? 'text-[11px]' : 'text-[16px]'
+                    isTight ? 'text-[10.5px]' : 'text-[16px]'
                   }`}
                 >
                   {getMapBonusLabel(selectedMap)}
@@ -910,19 +1043,19 @@ export function TitleScreen({
           </div>
 
           {/* Bottom Control Row: Mode + Difficulty (left) · VÀO TRẬN CTA (right) */}
-          <div className="flex items-center justify-between gap-3 shrink-0">
-            <div className={`flex flex-col min-w-0 flex-1 ${isTight ? 'gap-1.5' : 'gap-3'}`}>
+          <div className="flex items-center justify-between gap-2 sm:gap-3 shrink-0">
+            <div className={`flex flex-col min-w-0 flex-1 ${isTight ? 'gap-1' : 'gap-3'}`}>
               {/* Mode Row */}
               <div className={`flex items-center ${isTight ? 'gap-1.5' : 'gap-2.5'}`}>
                 <span
                   className={`font-bold text-[#9aa1b5] uppercase shrink-0 ${
-                    isTight ? 'w-[54px] text-[10px]' : 'w-[80px] text-[14px]'
+                    isTight ? 'w-[44px] text-[9.5px]' : 'w-[80px] text-[14px]'
                   }`}
                 >
                   {t.modeLabel}
                 </span>
                 <div
-                  className={`flex items-center shrink-0 ${isTight ? 'gap-1.5' : 'gap-2.5'}`}
+                  className={`flex items-center shrink-0 ${isTight ? 'gap-1' : 'gap-2.5'}`}
                   role="radiogroup"
                   aria-label={t.modeLabel}
                 >
@@ -947,11 +1080,13 @@ export function TitleScreen({
                           onSelectMode(mode);
                         }}
                         style={{
+                          width: `${layout.deployRuleBtnW}px`,
+                          height: `${layout.deployRuleBtnH}px`,
                           background: active ? '#ffd35a' : '#171a24',
                           color: active ? '#1a1204' : '#ffffff',
                         }}
                         className={`deploy-btn-sm border-2 border-[#4a5064] font-bold cursor-pointer whitespace-nowrap flex items-center justify-center ${
-                          isTight ? 'w-[106px] h-[28px] text-[11px]' : 'w-[130px] h-[44px] text-[15px]'
+                          isTight ? 'text-[9.5px] px-1' : 'text-[15px]'
                         }`}
                       >
                         {label}
@@ -973,13 +1108,13 @@ export function TitleScreen({
               <div className={`flex items-center ${isTight ? 'gap-1.5' : 'gap-2.5'}`}>
                 <span
                   className={`font-bold text-[#9aa1b5] uppercase shrink-0 ${
-                    isTight ? 'w-[54px] text-[10px]' : 'w-[80px] text-[14px]'
+                    isTight ? 'w-[44px] text-[9.5px]' : 'w-[80px] text-[14px]'
                   }`}
                 >
                   {t.difficultyLabel}
                 </span>
                 <div
-                  className={`flex items-center shrink-0 ${isTight ? 'gap-1.5' : 'gap-2.5'}`}
+                  className={`flex items-center shrink-0 ${isTight ? 'gap-1' : 'gap-2.5'}`}
                   role="radiogroup"
                   aria-label={t.difficultyLabel}
                 >
@@ -1000,19 +1135,21 @@ export function TitleScreen({
                           onSelectDifficulty(diffId);
                         }}
                         style={{
+                          width: `${layout.deployRuleBtnW}px`,
+                          height: `${layout.deployRuleBtnH}px`,
                           background: active ? '#ffd35a' : '#171a24',
                           color: active ? '#1a1204' : '#ffffff',
                         }}
                         className={`deploy-btn-sm border-2 border-[#4a5064] font-bold cursor-pointer whitespace-nowrap flex items-center justify-center ${
-                          isTight ? 'w-[106px] h-[28px] text-[10.5px]' : 'w-[130px] h-[44px] text-[15px]'
+                          isTight ? 'text-[9.5px] px-1' : 'text-[15px]'
                         }`}
                       >
                         <span className="flex items-center justify-center gap-0.5">
                           {Array.from({ length: skullCount }).map((_, skIdx) => (
                             <svg
                               key={skIdx}
-                              width={isTight ? 10 : 14}
-                              height={isTight ? 10 : 14}
+                              width={isTight ? 8 : 14}
+                              height={isTight ? 8 : 14}
                               viewBox="0 0 8 8"
                               shapeRendering="crispEdges"
                               aria-hidden="true"
@@ -1025,7 +1162,7 @@ export function TitleScreen({
                               />
                             </svg>
                           ))}
-                          <span className="ml-1">{diffInfo.name}</span>
+                          <span className="ml-0.5">{diffInfo.name}</span>
                         </span>
                       </button>
                     );
@@ -1051,8 +1188,12 @@ export function TitleScreen({
                 retroAudio.playUiClick();
                 onStart();
               }}
+              style={{
+                width: `${layout.deployCtaW}px`,
+                height: `${layout.deployCtaH}px`,
+              }}
               className={`deploy-cta-pulse font-bold tracking-wide cursor-pointer flex items-center justify-center shrink-0 whitespace-nowrap ${
-                isTight ? 'w-[172px] h-[54px] text-[18px]' : 'w-[320px] h-[84px] text-[28px]'
+                isTight ? 'text-[15px]' : 'text-[28px]'
               }`}
             >
               {t.enterBattleBtn}

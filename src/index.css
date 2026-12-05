@@ -838,6 +838,42 @@
   will-change: transform, opacity;
 }
 
+@keyframes menu-kenburns-drift {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1.0);
+  }
+  50% {
+    transform: translate3d(-1.4%, -1.1%, 0) scale(1.055);
+  }
+  100% {
+    transform: translate3d(0.6%, 0.4%, 0) scale(1.02);
+  }
+}
+
+.menu-kenburns {
+  animation: menu-kenburns-drift 14s ease-in-out infinite alternate;
+  will-change: transform;
+}
+
+@keyframes menu-mote-drift {
+  0% {
+    transform: translate3d(0, 0, 0);
+    opacity: 0.15;
+  }
+  45% {
+    opacity: 0.78;
+  }
+  100% {
+    transform: translate3d(-14px, -34px, 0);
+    opacity: 0.08;
+  }
+}
+
+.menu-mote-drift {
+  animation: menu-mote-drift 5.2s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
 .forge-panel-shell {
   background: linear-gradient(180deg, rgba(22, 26, 36, 0.98) 0%, rgba(13, 15, 22, 0.99) 100%);
   border: 2px solid #090a0d;
@@ -874,6 +910,8 @@
   .boss-diagonal-sheen,
   .boss-ambient-dot,
   .deploy-ember-float,
+  .menu-kenburns,
+  .menu-mote-drift,
   .victory-aura-spin,
   .deploy-hero-bob,
   .deploy-cta-pulse {

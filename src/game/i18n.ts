@@ -79,7 +79,9 @@ export interface TranslationDict {
   languageLabel: string;
   audioLabel: string;
   bgMusicLabel: string;
+  musicVolumeLabel: string;
   sfxSoundLabel: string;
+  sfxVolumeLabel: string;
   audioOn: string;
   audioOff: string;
   screenShakeLabel: string;
@@ -282,7 +284,9 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
     languageLabel: 'Ngôn ngữ',
     audioLabel: 'Âm thanh tổng',
     bgMusicLabel: 'Nhạc nền',
+    musicVolumeLabel: 'Âm lượng nhạc nền',
     sfxSoundLabel: 'Hiệu ứng va chạm / VFX',
+    sfxVolumeLabel: 'Âm lượng hiệu ứng',
     audioOn: 'Bật',
     audioOff: 'Tắt',
     screenShakeLabel: 'Rung màn hình',
@@ -580,7 +584,9 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
     languageLabel: 'Language',
     audioLabel: 'Master Audio',
     bgMusicLabel: 'Background Music',
+    musicVolumeLabel: 'Music Volume',
     sfxSoundLabel: 'Impact & VFX Sound',
+    sfxVolumeLabel: 'SFX Volume',
     audioOn: 'On',
     audioOff: 'Off',
     screenShakeLabel: 'Screen Shake',

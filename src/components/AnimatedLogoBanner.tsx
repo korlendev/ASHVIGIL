@@ -4,6 +4,8 @@ interface AnimatedLogoBannerProps {
   subtitle: string;
   compact: boolean;
   align?: 'left' | 'center';
+  widthPx?: number;
+  heightPx?: number;
 }
 
 interface EmberParticle {
@@ -23,6 +25,8 @@ export function AnimatedLogoBanner({
   subtitle,
   compact,
   align = 'left',
+  widthPx,
+  heightPx,
 }: AnimatedLogoBannerProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const particlesRef = useRef<EmberParticle[]>([]);
@@ -184,8 +188,13 @@ export function AnimatedLogoBanner({
   return (
     <div
       className={`relative select-none pointer-events-none ${
-        compact ? 'w-[248px] h-[58px]' : 'w-[344px] sm:w-[376px] h-[84px]'
+        widthPx && heightPx
+          ? ''
+          : compact
+            ? 'w-[248px] h-[58px]'
+            : 'w-[344px] sm:w-[376px] h-[84px]'
       }`}
+      style={widthPx && heightPx ? { width: `${widthPx}px`, height: `${heightPx}px` } : undefined}
       aria-label={`ASHVIGIL — ${subtitle}`}
     >
       <canvas

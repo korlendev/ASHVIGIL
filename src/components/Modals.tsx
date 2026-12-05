@@ -1332,12 +1332,16 @@ interface SettingsModalProps {
   muted: boolean;
   musicEnabled: boolean;
   sfxEnabled: boolean;
+  musicVolume: number;
+  sfxVolume: number;
   screenShake: boolean;
   touchMode: TouchControlMode;
   onChangeLanguage: (lang: Language) => void;
   onToggleMute: () => void;
   onToggleMusic: () => void;
   onToggleSfx: () => void;
+  onChangeMusicVolume: (volume: number) => void;
+  onChangeSfxVolume: (volume: number) => void;
   onToggleScreenShake: () => void;
   onChangeTouchMode: (mode: TouchControlMode) => void;
   onClose: () => void;
@@ -1348,12 +1352,16 @@ export function SettingsModal({
   muted,
   musicEnabled,
   sfxEnabled,
+  musicVolume,
+  sfxVolume,
   screenShake,
   touchMode,
   onChangeLanguage,
   onToggleMute,
   onToggleMusic,
   onToggleSfx,
+  onChangeMusicVolume,
+  onChangeSfxVolume,
   onToggleScreenShake,
   onChangeTouchMode,
   onClose,
@@ -1362,12 +1370,14 @@ export function SettingsModal({
   const { isCompact } = useViewportProfile();
   const { closing, trigger } = useAnimatedClose(onClose);
   const bannerUrl = useMemo(() => getModalBannerUrl('pause'), []);
+  const musicPct = Math.round(musicVolume * 100);
+  const sfxPct = Math.round(sfxVolume * 100);
 
   return (
     <div
       className={`fixed inset-0 z-40 flex items-center justify-center bg-black/84 ${
         closing ? 'modal-backdrop-exit' : 'modal-backdrop-enter'
-      } ${isCompact ? 'p-3' : 'p-4'}`}
+      } ${isCompact ? 'p-2' : 'p-4'}`}
       role="dialog"
       aria-modal="true"
       aria-label={t.settingsTitle}
@@ -1377,13 +1387,13 @@ export function SettingsModal({
           closing ? 'modal-panel-exit' : 'modal-panel-enter'
         } ${
           isCompact
-            ? 'max-w-[580px] max-h-[84vh] p-2.5'
-            : 'max-w-lg max-h-[90vh] p-5 sm:p-6'
+            ? 'max-w-[580px] max-h-[94dvh] p-2'
+            : 'max-w-lg max-h-[90dvh] p-5 sm:p-6'
         }`}
       >
         <div
           className={`relative overflow-hidden border-b-2 border-[#343b48] ${
-            isCompact ? '-mx-2.5 -mt-2.5 px-3 py-2 mb-2' : '-mx-5 -mt-5 sm:-mx-6 sm:-mt-6 px-5 py-3 mb-4'
+            isCompact ? '-mx-2 -mt-2 px-2.5 py-1.5 mb-1.5' : '-mx-5 -mt-5 sm:-mx-6 sm:-mt-6 px-5 py-3 mb-4'
           }`}
         >
           <img
@@ -1394,7 +1404,7 @@ export function SettingsModal({
             style={{ imageRendering: 'pixelated' }}
           />
           <div className="relative z-10 flex items-center justify-between">
-            <h2 className={`font-pixel text-[#ffcb57] hud-text-stroke ${isCompact ? 'text-sm' : 'text-xl'}`}>
+            <h2 className={`font-pixel text-[#ffcb57] hud-text-stroke ${isCompact ? 'text-xs' : 'text-xl'}`}>
               {t.settingsTitle}
             </h2>
             <button
@@ -1405,7 +1415,7 @@ export function SettingsModal({
               }}
               aria-label={t.close}
               className={`close-x-btn glass-hover font-pixel flex items-center justify-center cursor-pointer ${
-                isCompact ? 'w-7 h-7 text-xs' : 'w-9 h-9 text-sm'
+                isCompact ? 'w-6 h-6 text-[11px]' : 'w-9 h-9 text-sm'
               }`}
             >
               ✕
@@ -1415,15 +1425,15 @@ export function SettingsModal({
 
         <div
           className={`${
-            isCompact ? 'grid grid-cols-2 gap-1.5 mb-2' : 'flex flex-col gap-2.5 mb-4'
+            isCompact ? 'grid grid-cols-2 gap-1 mb-1.5' : 'flex flex-col gap-2.5 mb-4'
           }`}
         >
           <div
             className={`forge-socket-card flex items-center justify-between gap-2 ${
-              isCompact ? 'col-span-2 px-2.5 py-1.5' : 'p-3'
+              isCompact ? 'col-span-2 px-2 py-1' : 'p-3'
             }`}
           >
-            <span className={`font-semibold text-white ${isCompact ? 'text-[11px]' : 'text-sm'}`}>
+            <span className={`font-semibold text-white ${isCompact ? 'text-[10.5px]' : 'text-sm'}`}>
               {t.languageLabel}
             </span>
             <div className="flex items-center gap-1 p-0.5 bg-[#0b0c10] border border-[#2f3542] shrink-0">
@@ -1434,7 +1444,7 @@ export function SettingsModal({
                   onChangeLanguage('vi');
                 }}
                 className={`deploy-btn-sm glass-hover font-pixel cursor-pointer ${
-                  isCompact ? 'px-2.5 py-0.5 text-[9.5px]' : 'px-3 py-1.5 text-xs'
+                  isCompact ? 'px-2 py-0.5 text-[9px]' : 'px-3 py-1.5 text-xs'
                 } ${
                   language === 'vi'
                     ? 'bg-gradient-to-b from-[#e59e28] to-[#b86f11] text-[#140e06] font-bold'
@@ -1450,7 +1460,7 @@ export function SettingsModal({
                   onChangeLanguage('en');
                 }}
                 className={`deploy-btn-sm glass-hover font-pixel cursor-pointer ${
-                  isCompact ? 'px-2.5 py-0.5 text-[9.5px]' : 'px-3 py-1.5 text-xs'
+                  isCompact ? 'px-2 py-0.5 text-[9px]' : 'px-3 py-1.5 text-xs'
                 } ${
                   language === 'en'
                     ? 'bg-gradient-to-b from-[#e59e28] to-[#b86f11] text-[#140e06] font-bold'
@@ -1462,54 +1472,98 @@ export function SettingsModal({
             </div>
           </div>
 
-          <div className={`forge-socket-card flex items-center justify-between gap-2 ${isCompact ? 'px-2 py-1.5' : 'p-3'}`}>
-            <span className={`font-semibold text-white ${isCompact ? 'text-[11px]' : 'text-sm'}`}>
-              {t.bgMusicLabel}
-            </span>
-            <button
-              type="button"
-              data-testid="toggle-music-btn"
-              onClick={() => {
-                onToggleMusic();
-                retroAudio.playUiClick();
-              }}
-              className={`deploy-btn-sm glass-hover font-pixel cursor-pointer border-2 shrink-0 ${
-                isCompact ? 'px-2.5 py-0.5 text-[9.5px]' : 'px-4 py-1 text-xs'
-              } ${
-                musicEnabled && !muted
-                  ? 'bg-[#2a3f28] border-[#56a847] text-[#dcfce7]'
-                  : 'bg-[#1a1d23] border-[#383f4d] text-[#94a3b8]'
-              }`}
-            >
-              {musicEnabled ? t.audioOn : t.audioOff}
-            </button>
+          {/* Music Toggle + 0-100% Volume Slider */}
+          <div className={`forge-socket-card flex flex-col ${isCompact ? 'gap-1 px-2 py-1' : 'gap-1.5 p-3'}`}>
+            <div className="flex items-center justify-between gap-2">
+              <span className={`font-semibold text-white ${isCompact ? 'text-[10.5px]' : 'text-sm'}`}>
+                {t.bgMusicLabel}
+              </span>
+              <button
+                type="button"
+                data-testid="toggle-music-btn"
+                onClick={() => {
+                  onToggleMusic();
+                  retroAudio.playUiClick();
+                }}
+                className={`deploy-btn-sm glass-hover font-pixel cursor-pointer border-2 shrink-0 ${
+                  isCompact ? 'px-2 py-0.5 text-[9px]' : 'px-4 py-1 text-xs'
+                } ${
+                  musicEnabled && !muted
+                    ? 'bg-[#2a3f28] border-[#56a847] text-[#dcfce7]'
+                    : 'bg-[#1a1d23] border-[#383f4d] text-[#94a3b8]'
+                }`}
+              >
+                {musicEnabled ? t.audioOn : t.audioOff}
+              </button>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className={`text-[#94a3b8] shrink-0 ${isCompact ? 'text-[9px]' : 'text-[11px]'}`}>
+                {t.musicVolumeLabel}
+              </span>
+              <input
+                type="range"
+                data-testid="slider-music-volume"
+                min={0}
+                max={100}
+                step={5}
+                value={musicPct}
+                aria-label={t.musicVolumeLabel}
+                onChange={(e) => onChangeMusicVolume(Number(e.target.value) / 100)}
+                className="flex-1 min-w-0 accent-[#ffcb57] cursor-pointer h-1.5"
+              />
+              <span className={`font-mono-num text-[#ffcb57] font-bold w-8 text-right shrink-0 ${isCompact ? 'text-[9px]' : 'text-xs'}`}>
+                {musicPct}%
+              </span>
+            </div>
           </div>
 
-          <div className={`forge-socket-card flex items-center justify-between gap-2 ${isCompact ? 'px-2 py-1.5' : 'p-3'}`}>
-            <span className={`font-semibold text-white ${isCompact ? 'text-[11px] leading-tight' : 'text-sm'}`}>
-              {t.sfxSoundLabel}
-            </span>
-            <button
-              type="button"
-              data-testid="toggle-sfx-btn"
-              onClick={() => {
-                onToggleSfx();
-                retroAudio.playUiClick();
-              }}
-              className={`deploy-btn-sm glass-hover font-pixel cursor-pointer border-2 shrink-0 ${
-                isCompact ? 'px-2.5 py-0.5 text-[9.5px]' : 'px-4 py-1 text-xs'
-              } ${
-                sfxEnabled && !muted
-                  ? 'bg-[#2a3f28] border-[#56a847] text-[#dcfce7]'
-                  : 'bg-[#1a1d23] border-[#383f4d] text-[#94a3b8]'
-              }`}
-            >
-              {sfxEnabled ? t.audioOn : t.audioOff}
-            </button>
+          {/* SFX Toggle + 0-100% Volume Slider */}
+          <div className={`forge-socket-card flex flex-col ${isCompact ? 'gap-1 px-2 py-1' : 'gap-1.5 p-3'}`}>
+            <div className="flex items-center justify-between gap-2">
+              <span className={`font-semibold text-white ${isCompact ? 'text-[10.5px] leading-tight' : 'text-sm'}`}>
+                {t.sfxSoundLabel}
+              </span>
+              <button
+                type="button"
+                data-testid="toggle-sfx-btn"
+                onClick={() => {
+                  onToggleSfx();
+                  retroAudio.playUiClick();
+                }}
+                className={`deploy-btn-sm glass-hover font-pixel cursor-pointer border-2 shrink-0 ${
+                  isCompact ? 'px-2 py-0.5 text-[9px]' : 'px-4 py-1 text-xs'
+                } ${
+                  sfxEnabled && !muted
+                    ? 'bg-[#2a3f28] border-[#56a847] text-[#dcfce7]'
+                    : 'bg-[#1a1d23] border-[#383f4d] text-[#94a3b8]'
+                }`}
+              >
+                {sfxEnabled ? t.audioOn : t.audioOff}
+              </button>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className={`text-[#94a3b8] shrink-0 ${isCompact ? 'text-[9px]' : 'text-[11px]'}`}>
+                {t.sfxVolumeLabel}
+              </span>
+              <input
+                type="range"
+                data-testid="slider-sfx-volume"
+                min={0}
+                max={100}
+                step={5}
+                value={sfxPct}
+                aria-label={t.sfxVolumeLabel}
+                onChange={(e) => onChangeSfxVolume(Number(e.target.value) / 100)}
+                className="flex-1 min-w-0 accent-[#ffcb57] cursor-pointer h-1.5"
+              />
+              <span className={`font-mono-num text-[#ffcb57] font-bold w-8 text-right shrink-0 ${isCompact ? 'text-[9px]' : 'text-xs'}`}>
+                {sfxPct}%
+              </span>
+            </div>
           </div>
 
-          <div className={`forge-socket-card flex items-center justify-between gap-2 ${isCompact ? 'px-2 py-1.5' : 'p-3'}`}>
-            <span className={`font-semibold text-white ${isCompact ? 'text-[11px]' : 'text-sm'}`}>
+          <div className={`forge-socket-card flex items-center justify-between gap-2 ${isCompact ? 'px-2 py-1' : 'p-3'}`}>
+            <span className={`font-semibold text-white ${isCompact ? 'text-[10.5px]' : 'text-sm'}`}>
               {t.audioLabel}
             </span>
             <button
@@ -1520,7 +1574,7 @@ export function SettingsModal({
                 retroAudio.playUiClick();
               }}
               className={`deploy-btn-sm glass-hover font-pixel cursor-pointer border-2 shrink-0 ${
-                isCompact ? 'px-2.5 py-0.5 text-[9.5px]' : 'px-4 py-1 text-xs'
+                isCompact ? 'px-2 py-0.5 text-[9px]' : 'px-4 py-1 text-xs'
               } ${
                 !muted
                   ? 'bg-[#2a3f28] border-[#56a847] text-[#dcfce7]'
@@ -1531,8 +1585,8 @@ export function SettingsModal({
             </button>
           </div>
 
-          <div className={`forge-socket-card flex items-center justify-between gap-2 ${isCompact ? 'px-2 py-1.5' : 'p-3'}`}>
-            <span className={`font-semibold text-white ${isCompact ? 'text-[11px]' : 'text-sm'}`}>
+          <div className={`forge-socket-card flex items-center justify-between gap-2 ${isCompact ? 'px-2 py-1' : 'p-3'}`}>
+            <span className={`font-semibold text-white ${isCompact ? 'text-[10.5px]' : 'text-sm'}`}>
               {t.screenShakeLabel}
             </span>
             <button
@@ -1542,7 +1596,7 @@ export function SettingsModal({
                 onToggleScreenShake();
               }}
               className={`deploy-btn-sm glass-hover font-pixel cursor-pointer border-2 shrink-0 ${
-                isCompact ? 'px-2.5 py-0.5 text-[9.5px]' : 'px-4 py-1 text-xs'
+                isCompact ? 'px-2 py-0.5 text-[9px]' : 'px-4 py-1 text-xs'
               } ${
                 screenShake
                   ? 'bg-[#2a3f28] border-[#56a847] text-[#dcfce7]'
@@ -1556,10 +1610,10 @@ export function SettingsModal({
           {/* Touch Joystick / Mobile Control Override for AI Studio Preview Testing */}
           <div
             className={`forge-socket-card flex items-center justify-between gap-2 ${
-              isCompact ? 'col-span-2 px-2.5 py-1.5' : 'p-3'
+              isCompact ? 'col-span-2 px-2 py-1' : 'p-3'
             }`}
           >
-            <span className={`font-semibold text-white ${isCompact ? 'text-[11px]' : 'text-sm'}`}>
+            <span className={`font-semibold text-white ${isCompact ? 'text-[10.5px]' : 'text-sm'}`}>
               {t.touchControlsLabel}
             </span>
             <div
@@ -1588,7 +1642,7 @@ export function SettingsModal({
                       onChangeTouchMode(mode);
                     }}
                     className={`deploy-btn-sm glass-hover font-pixel cursor-pointer ${
-                      isCompact ? 'px-2 py-0.5 text-[9.5px]' : 'px-2.5 py-1 text-xs'
+                      isCompact ? 'px-2 py-0.5 text-[9px]' : 'px-2.5 py-1 text-xs'
                     } ${
                       active
                         ? 'bg-gradient-to-b from-[#e59e28] to-[#b86f11] text-[#140e06] font-bold'
@@ -1605,13 +1659,14 @@ export function SettingsModal({
 
         <button
           type="button"
+          data-testid="settings-close-btn"
           onMouseEnter={() => retroAudio.playUiHover()}
           onClick={() => {
             retroAudio.playUiClick();
             trigger(onClose);
           }}
           className={`btn-forge-start glass-hover w-full px-4 font-pixel cursor-pointer ${
-            isCompact ? 'py-1.5 text-xs' : 'py-2.5 text-sm'
+            isCompact ? 'py-1.5 text-[11px]' : 'py-2.5 text-sm'
           }`}
         >
           {t.close}
@@ -1672,19 +1727,19 @@ export function GameOverModal({
       aria-label={isVictory ? t.dawnTitle : t.flameOutTitle}
     >
       <div
-        className={`relative w-full text-center overflow-hidden rivets ${
+        className={`relative w-full text-center overflow-y-auto rivets ${
           isVictory ? 'pixel-frame-gold' : 'pixel-frame-crimson'
         } ${closing ? 'modal-panel-exit' : 'modal-panel-enter'} ${
           isCompact
-            ? 'max-w-[520px] max-h-[88vh] p-3'
-            : 'max-w-xl max-h-[92vh] p-5 sm:p-6'
+            ? 'max-w-[520px] max-h-[94dvh] p-2'
+            : 'max-w-xl max-h-[92dvh] p-5 sm:p-6'
         }`}
       >
         {/* Full-Bleed Atmospheric Dawn / Blood-Moon Scene Header */}
         <div
           className={`relative overflow-hidden border-b-2 ${
             isVictory ? 'border-[#5a4114]' : 'border-[#4a151b]'
-          } ${isCompact ? '-mx-3 -mt-3 px-3 pt-2.5 pb-2 mb-2' : '-mx-5 -mt-5 sm:-mx-6 sm:-mt-6 px-5 pt-4 pb-3.5 mb-3.5'}`}
+          } ${isCompact ? '-mx-2 -mt-2 px-2.5 pt-2 pb-1.5 mb-1.5' : '-mx-5 -mt-5 sm:-mx-6 sm:-mt-6 px-5 pt-4 pb-3.5 mb-3.5'}`}
         >
           <img
             src={bannerUrl}
@@ -1706,7 +1761,7 @@ export function GameOverModal({
           />
 
           <div className="relative z-10 flex flex-col items-center">
-            <div className="flex items-center gap-2 mb-1">
+            <div className="flex items-center gap-2 mb-0.5">
               <span
                 className={`px-2 py-0.5 border font-pixel uppercase tracking-widest ${
                   isCompact ? 'text-[8px]' : 'text-[10px]'
@@ -1733,66 +1788,66 @@ export function GameOverModal({
             <div className="flex items-center justify-center gap-3 my-0.5">
               <PixelSprite
                 name={isVictory ? 'torch' : 'torchOut'}
-                scale={isCompact ? 2 : 3}
+                scale={isCompact ? 1 : 3}
                 className={isVictory ? 'animate-pixel-bob' : 'opacity-80'}
               />
               <div
                 className={`icon-recess flex items-center justify-center border-2 ${
                   isVictory ? 'border-[#ffcb57] bg-[#211a0e]' : 'border-[#b91c1c] bg-[#1a0b0e]'
-                } ${isCompact ? 'w-11 h-11' : 'w-14 h-14'}`}
+                } ${isCompact ? 'w-9 h-9' : 'w-14 h-14'}`}
               >
                 <PixelSprite
                   name={isVictory ? 'trophy' : 'skull'}
-                  scale={isCompact ? 3 : 4}
+                  scale={isCompact ? 2 : 4}
                   className={isVictory ? 'animate-pixel-bob' : ''}
                 />
               </div>
               <PixelSprite
                 name={isVictory ? 'torch' : 'torchOut'}
-                scale={isCompact ? 2 : 3}
+                scale={isCompact ? 1 : 3}
                 className={isVictory ? 'animate-pixel-bob' : 'opacity-80'}
               />
             </div>
 
             <h2
-              className={`font-pixel tracking-wider hud-text-stroke mt-1 ${
-                isCompact ? 'text-lg' : 'text-2xl sm:text-3xl'
+              className={`font-pixel tracking-wider hud-text-stroke mt-0.5 ${
+                isCompact ? 'text-base' : 'text-2xl sm:text-3xl'
               } ${isVictory ? 'text-[#ffcb57]' : 'text-[#fca5a5]'}`}
             >
               {isVictory ? t.dawnTitle : t.flameOutTitle}
             </h2>
-            <p className={`text-[#f1f5f9] hud-text-stroke mt-0.5 ${isCompact ? 'text-[10px]' : 'text-xs'}`}>
+            <p className={`text-[#f1f5f9] hud-text-stroke mt-0.5 ${isCompact ? 'text-[9.5px]' : 'text-xs'}`}>
               {t.reasons[summary.reasonKey]}
             </p>
-            <div className={`text-[#cbd5e1] hud-text-stroke mt-0.5 font-mono-num ${isCompact ? 'text-[9px]' : 'text-[10.5px]'}`}>
+            <div className={`text-[#cbd5e1] hud-text-stroke mt-0.5 font-mono-num ${isCompact ? 'text-[8.5px]' : 'text-[10.5px]'}`}>
               {t.maps[summary.mapId].name} · {modeLabel} · {t.difficulties[summary.difficulty].name}
             </div>
           </div>
         </div>
 
         {/* 4 Pixel Stat Plaques */}
-        <div className={`relative z-10 grid grid-cols-4 ${isCompact ? 'gap-1.5 mb-2' : 'gap-2 mb-3.5'}`}>
-          <div className={`forge-socket-card ${isCompact ? 'p-1.5' : 'p-2.5'}`}>
+        <div className={`relative z-10 grid grid-cols-4 ${isCompact ? 'gap-1 mb-1.5' : 'gap-2 mb-3.5'}`}>
+          <div className={`forge-socket-card ${isCompact ? 'p-1' : 'p-2.5'}`}>
             <div className="text-[8px] font-pixel text-[#94a3b8] mb-0.5">{t.timeStat}</div>
-            <div className={`font-mono-num font-bold text-white ${isCompact ? 'text-xs' : 'text-sm sm:text-base'}`}>
+            <div className={`font-mono-num font-bold text-white ${isCompact ? 'text-[11px]' : 'text-sm sm:text-base'}`}>
               {formatClock(summary.elapsedSeconds)}
             </div>
           </div>
-          <div className={`forge-socket-card ${isCompact ? 'p-1.5' : 'p-2.5'}`}>
+          <div className={`forge-socket-card ${isCompact ? 'p-1' : 'p-2.5'}`}>
             <div className="text-[8px] font-pixel text-[#94a3b8] mb-0.5">{t.killsStat}</div>
-            <div className={`font-mono-num font-bold text-[#86efac] ${isCompact ? 'text-xs' : 'text-sm sm:text-base'}`}>
+            <div className={`font-mono-num font-bold text-[#86efac] ${isCompact ? 'text-[11px]' : 'text-sm sm:text-base'}`}>
               {summary.kills.toLocaleString()}
             </div>
           </div>
-          <div className={`forge-socket-card ${isCompact ? 'p-1.5' : 'p-2.5'}`}>
+          <div className={`forge-socket-card ${isCompact ? 'p-1' : 'p-2.5'}`}>
             <div className="text-[8px] font-pixel text-[#94a3b8] mb-0.5">{t.scoreStat}</div>
-            <div className={`font-mono-num font-bold text-[#ffcb57] ${isCompact ? 'text-xs' : 'text-sm sm:text-base'}`}>
+            <div className={`font-mono-num font-bold text-[#ffcb57] ${isCompact ? 'text-[11px]' : 'text-sm sm:text-base'}`}>
               {summary.score.toLocaleString()}
             </div>
           </div>
-          <div className={`forge-socket-card ${isCompact ? 'p-1.5' : 'p-2.5'}`}>
+          <div className={`forge-socket-card ${isCompact ? 'p-1' : 'p-2.5'}`}>
             <div className="text-[8px] font-pixel text-[#94a3b8] mb-0.5">{t.goldStat}</div>
-            <div className={`font-mono-num font-bold text-[#fbbf24] inline-flex items-center justify-center gap-1 ${isCompact ? 'text-xs' : 'text-sm sm:text-base'}`}>
+            <div className={`font-mono-num font-bold text-[#fbbf24] inline-flex items-center justify-center gap-1 ${isCompact ? 'text-[11px]' : 'text-sm sm:text-base'}`}>
               <PixelSprite name="coin" scale={isCompact ? 1 : 2} />
               <span>+{summary.goldEarned.toLocaleString()}</span>
             </div>
@@ -1801,11 +1856,11 @@ export function GameOverModal({
 
         {/* Pixel Weapon Damage Breakdown */}
         {sortedWeapons.length > 0 && (
-          <div className={`relative z-10 forge-socket-card text-left ${isCompact ? 'p-2 mb-2' : 'p-3 mb-3.5'}`}>
-            <div className={`font-pixel text-[#ffcb57] ${isCompact ? 'text-[9.5px] mb-1.5' : 'text-[11px] mb-2'}`}>
+          <div className={`relative z-10 forge-socket-card text-left ${isCompact ? 'p-1.5 mb-1.5' : 'p-3 mb-3.5'}`}>
+            <div className={`font-pixel text-[#ffcb57] ${isCompact ? 'text-[9px] mb-1' : 'text-[11px] mb-2'}`}>
               {t.damageBreakdownTitle}
             </div>
-            <div className={`flex flex-col overflow-y-auto ${isCompact ? 'gap-1 max-h-[84px]' : 'gap-2 max-h-[156px]'}`}>
+            <div className={`flex flex-col overflow-y-auto ${isCompact ? 'gap-1 max-h-[68px]' : 'gap-2 max-h-[156px]'}`}>
               {sortedWeapons.map((w) => {
                 const weaponText = t.weapons[w.id];
                 const name = w.evolved ? weaponText.evolvedName : weaponText.name;

@@ -1,0 +1,1339 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Pixel Swarm — Thử điều khiển, HUD, bản đồ</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@600&family=Chakra+Petch:wght@700&family=JetBrains+Mono:wght@700&display=swap">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#111412;color:#f2cf7e;overscroll-behavior:none}
+#wrap{position:fixed;inset:0;height:100vh;height:100dvh;touch-action:none}
+#world{position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated}
+@media (max-width:700px){#tools{gap:4px}#tools button{font-size:10px!important;padding:6px 5px!important}}
+#info{position:absolute;left:50%;transform:translateX(-50%);top:calc(env(safe-area-inset-top) + 8px);font:700 13px "JetBrains Mono",monospace;text-align:center;white-space:nowrap;pointer-events:none}
+#info small{display:block;margin-top:4px;color:#b8ad8e;font:600 11px "Be Vietnam Pro",sans-serif}
+#wrap.rotated{inset:auto;top:0;left:100vw;left:100dvw;width:100vh;width:100dvh;height:100vw;height:100dvw;transform:rotate(90deg);transform-origin:0 0}
+#tools{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 52px);display:flex;gap:6px;z-index:30}
+#tools button{font:700 11px "Chakra Petch",sans-serif;color:#f2cf7e;background:#181b17;border:2px solid #595241;padding:7px 8px;white-space:nowrap;touch-action:manipulation}
+#tools button:active{background:#595241}
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="world"></canvas><div id="info"><span id="stat">FPS —</span></div><div id="tools"><button id="bHurt">Mất máu</button><button id="bHeal">Hồi máu</button><button id="bXp">Nhặt XP</button><button id="bBoss">Gọi trùm</button></div></div>
+<script>
+const TouchControls = (() => {
+const C = {
+    ink: '#080a08', stoneDark: '#141713', stone: '#222722', stoneLight: '#333a31',
+    edge: '#595241', bronzeDark: '#8a5f22', bronze: '#d99b38', gold: '#f2cf7e',
+    white: '#fff6dc', red: '#b93838',
+};
+const DEADZONE = 0.12;
+const HOLD_TO_SPRINT = 0.22; // giây
+const MAX_PARTICLES = 64;
+const STICK_EXTENT = 1.42; // phần vẽ xa nhất của joystick, tính theo bán kính đế
+const TAU = Math.PI * 2;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+/** Làm mượt độc lập với FPS: 60, 90, 120Hz cho cảm giác như nhau. */
+const damp = (from, to, rate, dt) => to + (from - to) * Math.exp(-rate * dt);
+function stepSpring(s, target, k, c, dt) {
+    const n = Math.ceil(dt / 0.008);
+    const h = dt / n;
+    for (let i = 0; i < n; i++) {
+        s.v += (-k * (s.x - target) - c * s.v) * h;
+        s.x += s.v * h;
+    }
+}
+const makePool = () => Array.from({ length: MAX_PARTICLES }, () => ({ on: false, x: 0, y: 0, vx: 0, vy: 0, life: 0, max: 1, size: 2 }));
+function emit(pool, x, y, vx, vy, life, size) {
+    for (const p of pool) {
+        if (p.on)
+            continue;
+        p.on = true;
+        p.x = x;
+        p.y = y;
+        p.vx = vx;
+        p.vy = vy;
+        p.life = life;
+        p.max = life;
+        p.size = size;
+        return;
+    }
+}
+function drawPool(g, pool, dt, color) {
+    g.fillStyle = color;
+    for (const p of pool) {
+        if (!p.on)
+            continue;
+        p.life -= dt;
+        if (p.life <= 0) {
+            p.on = false;
+            continue;
+        }
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        const a = p.life / p.max;
+        g.globalAlpha = a;
+        const s = Math.max(1, p.size * a);
+        g.fillRect(p.x - s / 2, p.y - s / 2, s, s);
+    }
+    g.globalAlpha = 1;
+}
+/** Vẽ sẵn đĩa tròn pixel một lần, mỗi frame chỉ drawImage. */
+function pixelDisc(cells, color) {
+    const cv = document.createElement('canvas');
+    cv.width = cv.height = cells;
+    const g = cv.getContext('2d');
+    const half = cells / 2;
+    for (let y = 0; y < cells; y++) {
+        for (let x = 0; x < cells; x++) {
+            const nx = (x + 0.5 - half) / half, ny = (y + 0.5 - half) / half;
+            const r = Math.hypot(nx, ny);
+            if (r > 1)
+                continue;
+            const c = color(r, nx, ny);
+            if (c) {
+                g.fillStyle = c;
+                g.fillRect(x, y, 1, 1);
+            }
+        }
+    }
+    return cv;
+}
+const noise = (a, b) => {
+    const s = Math.sin(a * 91.7 + b * 47.3) * 43758.5453;
+    return s - Math.floor(s);
+};
+const stickBase = () => pixelDisc(48, (r, x, y) => {
+    if (r > 0.95)
+        return C.ink;
+    if (r > 0.88)
+        return y < -x ? C.edge : C.stoneLight;
+    if (r > 0.84)
+        return C.ink;
+    if (r > 0.52 && r < 0.57)
+        return C.bronzeDark;
+    if (r < 0.5)
+        return 'rgba(8,10,8,0.72)';
+    return noise(x, y) > 0.8 ? 'rgba(51,58,49,0.9)' : 'rgba(24,27,23,0.85)';
+});
+const stickKnob = () => pixelDisc(22, (r, x, y) => {
+    if (r > 0.88)
+        return C.ink;
+    if (r > 0.68)
+        return y < -x ? C.gold : C.bronzeDark;
+    if (r > 0.56)
+        return C.ink;
+    if (Math.abs(x) + Math.abs(y) < 0.4)
+        return y < -x ? C.white : C.gold;
+    return y < -x ? C.stoneLight : C.stone;
+});
+const buttonFace = () => pixelDisc(36, (r, x, y) => {
+    if (r > 0.92)
+        return C.ink;
+    if (r > 0.82)
+        return y < -x ? C.edge : C.stoneLight;
+    if (noise(y, x) > 0.84)
+        return C.stone;
+    return y < -0.25 ? '#1d211c' : C.stoneDark;
+});
+// Mũi tên kép (lướt) 12x7
+const DASH_ICON = [
+    '++....++....', '+++...+++...', '.+++...+++..', '..+++...+++.',
+    '.###...###..', '###...###...', '##....##....',
+];
+class TouchControls {
+    constructor(container, options) {
+        this.root = document.createElement('div');
+        this.zone = document.createElement('div');
+        this.hit = document.createElement('div');
+        this.stickCv = document.createElement('canvas');
+        this.btnCv = document.createElement('canvas');
+        this.sg = this.stickCv.getContext('2d');
+        this.bg = this.btnCv.getContext('2d');
+        this.art = { base: stickBase(), knob: stickKnob(), face: buttonFace() };
+        this.abort = new AbortController();
+        this.raf = 0;
+        this.last = 0;
+        this.time = 0;
+        this.w = 0;
+        this.h = 0;
+        this.dpr = 1;
+        this.R = 60;
+        this.B = 48;
+        this.pad = { t: 0, r: 0, b: 0, l: 0 };
+        this.home = { x: 0, y: 0 };
+        this.center = { x: 0, y: 0 }; // vị trí vẽ, luôn nằm trong nửa trái
+        this.origin = { x: 0, y: 0 }; // gốc tính hướng, đúng chỗ ngón tay
+        this.stickId = null;
+        this.knob = { x: 0, y: 0 };
+        this.knobX = { x: 0, v: 0 };
+        this.knobY = { x: 0, v: 0 };
+        this.glow = 0;
+        this.ripple = 1;
+        this.trail = makePool();
+        this.btnId = null;
+        this.held = 0;
+        this.sprinting = false;
+        this.sprintLocked = false;
+        this.press = { x: 0, v: 0 };
+        this.energy = 1;
+        this.shownEnergy = 1;
+        this.cooldown = 0;
+        this.burst = 1;
+        this.readyFlash = 1;
+        this.deny = 0;
+        this.embers = makePool();
+        this.frame = (now) => {
+            // requestAnimationFrame chạy theo tần số màn hình (60/90/120/144Hz).
+            const dt = this.last ? Math.min(0.05, (now - this.last) / 1000) : 1 / 60;
+            this.last = now;
+            this.time += dt;
+            if (this.btnId !== null) {
+                this.held += dt;
+                if (this.energy <= 0.01 && this.sprinting)
+                    this.sprintLocked = true;
+                this.setSprint(this.held >= HOLD_TO_SPRINT && !this.sprintLocked && this.energy > 0.01);
+            }
+            this.drawStick(dt);
+            this.drawButton(dt);
+            this.raf = requestAnimationFrame(this.frame);
+        };
+        this.opt = {
+            dashCost: 0.25, bottomReserve: 36, haptics: true, isRotated: () => false,
+            labels: { dash: 'LƯỚT', sprint: 'CHẠY', hint: 'GIỮ ĐỂ CHẠY' },
+            ...options,
+        };
+        const base = 'position:absolute;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;';
+        this.root.style.cssText = base + 'inset:0;z-index:20;pointer-events:none;overflow:hidden;';
+        // Vùng điều khiển ẩn: toàn bộ nửa trái, tự chia theo chiều rộng màn hình.
+        this.zone.style.cssText = base + 'left:0;top:0;width:50%;height:100%;pointer-events:auto;';
+        this.hit.style.cssText = base + 'border-radius:50%;pointer-events:auto;';
+        this.hit.setAttribute('role', 'button');
+        this.hit.setAttribute('aria-label', this.opt.labels.dash);
+        this.stickCv.style.cssText = base + 'left:0;top:0;pointer-events:none;will-change:transform;';
+        this.btnCv.style.cssText = base + 'left:0;top:0;pointer-events:none;';
+        this.root.append(this.zone, this.stickCv, this.btnCv, this.hit);
+        container.appendChild(this.root);
+        this.bind();
+        this.observer = new ResizeObserver(() => this.layout());
+        this.observer.observe(this.root);
+        this.layout();
+        this.raf = requestAnimationFrame(this.frame);
+    }
+    /** energy: 0..1 · cooldownLeft: 1 = vừa lướt, 0 = sẵn sàng */
+    setState(energy, cooldownLeft) {
+        const next = clamp(cooldownLeft, 0, 1);
+        if (this.cooldown > 0 && next === 0)
+            this.readyFlash = 0;
+        this.energy = clamp(energy, 0, 1);
+        this.cooldown = next;
+    }
+    destroy() {
+        cancelAnimationFrame(this.raf);
+        this.release();
+        this.abort.abort();
+        this.observer.disconnect();
+        this.root.remove();
+    }
+    layout() {
+        // Vùng an toàn là theo máy; khi game bị xoay thì cạnh trên của máy thành cạnh trái của game.
+        const sides = this.opt.isRotated() ? ['right', 'bottom', 'left', 'top'] : ['top', 'right', 'bottom', 'left'];
+        this.root.style.padding = sides.map((s) => `env(safe-area-inset-${s})`).join(' ');
+        const cs = getComputedStyle(this.root);
+        // offsetWidth/Height không bị CSS transform làm đảo chiều.
+        this.w = this.root.offsetWidth;
+        this.h = this.root.offsetHeight;
+        this.pad = {
+            t: parseFloat(cs.paddingTop) || 0, r: parseFloat(cs.paddingRight) || 0,
+            b: parseFloat(cs.paddingBottom) || 0, l: parseFloat(cs.paddingLeft) || 0,
+        };
+        this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const short = Math.min(this.w, this.h);
+        // Bán kính joystick, thu nhỏ thêm nếu nửa trái quá hẹp.
+        const fit = (this.w / 2 - this.pad.l) / (STICK_EXTENT * 2);
+        this.R = Math.min(clamp(short * 0.16, 46, 74), fit);
+        this.B = clamp(short * 0.125, 38, 58); // bán kính nút
+        const m = clamp(short * 0.04, 10, 28);
+        const res = this.opt.bottomReserve;
+        const bottom = this.h - this.pad.b - (typeof res === 'function' ? res() : res) - m;
+        this.home = this.keepLeft(this.pad.l + m + this.R * STICK_EXTENT, bottom - this.R * STICK_EXTENT);
+        this.center = { ...this.home };
+        this.size(this.stickCv, this.R * 3.2);
+        this.size(this.btnCv, this.B * 3.2);
+        const bx = this.w - this.pad.r - m - this.B * 1.15;
+        const by = bottom - this.B * 1.15;
+        this.btnCv.style.transform = `translate3d(${bx - this.B * 1.6}px,${by - this.B * 1.6}px,0)`;
+        const hr = this.B * 1.2;
+        Object.assign(this.hit.style, { left: `${bx - hr}px`, top: `${by - hr}px`, width: `${hr * 2}px`, height: `${hr * 2}px` });
+        this.release();
+    }
+    size(cv, css) {
+        cv.width = cv.height = Math.round(css * this.dpr);
+        cv.style.width = cv.style.height = `${css}px`;
+    }
+    bind() {
+        const o = { signal: this.abort.signal };
+        this.zone.addEventListener('pointerdown', (e) => {
+            if (this.stickId !== null)
+                return;
+            e.preventDefault();
+            this.stickId = e.pointerId;
+            this.capture(this.zone, e.pointerId);
+            const p = this.local(e);
+            // Chạm đâu lấy đó làm gốc, nên chỉ chạm thì nhân vật chưa di chuyển.
+            this.origin = p;
+            this.center = this.keepLeft(p.x, p.y);
+            this.ripple = 0;
+            this.drag(p.x, p.y);
+        }, o);
+        this.zone.addEventListener('pointermove', (e) => {
+            if (e.pointerId !== this.stickId)
+                return;
+            const p = this.local(e);
+            this.drag(p.x, p.y);
+        }, o);
+        this.hit.addEventListener('pointerdown', (e) => {
+            if (this.btnId !== null)
+                return;
+            e.preventDefault();
+            this.btnId = e.pointerId;
+            this.capture(this.hit, e.pointerId);
+            this.held = 0;
+            this.sprintLocked = false;
+            this.dash(); // lướt ngay khi chạm, không chờ nhả tay
+        }, o);
+        for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+            this.zone.addEventListener(type, (e) => { if (e.pointerId === this.stickId)
+                this.releaseStick(); }, o);
+            this.hit.addEventListener(type, (e) => { if (e.pointerId === this.btnId)
+                this.releaseButton(); }, o);
+        }
+        // Xoay máy khi đang ép ngang có thể không đổi kích thước khung, nên nghe thêm resize.
+        window.addEventListener('resize', () => requestAnimationFrame(() => { if (!this.abort.signal.aborted)
+            this.layout(); }), o);
+        window.addEventListener('blur', () => this.release(), o);
+        document.addEventListener('visibilitychange', () => { if (document.hidden)
+            this.release(); }, o);
+        this.root.addEventListener('contextmenu', (e) => e.preventDefault(), o);
+    }
+    capture(el, id) {
+        try {
+            el.setPointerCapture(id);
+        }
+        catch { /* con trỏ đã nhả */ }
+    }
+    local(e) {
+        const r = this.root.getBoundingClientRect();
+        return this.opt.isRotated()
+            ? { x: e.clientY - r.top, y: r.right - e.clientX }
+            : { x: e.clientX - r.left, y: e.clientY - r.top };
+    }
+    /** Giữ toàn bộ hình joystick trong nửa trái và vùng an toàn. */
+    keepLeft(x, y) {
+        const e = this.R * STICK_EXTENT;
+        return {
+            x: clamp(x, this.pad.l + e, this.w / 2 - e),
+            y: clamp(y, this.pad.t + e, this.h - this.pad.b - e),
+        };
+    }
+    drag(px, py) {
+        const max = this.R * 0.58;
+        let dx = px - this.origin.x, dy = py - this.origin.y;
+        let d = Math.hypot(dx, dy);
+        // Kéo quá xa thì gốc trượt theo, đổi hướng không bị trễ.
+        if (d > this.R * 1.25) {
+            const excess = d - this.R * 1.25;
+            this.origin.x += (dx / d) * excess;
+            this.origin.y += (dy / d) * excess;
+            this.center = this.keepLeft(this.origin.x, this.origin.y);
+            dx = px - this.origin.x;
+            dy = py - this.origin.y;
+            d = Math.hypot(dx, dy);
+        }
+        const k = d > max ? max / d : 1;
+        this.knob.x = dx * k;
+        this.knob.y = dy * k;
+        const mag = Math.min(1, d / max);
+        if (mag < DEADZONE) {
+            this.opt.onMove(0, 0);
+            return;
+        }
+        const out = (mag - DEADZONE) / (1 - DEADZONE);
+        this.opt.onMove((dx / d) * out, (dy / d) * out);
+    }
+    releaseStick() {
+        if (this.stickId === null)
+            return;
+        this.stickId = null;
+        this.knobX = { x: this.knob.x, v: 0 };
+        this.knobY = { x: this.knob.y, v: 0 };
+        this.knob = { x: 0, y: 0 };
+        this.opt.onMove(0, 0);
+    }
+    releaseButton() {
+        this.btnId = null;
+        this.setSprint(false);
+    }
+    release() {
+        this.releaseStick();
+        this.releaseButton();
+    }
+    dash() {
+        const ok = this.opt.onDash() !== false;
+        if (!ok) {
+            this.deny = 1;
+            return;
+        }
+        this.burst = 0;
+        for (let i = 0; i < 18; i++) {
+            const a = (i / 18) * TAU, v = this.B * (2 + (i % 3) * 0.6);
+            emit(this.embers, Math.cos(a) * this.B * 0.8, Math.sin(a) * this.B * 0.8, Math.cos(a) * v, Math.sin(a) * v, 0.38, 5);
+        }
+        if (this.opt.haptics)
+            navigator.vibrate?.(14);
+    }
+    setSprint(on) {
+        if (on === this.sprinting)
+            return;
+        this.sprinting = on;
+        this.opt.onSprint(on);
+    }
+    drawStick(dt) {
+        const g = this.sg, R = this.R, active = this.stickId !== null;
+        const half = R * 1.6;
+        if (!active) {
+            this.center.x = damp(this.center.x, this.home.x, 10, dt);
+            this.center.y = damp(this.center.y, this.home.y, 10, dt);
+            stepSpring(this.knobX, 0, 420, 24, dt);
+            stepSpring(this.knobY, 0, 420, 24, dt);
+        }
+        const kx = active ? this.knob.x : this.knobX.x;
+        const ky = active ? this.knob.y : this.knobY.x;
+        const mag = Math.min(1, Math.hypot(kx, ky) / (R * 0.58));
+        const angle = Math.atan2(ky, kx);
+        this.glow = damp(this.glow, active ? 1 : 0, 14, dt);
+        this.stickCv.style.transform = `translate3d(${this.center.x - half}px,${this.center.y - half}px,0)`;
+        g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+        g.clearRect(0, 0, half * 2, half * 2);
+        g.translate(half, half);
+        g.imageSmoothingEnabled = false;
+        g.globalAlpha = 0.7 + this.glow * 0.3;
+        g.drawImage(this.art.base, -R, -R, R * 2, R * 2);
+        // Vòng rune xoay
+        const spin = this.time * (0.25 + mag * 1.6);
+        const px = Math.max(2, R * 0.05);
+        for (let i = 0; i < 16; i++) {
+            const a = spin + (i / 16) * TAU;
+            g.fillStyle = i % 4 === 0 ? C.gold : C.edge;
+            g.fillRect(Math.cos(a) * R * 0.75 - px / 2, Math.sin(a) * R * 0.75 - px / 2, px, px);
+        }
+        // 4 mũi tên sáng theo hướng kéo
+        for (let i = 0; i < 4; i++) {
+            const a = (i / 4) * TAU;
+            const lit = mag > DEADZONE ? Math.max(0, Math.cos(angle - a)) * mag : 0;
+            g.save();
+            g.rotate(a);
+            g.translate(R * (1.24 + lit * 0.07), 0);
+            g.globalAlpha = 0.65 + lit * 0.35;
+            g.fillStyle = lit > 0.5 ? C.gold : C.bronzeDark;
+            for (let j = -2; j <= 2; j++)
+                g.fillRect((2 - Math.abs(j)) * px - px, j * px - px / 2, px, px);
+            g.restore();
+        }
+        if (this.ripple < 1) {
+            this.ripple = Math.min(1, this.ripple + dt * 3);
+            g.globalAlpha = 1 - this.ripple;
+            g.strokeStyle = C.gold;
+            g.lineWidth = 3;
+            g.beginPath();
+            g.arc(0, 0, R * (0.45 + this.ripple * 0.85), 0, TAU);
+            g.stroke();
+            g.globalAlpha = 1;
+        }
+        drawPool(g, this.trail, dt, C.bronze);
+        const k = R * (0.42 - this.glow * 0.02 + Math.sin(this.time * 2.4) * 0.008 * (1 - this.glow));
+        g.fillStyle = 'rgba(0,0,0,0.45)';
+        g.beginPath();
+        g.arc(kx * 0.9, ky * 0.9 + R * 0.08, k, 0, TAU);
+        g.fill();
+        g.drawImage(this.art.knob, kx - k, ky - k, k * 2, k * 2);
+        // Cung chỉ hướng
+        if (mag > DEADZONE) {
+            for (let i = -7; i <= 7; i++) {
+                const a = angle + i * 0.085;
+                const s = px * (1.9 - Math.abs(i) * 0.16);
+                g.globalAlpha = mag * (1 - Math.abs(i) / 9);
+                g.fillStyle = i === 0 ? C.white : C.bronze;
+                g.fillRect(Math.cos(a) * R * 1.07 - s / 2, Math.sin(a) * R * 1.07 - s / 2, s, s);
+            }
+            if (Math.random() < dt * 40 * mag) {
+                emit(this.trail, kx, ky, -Math.cos(angle) * R, -Math.sin(angle) * R, 0.3, px * 2);
+            }
+        }
+        g.globalAlpha = 1;
+    }
+    drawButton(dt) {
+        const g = this.bg, B = this.B, half = B * 1.6;
+        const down = this.btnId !== null;
+        stepSpring(this.press, down ? 1 : 0, 600, 22, dt);
+        this.shownEnergy = damp(this.shownEnergy, this.energy, 18, dt);
+        this.deny = Math.max(0, this.deny - dt * 3.5);
+        const low = this.energy < this.opt.dashCost;
+        g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+        g.clearRect(0, 0, half * 2, half * 2);
+        g.translate(half + Math.sin(this.time * 70) * this.deny * B * 0.09, half);
+        g.imageSmoothingEnabled = false;
+        // Tàn lửa và vệt tốc độ khi đang chạy
+        if (this.sprinting) {
+            if (Math.random() < dt * 45) {
+                const a = Math.random() * TAU;
+                emit(this.embers, Math.cos(a) * B, Math.sin(a) * B, -B * (1 + Math.random()), -B * Math.random(), 0.45, 5);
+            }
+            g.strokeStyle = C.gold;
+            g.lineWidth = 3;
+            for (let i = 0; i < 5; i++) {
+                const a = this.time * 7 + (i / 5) * TAU;
+                g.globalAlpha = 0.75;
+                g.beginPath();
+                g.arc(0, 0, B * (1.3 + (i % 2) * 0.1), a, a + 0.42);
+                g.stroke();
+            }
+            g.globalAlpha = 1;
+        }
+        // Vòng năng lượng 24 đốt
+        const seg = Math.max(3, B * 0.1);
+        const filled = this.shownEnergy * 24;
+        for (let i = 0; i < 24; i++) {
+            const a = -Math.PI / 2 + (i / 24) * TAU;
+            g.save();
+            g.rotate(a);
+            g.fillStyle = C.ink;
+            g.fillRect(B * 1.02, -seg * 0.75, seg * 1.5, seg * 1.5);
+            const f = clamp(filled - i, 0, 1);
+            g.globalAlpha = f > 0 ? 0.35 + f * 0.65 : 1;
+            g.fillStyle = f > 0 ? (low ? C.red : i % 6 === Math.floor(this.time * 8) % 6 ? C.gold : C.bronze) : C.stoneLight;
+            g.fillRect(B * 1.02 + 1.5, -seg * 0.75 + 1.5, seg * 1.5 - 3, seg * 1.5 - 3);
+            g.restore();
+        }
+        // Vạch mốc đủ năng lượng để lướt
+        g.save();
+        g.rotate(-Math.PI / 2 + this.opt.dashCost * TAU);
+        g.fillStyle = C.white;
+        g.fillRect(B * 0.98, -1, seg * 2.1, 2);
+        g.restore();
+        const scale = 1 - this.press.x * 0.09;
+        g.save();
+        g.scale(scale, scale);
+        g.drawImage(this.art.face, -B, -B, B * 2, B * 2);
+        const u = (B * 0.82) / 12;
+        const slide = this.sprinting ? Math.sin(this.time * 16) * u * 0.9 : Math.sin(this.time * 2.6) * u * 0.3;
+        const ready = this.sprinting || (this.cooldown === 0 && !low);
+        DASH_ICON.forEach((row, y) => {
+            for (let x = 0; x < row.length; x++) {
+                if (row[x] === '.')
+                    continue;
+                g.fillStyle = !ready ? C.edge : row[x] === '+' ? C.gold : C.bronze;
+                g.fillRect((x - 5) * u + slide, -B * 0.52 + y * u, u + 0.5, u + 0.5);
+            }
+        });
+        g.textAlign = 'center';
+        g.textBaseline = 'middle';
+        g.fillStyle = ready ? C.gold : '#9b927a';
+        g.font = `700 ${Math.round(B * 0.3)}px "Chakra Petch", system-ui, sans-serif`;
+        g.fillText(this.sprinting ? this.opt.labels.sprint : this.opt.labels.dash, 0, B * 0.24);
+        g.fillStyle = '#b8ad8e';
+        g.font = `600 ${Math.max(8, Math.round(B * 0.15))}px "Be Vietnam Pro", system-ui, sans-serif`;
+        g.fillText(this.opt.labels.hint, 0, B * 0.51, B * 1.35);
+        // Quét hồi chiêu
+        if (this.cooldown > 0) {
+            g.fillStyle = 'rgba(4,5,4,0.62)';
+            g.beginPath();
+            g.moveTo(0, 0);
+            g.arc(0, 0, B * 0.82, -Math.PI / 2 + (1 - this.cooldown) * TAU, Math.PI * 1.5);
+            g.fill();
+        }
+        if (this.deny > 0) {
+            g.globalAlpha = this.deny * 0.5;
+            g.fillStyle = C.red;
+            g.beginPath();
+            g.arc(0, 0, B * 0.82, 0, TAU);
+            g.fill();
+            g.globalAlpha = 1;
+        }
+        g.restore();
+        this.ring(g, 'burst', dt, 2.8, C.gold, 0.9, 0.65);
+        this.ring(g, 'readyFlash', dt, 2.4, C.white, 0.85, 0.45);
+        drawPool(g, this.embers, dt, C.gold);
+    }
+    ring(g, key, dt, speed, color, from, grow) {
+        if (this[key] >= 1)
+            return;
+        this[key] = Math.min(1, this[key] + dt * speed);
+        const t = this[key], ease = 1 - (1 - t) ** 3;
+        g.globalAlpha = 1 - t;
+        g.strokeStyle = color;
+        g.lineWidth = 2 + (1 - t) * 6;
+        g.beginPath();
+        g.arc(0, 0, this.B * (from + ease * grow), 0, TAU);
+        g.stroke();
+        g.globalAlpha = 1;
+    }
+}
+
+return TouchControls;
+})();
+const HudBars = (() => {
+const H = {
+    ink: '#080a08', track: '#151915', edge: '#595241', edgeLight: '#837860',
+    bronze: '#d99b38', gold: '#f2cf7e', white: '#fff6dc',
+    hp: ['#ef6a5e', '#b93838', '#7d2329'], hpTrail: '#f2cf7e', heal: '#8fe08a',
+    en: ['#ffe08a', '#e3a62f', '#99661b'], enLow: ['#b08b62', '#7a5a3c', '#523a27'],
+    xp: ['#c4f27a', '#74b843', '#44752c'],
+};
+const HEART = ['.##...##.', '#++#.####', '#+#######', '#########', '.#######.', '..#####..', '...###...', '....#....'];
+const BOLT = ['....+++', '...++#.', '..++#..', '.+++++#', '...+#..', '..+#...', '.+#....', '.#.....'];
+const lim = (v, a, b) => Math.max(a, Math.min(b, v));
+const ease = (from, to, rate, dt) => to + (from - to) * Math.exp(-rate * dt);
+class HudBars {
+    constructor(container, options = {}) {
+        this.root = document.createElement('div');
+        this.top = document.createElement('canvas');
+        this.bottom = document.createElement('canvas');
+        this.tg = this.top.getContext('2d');
+        this.bg = this.bottom.getContext('2d');
+        this.abort = new AbortController();
+        this.raf = 0;
+        this.last = 0;
+        this.time = 0;
+        this.dpr = 1;
+        this.s = 1;
+        this.topW = 0;
+        this.topH = 0;
+        this.botW = 0;
+        this.botH = 0;
+        this.state = { hp: 1, maxHp: 1, energy: 1, xp: 0, xpNext: 1, level: 1 };
+        this.started = false;
+        this.hpFill = 1;
+        this.hpTrail = 1;
+        this.hpWait = 0;
+        this.hurt = 0;
+        this.healed = 0;
+        this.enFill = 1;
+        this.enTrail = 1;
+        this.enReady = 0;
+        this.xpFill = 0;
+        this.level = 1;
+        this.gain = 0;
+        this.levelUp = 0;
+        this.frame = (now) => {
+            const dt = this.last ? Math.min(0.05, (now - this.last) / 1000) : 1 / 60;
+            this.last = now;
+            this.time += dt;
+            this.update(dt);
+            this.drawTop();
+            this.drawBottom();
+            this.raf = requestAnimationFrame(this.frame);
+        };
+        this.opt = {
+            dashCost: 0.25, difficulty: '', labels: { hp: 'Máu', xp: 'XP' }, isRotated: () => false,
+            ...options,
+        };
+        this.root.style.cssText = 'position:absolute;inset:0;z-index:10;pointer-events:none;overflow:hidden;box-sizing:border-box;';
+        this.top.style.cssText = this.bottom.style.cssText = 'position:absolute;display:block;';
+        this.root.append(this.top, this.bottom);
+        container.appendChild(this.root);
+        this.observer = new ResizeObserver(() => this.layout());
+        this.observer.observe(this.root);
+        window.addEventListener('resize', () => requestAnimationFrame(() => {
+            if (!this.abort.signal.aborted)
+                this.layout();
+        }), { signal: this.abort.signal });
+        this.layout();
+        this.raf = requestAnimationFrame(this.frame);
+    }
+    setState(next) {
+        const prev = this.state;
+        this.state = { ...next };
+        const hp = lim(next.hp / next.maxHp, 0, 1);
+        if (!this.started || next.level < this.level) {
+            // Lần đầu hoặc chơi lại: nhảy thẳng tới giá trị, không phát hiệu ứng.
+            this.started = true;
+            this.hpFill = this.hpTrail = hp;
+            this.enFill = this.enTrail = next.energy;
+            this.level = next.level;
+            this.xpFill = lim(next.xp / next.xpNext, 0, 1);
+            this.hurt = this.healed = this.gain = this.levelUp = 0;
+            return;
+        }
+        if (next.hp < prev.hp - 0.01) {
+            this.hurt = 1;
+            this.hpWait = 0.4;
+            this.hpFill = hp;
+        }
+        else if (next.hp > prev.hp + 0.5)
+            this.healed = 1;
+        if (prev.energy < this.opt.dashCost && next.energy >= this.opt.dashCost)
+            this.enReady = 1;
+        if (next.xp > prev.xp || next.level > prev.level)
+            this.gain = 1;
+    }
+    topHeight() { return this.top.offsetTop + this.topH; }
+    bottomReserve() { return Math.round(34 * this.scale()); }
+    destroy() {
+        cancelAnimationFrame(this.raf);
+        this.abort.abort();
+        this.observer.disconnect();
+        this.root.remove();
+    }
+    scale() {
+        return lim(Math.min(this.root.offsetWidth / 844, this.root.offsetHeight / 390), 0.82, 1.35);
+    }
+    layout() {
+        const sides = this.opt.isRotated() ? ['right', 'bottom', 'left', 'top'] : ['top', 'right', 'bottom', 'left'];
+        this.root.style.padding = sides.map((k) => `env(safe-area-inset-${k})`).join(' ');
+        const cs = getComputedStyle(this.root);
+        const pt = parseFloat(cs.paddingTop) || 0, pr = parseFloat(cs.paddingRight) || 0;
+        const pb = parseFloat(cs.paddingBottom) || 0, pl = parseFloat(cs.paddingLeft) || 0;
+        const w = this.root.offsetWidth, h = this.root.offsetHeight;
+        this.s = this.scale();
+        this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const m = Math.round(8 * this.s);
+        // Giới hạn bề rộng để chừa giữa màn hình cho thanh máu boss.
+        this.topW = Math.round(lim(w * 0.3, 160, 330));
+        this.topH = Math.round((this.opt.difficulty ? 62 : 48) * this.s);
+        this.botW = Math.round(w - pl - pr - m * 2);
+        this.botH = Math.round(26 * this.s);
+        this.fit(this.top, this.topW, this.topH, pl + m, pt + m);
+        this.fit(this.bottom, this.botW, this.botH, pl + m, h - pb - this.botH - Math.round(5 * this.s));
+    }
+    fit(cv, w, h, x, y) {
+        cv.width = Math.round(w * this.dpr);
+        cv.height = Math.round(h * this.dpr);
+        Object.assign(cv.style, { width: `${w}px`, height: `${h}px`, left: `${x}px`, top: `${y}px` });
+    }
+    update(dt) {
+        const st = this.state;
+        const hp = lim(st.hp / st.maxHp, 0, 1);
+        this.hpFill = ease(this.hpFill, hp, hp > this.hpFill ? 7 : 30, dt);
+        this.hpWait -= dt;
+        if (this.hpTrail < this.hpFill)
+            this.hpTrail = this.hpFill;
+        else if (this.hpWait <= 0)
+            this.hpTrail = ease(this.hpTrail, this.hpFill, 6, dt);
+        this.enFill = ease(this.enFill, lim(st.energy, 0, 1), 22, dt);
+        this.enTrail = this.enTrail < this.enFill ? this.enFill : ease(this.enTrail, this.enFill, 5, dt);
+        if (st.level > this.level) {
+            // Đổ đầy thanh trước rồi mới sang cấp mới.
+            this.xpFill = ease(this.xpFill, 1, 16, dt);
+            if (this.xpFill > 0.985) {
+                this.level = st.level;
+                this.xpFill = 0;
+                this.levelUp = 1;
+            }
+        }
+        else {
+            this.xpFill = ease(this.xpFill, lim(st.xp / st.xpNext, 0, 1), 10, dt);
+        }
+        this.hurt = Math.max(0, this.hurt - dt * 3);
+        this.healed = Math.max(0, this.healed - dt * 1.8);
+        this.enReady = Math.max(0, this.enReady - dt * 2.4);
+        this.gain = Math.max(0, this.gain - dt * 3);
+        this.levelUp = Math.max(0, this.levelUp - dt * 1.1);
+    }
+    /** Khung pixel có góc khuyết. */
+    frameBox(g, x, y, w, h, rim) {
+        const u = Math.max(1.5, 2 * this.s);
+        g.fillStyle = H.ink;
+        g.fillRect(x + u, y, w - u * 2, h);
+        g.fillRect(x, y + u, w, h - u * 2);
+        g.fillStyle = rim;
+        g.fillRect(x + u, y + u, w - u * 2, h - u * 2);
+        g.fillStyle = H.track;
+        g.fillRect(x + u * 2, y + u * 2, w - u * 4, h - u * 4);
+        return { x: x + u * 2, y: y + u * 2, w: w - u * 4, h: h - u * 4, u };
+    }
+    fillBar(g, x, y, w, h, c, speed) {
+        if (w <= 0.2)
+            return;
+        g.fillStyle = c[1];
+        g.fillRect(x, y, w, h);
+        g.fillStyle = c[0];
+        g.fillRect(x, y, w, h * 0.3);
+        g.fillStyle = c[2];
+        g.fillRect(x, y + h * 0.74, w, h * 0.26);
+        // Vệt sáng chạy chéo dạng bậc thang pixel
+        g.save();
+        g.beginPath();
+        g.rect(x, y, w, h);
+        g.clip();
+        const gap = 120 * this.s, off = (this.time * speed) % gap;
+        g.fillStyle = 'rgba(255,255,255,0.22)';
+        for (let sx = x - gap + off; sx < x + w + gap; sx += gap) {
+            for (let i = 0; i < 4; i++)
+                g.fillRect(sx - i * h * 0.22, y + (i * h) / 4, 7 * this.s, h / 4 + 0.5);
+        }
+        g.restore();
+        g.fillStyle = H.white;
+        g.globalAlpha = 0.75;
+        g.fillRect(x + w - Math.min(2, w), y, Math.min(2, w), h);
+        g.globalAlpha = 1;
+    }
+    ticks(g, x, y, w, h, n) {
+        g.fillStyle = 'rgba(8,10,8,0.55)';
+        for (let i = 1; i < n; i++)
+            g.fillRect(Math.round(x + (w * i) / n), y, 1.5, h);
+    }
+    label(g, text, x, y, size, color, align = 'center') {
+        g.font = `700 ${Math.round(size)}px "JetBrains Mono", ui-monospace, monospace`;
+        g.textAlign = align;
+        g.textBaseline = 'middle';
+        g.lineJoin = 'round';
+        g.lineWidth = 3;
+        g.strokeStyle = 'rgba(5,6,5,0.9)';
+        g.strokeText(text, x, y + 0.5);
+        g.fillStyle = color;
+        g.fillText(text, x, y + 0.5);
+    }
+    icon(g, art, cx, cy, px, main, light) {
+        const w = art[0].length, h = art.length;
+        art.forEach((row, y) => {
+            for (let x = 0; x < w; x++) {
+                if (row[x] === '.')
+                    continue;
+                g.fillStyle = row[x] === '+' ? light : main;
+                g.fillRect(cx + (x - w / 2) * px, cy + (y - h / 2) * px, px + 0.4, px + 0.4);
+            }
+        });
+    }
+    drawTop() {
+        const g = this.tg, s = this.s, st = this.state;
+        g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+        g.clearRect(0, 0, this.topW, this.topH);
+        let y = 0;
+        if (this.opt.difficulty) {
+            g.font = `700 ${Math.round(9 * s)}px "Chakra Petch", system-ui, sans-serif`;
+            const tw = g.measureText(this.opt.difficulty).width + 20 * s;
+            this.frameBox(g, 0, 0, tw, 13 * s, H.bronze);
+            g.textAlign = 'center';
+            g.textBaseline = 'middle';
+            g.fillStyle = H.gold;
+            g.fillText(this.opt.difficulty, tw / 2, 7 * s);
+            y = 15 * s;
+        }
+        const box = 24 * s, barX = box + 3 * s, barW = this.topW - barX - 4 * s;
+        const low = st.hp / st.maxHp <= 0.3;
+        const shake = Math.sin(this.time * 85) * this.hurt * 3 * s;
+        // ── MÁU ──
+        g.save();
+        g.translate(shake, 0);
+        const pulse = low ? (Math.sin(this.time * 8) + 1) / 2 : 0;
+        const rim = this.hurt > 0.5 ? H.white : pulse > 0.5 ? H.hp[0] : H.edge;
+        this.frameBox(g, 0, y, box, box, rim);
+        const beat = Math.pow(Math.max(0, Math.sin(this.time * (low ? 9 : 4))), 6) * 0.18;
+        this.icon(g, HEART, box / 2, y + box / 2, 1.55 * s * (1 + beat), H.hp[1], H.white);
+        const a = this.frameBox(g, barX, y, barW, box, rim);
+        const hpTarget = lim(st.hp / st.maxHp, 0, 1);
+        if (this.hpTrail > this.hpFill) {
+            g.fillStyle = H.hpTrail;
+            g.fillRect(a.x, a.y, a.w * this.hpTrail, a.h);
+        }
+        if (hpTarget > this.hpFill) {
+            g.fillStyle = 'rgba(143,224,138,0.55)';
+            g.fillRect(a.x, a.y, a.w * hpTarget, a.h);
+        }
+        this.fillBar(g, a.x, a.y, a.w * this.hpFill, a.h, H.hp, 45);
+        this.ticks(g, a.x, a.y, a.w, a.h, 10);
+        if (this.healed > 0) {
+            g.globalAlpha = this.healed * 0.45;
+            g.fillStyle = H.heal;
+            g.fillRect(a.x, a.y, a.w * this.hpFill, a.h);
+            g.globalAlpha = 1;
+        }
+        this.label(g, `${Math.ceil(st.hp)} / ${Math.round(st.maxHp)} ${this.opt.labels.hp}`, a.x + a.w / 2, a.y + a.h / 2, 11.5 * s, H.white);
+        g.restore();
+        // ── NĂNG LƯỢNG ──
+        const ey = y + box + 3 * s, eh = 17 * s;
+        const lowEn = st.energy < this.opt.dashCost;
+        this.frameBox(g, 0, ey, box, eh, this.enReady > 0.3 ? H.white : H.edge);
+        this.icon(g, BOLT, box / 2, ey + eh / 2, 1.3 * s, lowEn ? H.enLow[1] : H.en[1], lowEn ? H.enLow[0] : H.en[0]);
+        const b = this.frameBox(g, barX, ey, barW * 0.86, eh, this.enReady > 0.3 ? H.white : H.edge);
+        if (this.enTrail > this.enFill) {
+            g.fillStyle = 'rgba(255,246,220,0.45)';
+            g.fillRect(b.x, b.y, b.w * this.enTrail, b.h);
+        }
+        this.fillBar(g, b.x, b.y, b.w * this.enFill, b.h, lowEn ? H.enLow : H.en, 80);
+        this.ticks(g, b.x, b.y, b.w, b.h, Math.max(1, Math.round(1 / this.opt.dashCost)));
+        g.fillStyle = H.white;
+        g.fillRect(b.x + b.w * this.opt.dashCost - 1, ey, 2, eh);
+        if (this.enReady > 0) {
+            g.globalAlpha = this.enReady * 0.55;
+            g.fillStyle = H.white;
+            g.fillRect(b.x, b.y, b.w * this.enFill, b.h);
+            g.globalAlpha = 1;
+        }
+        this.label(g, `${Math.round(st.energy * 100)}%`, b.x + b.w / 2, b.y + b.h / 2, 9.5 * s, H.white);
+    }
+    drawBottom() {
+        const g = this.bg, s = this.s, st = this.state;
+        g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+        g.clearRect(0, 0, this.botW, this.botH);
+        const h = this.botH, badge = 48 * s, barX = badge + 4 * s, barH = 18 * s, barY = (h - barH) / 2;
+        const flash = this.levelUp;
+        const lv = this.frameBox(g, 0, 0, badge, h, flash > 0.4 ? H.white : H.bronze);
+        if (flash > 0) {
+            g.globalAlpha = flash * 0.6;
+            g.fillStyle = H.bronze;
+            g.fillRect(lv.x, lv.y, lv.w, lv.h);
+            g.globalAlpha = 1;
+        }
+        this.label(g, `Lv${this.level}`, badge / 2, h / 2, 12 * s * (1 + flash * 0.18), H.gold);
+        const a = this.frameBox(g, barX, barY, this.botW - barX, barH, flash > 0.4 ? H.gold : H.edge);
+        const w = a.w * this.xpFill;
+        this.fillBar(g, a.x, a.y, w, a.h, H.xp, 60);
+        this.ticks(g, a.x, a.y, a.w, a.h, 10);
+        if (this.gain > 0 && w > 1) {
+            // Hạt ngọc bắn ra ở đầu thanh khi nhặt XP
+            g.fillStyle = H.xp[0];
+            g.globalAlpha = this.gain;
+            for (let i = 0; i < 6; i++) {
+                const d = (1 - this.gain) * 22 * s;
+                g.fillRect(a.x + w + Math.cos(i * 1.9) * d, a.y + a.h / 2 + Math.sin(i * 2.7) * d * 0.5, 3 * s, 3 * s);
+            }
+            g.globalAlpha = 1;
+        }
+        if (flash > 0) {
+            g.globalAlpha = flash * 0.7;
+            g.fillStyle = H.gold;
+            g.fillRect(a.x, a.y, a.w, a.h);
+            g.globalAlpha = flash;
+            g.fillStyle = H.white;
+            g.fillRect(a.x + a.w * (1 - flash), a.y, 18 * s, a.h);
+            g.globalAlpha = 1;
+        }
+        const shown = st.level > this.level ? st.xpNext : st.xp;
+        this.label(g, `${this.opt.labels.xp} ${Math.floor(shown)} / ${Math.round(st.xpNext)}`, a.x + a.w / 2, a.y + a.h / 2, 10.5 * s, H.white);
+    }
+}
+
+return HudBars;
+})();
+const Minimap = (() => {
+const M = {
+    ink: '#070907', bronzeDark: '#7a541f', bronze: '#d99b38', gold: '#f2cf7e', white: '#fffbe9',
+    floorA: '#273026', floorB: '#2d372b', grout: '#1e251d', moss: '#48663a', mossLight: '#628648',
+    wall: '#8b836b', wallDark: '#4f4a3c',
+    enemy: '#ff5d52', elite: '#ff9d2e', boss: '#ff2f55', heart: '#8ff59a',
+};
+const TAU = Math.PI * 2;
+const rnd = (n) => { const s = Math.sin(n * 127.1) * 43758.5453; return s - Math.floor(s); };
+class Minimap {
+    constructor(container, opt) {
+        this.opt = opt;
+        this.root = document.createElement('div');
+        this.cv = document.createElement('canvas');
+        this.g = this.cv.getContext('2d');
+        this.terrain = document.createElement('canvas');
+        this.abort = new AbortController();
+        this.state = null;
+        this.raf = 0;
+        this.last = 0;
+        this.time = 0;
+        this.dpr = 1;
+        this.size = 90;
+        this.margin = 8;
+        this.pr = 0;
+        this.angle = -Math.PI / 2;
+        this.danger = 0;
+        this.bossFlash = 0;
+        this.hadBoss = false;
+        this.frame = (now) => {
+            const dt = this.last ? Math.min(0.05, (now - this.last) / 1000) : 1 / 60;
+            this.last = now;
+            this.time += dt;
+            this.draw(dt);
+            this.raf = requestAnimationFrame(this.frame);
+        };
+        this.root.style.cssText = 'position:absolute;inset:0;z-index:11;pointer-events:none;overflow:hidden;box-sizing:border-box;';
+        this.cv.style.cssText = 'position:absolute;display:block;';
+        this.cv.setAttribute('aria-hidden', 'true');
+        this.root.append(this.cv);
+        container.appendChild(this.root);
+        this.observer = new ResizeObserver(() => this.layout());
+        this.observer.observe(this.root);
+        window.addEventListener('resize', () => requestAnimationFrame(() => {
+            if (!this.abort.signal.aborted)
+                this.layout();
+        }), { signal: this.abort.signal });
+        this.layout();
+        this.raf = requestAnimationFrame(this.frame);
+    }
+    setState(state) { this.state = state; }
+    reservedWidth() { return this.pr + this.margin * 2 + this.size; }
+    destroy() {
+        cancelAnimationFrame(this.raf);
+        this.abort.abort();
+        this.observer.disconnect();
+        this.root.remove();
+    }
+    layout() {
+        const rotated = this.opt.isRotated?.() ?? false;
+        const sides = rotated ? ['right', 'bottom', 'left', 'top'] : ['top', 'right', 'bottom', 'left'];
+        this.root.style.padding = sides.map((k) => `env(safe-area-inset-${k})`).join(' ');
+        const cs = getComputedStyle(this.root);
+        const pt = parseFloat(cs.paddingTop) || 0;
+        this.pr = parseFloat(cs.paddingRight) || 0;
+        const w = this.root.offsetWidth, h = this.root.offsetHeight;
+        // Gọn: khoảng 19% cạnh ngắn, không nhỏ hơn 68px, không lớn hơn 108px.
+        this.size = Math.round(Math.max(68, Math.min(108, Math.min(w, h) * 0.19)));
+        this.margin = Math.round(Math.max(6, this.size * 0.09));
+        this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+        this.cv.width = this.cv.height = Math.round(this.size * this.dpr);
+        Object.assign(this.cv.style, {
+            width: `${this.size}px`, height: `${this.size}px`,
+            left: `${w - this.pr - this.margin - this.size}px`, top: `${pt + this.margin}px`,
+        });
+        this.paintTerrain();
+    }
+    /** Đổi toạ độ thế giới sang toạ độ trên bản đồ. */
+    project(p) {
+        const { world } = this.opt;
+        const inner = this.size - 12;
+        const k = inner / Math.max(world.width, world.height);
+        return {
+            x: 6 + (inner - world.width * k) / 2 + (p.x - world.x) * k,
+            y: 6 + (inner - world.height * k) / 2 + (p.y - world.y) * k,
+        };
+    }
+    /** Nền sân đá vẽ sẵn một lần, mỗi frame chỉ drawImage. */
+    paintTerrain() {
+        const cells = 48;
+        const t = this.terrain;
+        t.width = t.height = cells;
+        const g = t.getContext('2d');
+        g.fillStyle = M.grout;
+        g.fillRect(0, 0, cells, cells);
+        for (let y = 0; y < 8; y++) {
+            for (let x = 0; x < 8; x++) {
+                g.fillStyle = rnd(x * 13 + y * 7) > 0.5 ? M.floorA : M.floorB;
+                g.fillRect(x * 6, y * 6, 5, 5);
+            }
+        }
+        // Mảng rêu
+        for (let i = 0; i < 11; i++) {
+            const cx = rnd(i + 1) * cells, cy = rnd(i + 31) * cells;
+            for (let j = 0; j < 16; j++) {
+                g.fillStyle = j % 5 === 0 ? M.mossLight : M.moss;
+                g.globalAlpha = 0.75;
+                g.fillRect(Math.round(cx + (rnd(i * 50 + j) - 0.5) * 8), Math.round(cy + (rnd(i * 90 + j) - 0.5) * 6), 1, 1);
+            }
+        }
+        g.globalAlpha = 1;
+        // Hoa văn cổ giữa sân
+        for (let i = 0; i < 40; i++) {
+            const a = (i / 40) * TAU;
+            g.fillStyle = M.bronzeDark;
+            g.fillRect(Math.round(24 + Math.cos(a) * 9), Math.round(24 + Math.sin(a) * 9), 1, 1);
+        }
+        g.fillRect(23, 18, 2, 12);
+        g.fillRect(18, 23, 12, 2);
+    }
+    draw(dt) {
+        const g = this.g, S = this.size, st = this.state;
+        g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+        g.clearRect(0, 0, S, S);
+        g.imageSmoothingEnabled = false;
+        let boss = false;
+        if (st)
+            for (let i = 0; i < st.enemies.length; i++)
+                if (st.enemies[i].kind === 'boss') {
+                    boss = true;
+                    break;
+                }
+        if (boss && !this.hadBoss)
+            this.bossFlash = 1;
+        this.hadBoss = boss;
+        this.danger += ((boss ? 1 : 0) - this.danger) * (1 - Math.exp(-6 * dt));
+        this.bossFlash = Math.max(0, this.bossFlash - dt * 1.4);
+        g.save();
+        g.beginPath();
+        g.rect(4, 4, S - 8, S - 8);
+        g.clip();
+        g.drawImage(this.terrain, 4, 4, S - 8, S - 8);
+        // Đuốc bập bùng
+        this.opt.torches?.forEach((t, i) => {
+            const p = this.project(t);
+            const f = 0.7 + Math.sin(this.time * 9 + i * 2.1) * 0.2 + Math.sin(this.time * 23 + i) * 0.1;
+            g.fillStyle = M.bronze;
+            g.globalAlpha = 0.2 * f;
+            g.fillRect(p.x - 4, p.y - 4, 8, 8);
+            g.globalAlpha = f;
+            g.fillStyle = M.gold;
+            g.fillRect(p.x - 1, p.y - 1.5 - f, 2, 2 + f);
+            g.globalAlpha = 1;
+        });
+        if (st) {
+            const hearts = st.hearts;
+            if (hearts)
+                for (let i = 0; i < hearts.length; i++) {
+                    const p = this.project(hearts[i]);
+                    const r = 2.5 + Math.sin(this.time * 6 + i) * 0.8;
+                    g.fillStyle = M.ink;
+                    g.fillRect(p.x - r - 1, p.y - 2, r * 2 + 2, 4);
+                    g.fillRect(p.x - 2, p.y - r - 1, 4, r * 2 + 2);
+                    g.fillStyle = M.heart;
+                    g.fillRect(p.x - r, p.y - 1, r * 2, 2);
+                    g.fillRect(p.x - 1, p.y - r, 2, r * 2);
+                }
+            this.drawPlayer(g, st.player, dt);
+            // Quái vẽ sau người chơi nên không bao giờ bị tam giác che mất.
+            const dot = Math.max(2, S * 0.028);
+            for (let i = 0; i < st.enemies.length; i++) {
+                const e = st.enemies[i];
+                if (e.kind === 'boss')
+                    continue;
+                const p = this.project(e);
+                if (e.kind === 'elite') {
+                    g.save();
+                    g.translate(p.x, p.y);
+                    g.rotate(Math.PI / 4);
+                    g.fillStyle = M.ink;
+                    g.fillRect(-dot, -dot, dot * 2, dot * 2);
+                    g.fillStyle = M.elite;
+                    g.fillRect(-dot + 1, -dot + 1, dot * 2 - 2, dot * 2 - 2);
+                    g.restore();
+                }
+                else {
+                    g.fillStyle = M.enemy;
+                    g.fillRect(p.x - dot / 2, p.y - dot / 2, dot, dot);
+                }
+            }
+            for (let i = 0; i < st.enemies.length; i++) {
+                if (st.enemies[i].kind !== 'boss')
+                    continue;
+                const p = this.project(st.enemies[i]);
+                const wave = (this.time * 1.4) % 1;
+                g.strokeStyle = M.boss;
+                g.lineWidth = 1.5;
+                g.globalAlpha = 1 - wave;
+                g.beginPath();
+                g.arc(p.x, p.y, 4 + wave * S * 0.14, 0, TAU);
+                g.stroke();
+                g.globalAlpha = 1;
+                const u = Math.max(1.3, S * 0.017);
+                ['#...#', '#####', '#.#.#', '#####', '.#.#.'].forEach((row, y) => {
+                    for (let x = 0; x < 5; x++) {
+                        if (row[x] !== '#')
+                            continue;
+                        g.fillStyle = M.ink;
+                        g.fillRect(p.x + (x - 2.5) * u - 1, p.y + (y - 2.5) * u - 1, u + 2, u + 2);
+                    }
+                });
+                ['#...#', '#####', '#.#.#', '#####', '.#.#.'].forEach((row, y) => {
+                    for (let x = 0; x < 5; x++) {
+                        if (row[x] === '#') {
+                            g.fillStyle = y < 2 ? M.gold : M.boss;
+                            g.fillRect(p.x + (x - 2.5) * u, p.y + (y - 2.5) * u, u + 0.3, u + 0.3);
+                        }
+                    }
+                });
+            }
+        }
+        // Viền tối trong lòng bản đồ để chấm quái nổi hơn
+        g.strokeStyle = 'rgba(0,0,0,0.35)';
+        g.lineWidth = 6;
+        g.strokeRect(4, 4, S - 8, S - 8);
+        g.restore();
+        this.drawFrame(g);
+    }
+    drawPlayer(g, player, dt) {
+        const p = this.project(player);
+        if (player.dirX || player.dirY) {
+            const target = Math.atan2(player.dirY, player.dirX);
+            const diff = Math.atan2(Math.sin(target - this.angle), Math.cos(target - this.angle));
+            this.angle += diff * (1 - Math.exp(-18 * dt));
+        }
+        const wave = (this.time * 0.9) % 1;
+        g.strokeStyle = M.gold;
+        g.lineWidth = 1;
+        g.globalAlpha = (1 - wave) * 0.65;
+        g.beginPath();
+        g.arc(p.x, p.y, 3 + wave * this.size * 0.09, 0, TAU);
+        g.stroke();
+        g.globalAlpha = 1;
+        const r = Math.max(3.6, this.size * 0.047);
+        g.save();
+        g.translate(p.x, p.y);
+        g.rotate(this.angle);
+        g.beginPath();
+        g.moveTo(r * 1.15, 0);
+        g.lineTo(-r * 0.85, -r * 0.8);
+        g.lineTo(-r * 0.4, 0);
+        g.lineTo(-r * 0.85, r * 0.8);
+        g.closePath();
+        g.lineJoin = 'miter';
+        g.strokeStyle = M.ink;
+        g.lineWidth = 2.5;
+        g.stroke();
+        g.fillStyle = M.white;
+        g.fill();
+        g.fillStyle = M.bronze;
+        g.beginPath();
+        g.moveTo(r * 1.15, 0);
+        g.lineTo(-r * 0.85, r * 0.8);
+        g.lineTo(-r * 0.4, 0);
+        g.closePath();
+        g.fill();
+        g.restore();
+    }
+    drawFrame(g) {
+        const S = this.size, red = this.danger;
+        const pulse = (Math.sin(this.time * 7) + 1) / 2;
+        const box = (i, w, color) => {
+            g.strokeStyle = color;
+            g.lineWidth = w;
+            g.strokeRect(i, i, S - i * 2, S - i * 2);
+        };
+        box(1, 2, M.ink);
+        box(3, 2, M.bronzeDark);
+        box(4.5, 1, M.ink);
+        if (red > 0.01) {
+            g.globalAlpha = red * (0.45 + pulse * 0.55);
+            box(3, 2, M.boss);
+            g.globalAlpha = 1;
+        }
+        // Hai vệt sáng chạy quanh viền, có đuôi mờ dần
+        const side = S - 6, total = side * 4;
+        const speed = 0.2 + red * 0.35;
+        const at = (d) => {
+            d = ((d % total) + total) % total;
+            if (d < side)
+                return [3 + d, 3];
+            if (d < side * 2)
+                return [S - 3, 3 + d - side];
+            if (d < side * 3)
+                return [S - 3 - (d - side * 2), S - 3];
+            return [3, S - 3 - (d - side * 3)];
+        };
+        for (let c = 0; c < 2; c++) {
+            const head = this.time * speed * total + (c * total) / 2;
+            for (let i = 15; i >= 0; i--) {
+                const [x, y] = at(head - i * 2.2);
+                g.globalAlpha = 1 - i / 16;
+                g.fillStyle = i === 0 ? M.white : red > 0.5 ? M.boss : M.gold;
+                g.fillRect(x - 1.25, y - 1.25, 2.5, 2.5);
+            }
+        }
+        g.globalAlpha = 1;
+        // Đinh ngọc ở 4 góc
+        [[3.5, 3.5], [S - 3.5, 3.5], [S - 3.5, S - 3.5], [3.5, S - 3.5]].forEach(([x, y], i) => {
+            const glow = (Math.sin(this.time * 3 - i * 1.57) + 1) / 2;
+            g.save();
+            g.translate(x, y);
+            g.rotate(Math.PI / 4);
+            g.fillStyle = M.ink;
+            g.fillRect(-3.5, -3.5, 7, 7);
+            g.fillStyle = red > 0.5 ? M.boss : M.bronze;
+            g.fillRect(-2.3, -2.3, 4.6, 4.6);
+            g.globalAlpha = glow;
+            g.fillStyle = M.white;
+            g.fillRect(-1.2, -1.2, 2.4, 2.4);
+            g.restore();
+        });
+        if (this.bossFlash > 0) {
+            g.globalAlpha = this.bossFlash * 0.45;
+            g.fillStyle = M.boss;
+            g.fillRect(4, 4, S - 8, S - 8);
+            g.globalAlpha = 1;
+        }
+    }
+}
+
+return Minimap;
+})();
+const wrap = document.getElementById('wrap'), cv = document.getElementById('world'), g = cv.getContext('2d'), stat = document.getElementById('stat');
+let W = 0, H = 0;
+const isMobile = matchMedia('(pointer: coarse) and (hover: none)').matches;
+const isRotated = () => isMobile && innerHeight > innerWidth;
+const applyRotation = () => wrap.classList.toggle('rotated', isRotated());
+addEventListener('resize', applyRotation); applyRotation();
+const hero = { x: 0, y: 0, mx: 0, my: 0, fx: 1, fy: 0, energy: 1, cd: 0, dash: 0, sprint: false };
+const cam = { x: 0, y: 0 }, ghosts = [];
+const tile = document.createElement('canvas'); tile.width = tile.height = 128;
+{ const t = tile.getContext('2d'); t.fillStyle = '#0d0f0d'; t.fillRect(0,0,128,128);
+  for (let r = 0; r < 2; r++) for (let c = 0; c < 2; c++) { t.fillStyle = (r + c) % 2 ? '#181c18' : '#1c201b'; t.fillRect(c*64+2, r*64+2, 60, 60); }
+  for (let i = 0; i < 70; i++) { t.fillStyle = i % 5 ? '#242a22' : '#33422a'; t.fillRect((i*37)%124, (i*71)%124, 4, 4); } }
+const pattern = g.createPattern(tile, 'repeat');
+function resize() { W = wrap.clientWidth; H = wrap.clientHeight; const d = Math.min(devicePixelRatio || 1, 2); cv.width = W*d; cv.height = H*d; g.setTransform(d,0,0,d,0,0); }
+new ResizeObserver(resize).observe(wrap); resize();
+const COST = 0.25, CD = 0.8;
+function tryDash() { if (hero.cd > 0 || hero.energy < COST) return false; hero.energy -= COST; hero.cd = CD; hero.dash = 0.16; return true; }
+const stats = { hp: 175, maxHp: 175, xp: 0, xpNext: 22, level: 1 };
+const hud = new HudBars(wrap, { dashCost: COST, difficulty: 'TRUNG BÌNH', isRotated });
+const sync = () => hud.setState({ ...stats, energy: hero.energy });
+sync();
+document.getElementById('bHurt').onclick = () => { stats.hp = stats.hp <= 0 ? stats.maxHp : Math.max(0, stats.hp - 38); sync(); };
+document.getElementById('bHeal').onclick = () => { stats.hp = Math.min(stats.maxHp, stats.hp + 45); sync(); };
+document.getElementById('bXp').onclick = () => { stats.xp += 8; if (stats.xp >= stats.xpNext) { stats.xp -= stats.xpNext; stats.level++; stats.xpNext = Math.round(stats.xpNext * 1.35); } sync(); };
+const controls = new TouchControls(wrap, {
+  bottomReserve: () => hud.bottomReserve(),
+  onMove: (x, y) => { hero.mx = x; hero.my = y; if (x || y) { const d = Math.hypot(x, y); hero.fx = x/d; hero.fy = y/d; } },
+  onDash: tryDash,
+  onSprint: (on) => { hero.sprint = on; },
+  dashCost: COST,
+  isRotated,
+});
+const keys = new Set();
+addEventListener('keydown', e => { keys.add(e.code); if (e.code === 'Space' && !e.repeat) tryDash(); });
+addEventListener('keyup', e => keys.delete(e.code));
+const WORLD = { x: -1000, y: -1000, width: 2000, height: 2000 };
+const torches = [-640, 0, 640].flatMap(x => [-640, 0, 640].map(y => ({ x, y }))).filter(t => t.x || t.y);
+const enemies = Array.from({ length: 34 }, (_, i) => ({ kind: i % 11 === 0 ? 'elite' : 'normal', x: Math.cos(i * 2.4) * (280 + i * 19), y: Math.sin(i * 2.4) * (280 + i * 19), p: i * 1.7 }));
+const hearts = [{ x: -380, y: 300 }, { x: 520, y: -420 }];
+const map = new Minimap(wrap, { world: WORLD, torches, isRotated });
+document.getElementById('bBoss').onclick = () => { const i = enemies.findIndex(e => e.kind === 'boss'); if (i >= 0) enemies.splice(i, 1); else enemies.push({ kind: 'boss', x: 420, y: -300, p: 0 }); };
+let last = 0, frames = 0, acc = 0;
+function loop(now) {
+  const raw = last ? (now - last) / 1000 : 0, dt = Math.min(0.05, raw); last = now;
+  frames++; acc += raw;
+  if (acc >= 0.5) { stat.textContent = 'FPS ' + Math.round(frames / acc); frames = 0; acc = 0; }
+  let mx = hero.mx, my = hero.my;
+  const kx = (keys.has('KeyD')||keys.has('ArrowRight')) - (keys.has('KeyA')||keys.has('ArrowLeft'));
+  const ky = (keys.has('KeyS')||keys.has('ArrowDown')) - (keys.has('KeyW')||keys.has('ArrowUp'));
+  if (kx || ky) { const d = Math.hypot(kx, ky); mx = kx/d; my = ky/d; hero.fx = mx; hero.fy = my; }
+  const moving = mx || my, running = hero.sprint && moving && hero.energy > 0;
+  const speed = running ? 330 : 215;
+  hero.x += mx*speed*dt; hero.y += my*speed*dt;
+  if (hero.dash > 0) { hero.dash -= dt; hero.x += hero.fx*820*dt; hero.y += hero.fy*820*dt; ghosts.push({ x: hero.x, y: hero.y, life: 0.25 }); }
+  hero.energy = Math.max(0, Math.min(1, hero.energy + (running ? -0.24 : 0.18) * dt));
+  hero.cd = Math.max(0, hero.cd - dt);
+  hero.x = Math.max(-980, Math.min(980, hero.x)); hero.y = Math.max(-980, Math.min(980, hero.y));
+  for (const e of enemies) { const dx = hero.x - e.x, dy = hero.y - e.y, d = Math.hypot(dx, dy) || 1, v = e.kind === 'boss' ? 38 : 30;
+    const near = d > 170 ? 1 : -1; e.x += (dx/d*v*near + Math.cos(now/700 + e.p)*34) * dt; e.y += (dy/d*v*near + Math.sin(now/900 + e.p)*34) * dt;
+    e.x = Math.max(-970, Math.min(970, e.x)); e.y = Math.max(-970, Math.min(970, e.y)); }
+  map.setState({ player: { x: hero.x, y: hero.y, dirX: hero.fx, dirY: hero.fy }, enemies, hearts });
+  controls.setState(hero.energy, hero.cd / CD);
+  sync();
+  cam.x += (hero.x - cam.x) * (1 - Math.exp(-9*dt)); cam.y += (hero.y - cam.y) * (1 - Math.exp(-9*dt));
+  const ox = W/2 - cam.x, oy = H/2 - cam.y;
+  g.save(); g.translate(ox, oy); g.fillStyle = pattern; g.fillRect(-ox, -oy, W, H);
+  g.strokeStyle = '#595241'; g.lineWidth = 16; g.strokeRect(WORLD.x, WORLD.y, WORLD.width, WORLD.height);
+  for (const t of torches) { g.fillStyle = '#6e6a58'; g.fillRect(t.x-9, t.y-6, 18, 24); g.fillStyle = '#f2cf7e'; g.fillRect(t.x-5, t.y-18 + Math.sin(now/90 + t.x)*2, 10, 12); }
+  for (const q of hearts) { g.fillStyle = '#8ff59a'; g.fillRect(q.x-9, q.y-3, 18, 6); g.fillRect(q.x-3, q.y-9, 6, 18); }
+  for (const e of enemies) { const r = e.kind === 'boss' ? 30 : e.kind === 'elite' ? 17 : 11; g.fillStyle = '#080a08'; g.fillRect(e.x-r-2, e.y-r-2, r*2+4, r*2+4); g.fillStyle = e.kind === 'boss' ? '#ff2f55' : e.kind === 'elite' ? '#ff9d2e' : '#b93838'; g.fillRect(e.x-r, e.y-r, r*2, r*2); }
+  for (let i = ghosts.length - 1; i >= 0; i--) { const q = ghosts[i]; q.life -= dt; if (q.life <= 0) { ghosts.splice(i,1); continue; } g.globalAlpha = q.life*2; g.fillStyle = '#d99b38'; g.fillRect(q.x-12, q.y-16, 24, 32); }
+  g.globalAlpha = 1;
+  const bob = moving ? Math.round(Math.sin(now/(running ? 45 : 75))*2) : 0, x = Math.round(hero.x), y = Math.round(hero.y) + bob;
+  g.fillStyle = '#0008'; g.fillRect(x-14, Math.round(hero.y)+16, 28, 6);
+  g.fillStyle = '#080a08'; g.fillRect(x-14, y-18, 28, 36);
+  g.fillStyle = '#d99b38'; g.fillRect(x-11, y-15, 22, 30);
+  g.fillStyle = '#f2cf7e'; g.fillRect(x-11, y-15, 22, 10);
+  g.fillStyle = '#080a08'; g.fillRect(x + (hero.fx < 0 ? -9 : 1), y-11, 8, 4);
+  g.restore();
+  const v = g.createRadialGradient(W/2, H/2, 40, W/2, H/2, Math.max(W,H)*0.65);
+  v.addColorStop(0, 'rgba(242,207,126,0.07)'); v.addColorStop(1, 'rgba(0,0,0,0.65)'); g.fillStyle = v; g.fillRect(0,0,W,H);
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

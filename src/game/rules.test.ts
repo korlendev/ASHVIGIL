@@ -31,7 +31,8 @@ import {
   xpRequiredForLevel,
   MAP_CONFIGS,
 } from './rules';
-import { classifyDevice } from './viewport';
+import { classifyDevice, computeCameraZoom, computeResponsiveLayout } from './viewport';
+import { LOADING_SLIDES, MENU_SLIDES } from './sceneArt';
 import type { PassiveLevels, WeaponState } from './types';
 
 test('xp curve grows steeply at mid and high levels while keeping early levels crisp', () => {
@@ -339,5 +340,38 @@ test('darkened dungeon maps maintain deep nocturnal ambient contrast', () => {
   assert.ok(MAP_CONFIGS.caverns.ambientAlpha >= 0.8);
   assert.ok(MAP_CONFIGS.foundry.ambientAlpha >= 0.68);
   assert.ok(MAP_CONFIGS.tundra.ambientAlpha >= 0.7);
+});
+
+test('responsive layout fits top HUD without horizontal overlap and keeps mobile touch targets ergonomic', () => {
+  const mobileCases = [
+    [568, 320],
+    [667, 375],
+    [844, 390],
+    [932, 430],
+  ] as const;
+
+  for (const [vw, vh] of mobileCases) {
+    const m = computeResponsiveLayout(vw, vh, true);
+    assert.ok(m.uiScale >= 0.74 && m.uiScale <= 1.06, `${vw}x${vh} uiScale out of bounds`);
+    assert.ok(m.joystickSize >= 68 && m.joystickSize <= 96, `${vw}x${vh} joystickSize=${m.joystickSize}`);
+    assert.ok(m.dashBtnSize >= 64 && m.dashBtnSize <= 88, `${vw}x${vh} dashBtnSize=${m.dashBtnSize}`);
+    assert.ok(m.minimapSize >= 44 && m.minimapSize <= 74, `${vw}x${vh} minimapSize=${m.minimapSize}`);
+    const totalTop = m.hudLeftWidth + m.bossBarMaxWidth + m.minimapSize + Math.max(44, m.pauseBtnSize) + 70;
+    assert.ok(totalTop <= vw, `${vw}x${vh} top HUD widths (${totalTop}) exceed viewport ${vw}`);
+    assert.ok(m.cameraZoom >= 0.72 && m.cameraZoom <= 1.0);
+  }
+
+  assert.equal(computeCameraZoom(1920, 1080), 1);
+  assert.equal(computeCameraZoom(1024, 768), 1);
+  assert.ok(computeCameraZoom(568, 320) < 0.8);
+});
+
+test('menu backdrop slides provide 6 distinct themes separate from combat loading slides', () => {
+  assert.equal(MENU_SLIDES.length, 6);
+  const menuIds = new Set(MENU_SLIDES.map((s) => s.id));
+  assert.equal(menuIds.size, 6);
+  for (const ls of LOADING_SLIDES) {
+    assert.equal(menuIds.has(ls.id), false);
+  }
 });
 
