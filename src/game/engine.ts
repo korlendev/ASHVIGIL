@@ -59,6 +59,25 @@ import {
   getWhiteSprite,
   type SpriteName,
 } from './sprites';
+import {
+  HERO_SKILLS_CONFIG,
+  SKILL_CAST_ANIM_DURATION,
+  applyBloodMarkDamageAmplifier,
+  applyKillUltimateCdr,
+  attemptTriggerHeroSkill,
+  clampBossSkillDamage,
+  clampBossSlowFactor,
+  clampPlayerShieldAdd,
+  clampSkillHealAmount,
+  commitHeroSkillCast,
+  computeHeroSkillDamage,
+  createInitialHeroSkillState,
+  refundSkillCooldown,
+  stepHeroSkillCooldowns,
+  syncHeroSkillRanksForLevel,
+  toHeroSkillHudSnapshot,
+  type HeroSkillRuntimeState,
+} from './heroSkills';
 import type {
   BossVariant,
   DifficultyId,
@@ -66,6 +85,7 @@ import type {
   GameMode,
   GameState,
   HeroId,
+  HeroSkillSlot,
   HudSnapshot,
   LandmarkKind,
   MapId,
@@ -135,6 +155,19 @@ interface EnemyEntity {
   bossSkill?: BossSkillInstance;
   bossAttack?: 0 | 1;
   skillDamageMult?: number;
+  shockMarkTimer: number;
+  judgeMarkTimer: number;
+  rootMarkTimer: number;
+  bloodMarkTimer: number;
+  bloodMarkRank: number;
+  bloodMarkTickTimer: number;
+  bloodMarkHealBudget?: { remaining: number };
+  bloodMarkCastTracker?: Map<number, number>;
+  pullTimer: number;
+  pullTargetX: number;
+  pullTargetY: number;
+  skillSlowTimer: number;
+  skillSlowFactor: number;
 }
 
 interface ArenaLandmark {
@@ -223,6 +256,7 @@ interface DamageTextSlot {
   color: string;
   life: number;
   maxLife: number;
+  big?: boolean;
 }
 
 interface LightningArcSlot {
@@ -291,6 +325,7 @@ interface LightSource {
 export interface LiveFrameTelemetry {
   hp: number;
   maxHp: number;
+  shield: number;
   energy: number;
   dashCooldownLeft: number;
   xp: number;
@@ -375,6 +410,11 @@ export class PixelSwarmEngine {
   private attackAngle = 0;
   private hp = 100;
   private maxHp = 100;
+  private playerShield = 0;
+  private playerShieldTimer = 0;
+  private playerDmgReduceTimer = 0;
+  private playerDmgReduceFactor = 0;
+  private skillDamageDealt = 0;
   private invulnTimer = 0;
   private playerFlashTimer = 0;
   private squashX = 1;
@@ -397,6 +437,169 @@ export class PixelSwarmEngine {
   private fangKillCounter = 0;
   private playerSlowTimer = 0;
   private playerSlowFactor = 1;
+  private heroSkillState: HeroSkillRuntimeState = createInitialHeroSkillState('ranger', 1);
+  private skillCastAnimTimer = 0;
+  private skillSlashArcs: Array<{
+    x: number;
+    y: number;
+    angle: number;
+    coneRad: number;
+    range: number;
+    life: number;
+    maxLife: number;
+    color: string;
+    rimColor: string;
+  }> = [];
+  private thunderStepAfterimages: Array<{
+    x: number;
+    y: number;
+    dir: number;
+    life: number;
+    maxLife: number;
+  }> = [];
+  private stormfallQueue: {
+    remaining: number;
+    timer: number;
+    interval: number;
+    radius: number;
+    baseDmg: number;
+    castTracker: Map<number, number>;
+    strikes: Array<{
+      x: number;
+      y: number;
+      radius: number;
+      delay: number;
+      maxDelay: number;
+      boltLife: number;
+      struck: boolean;
+      castTracker: Map<number, number>;
+      baseDmg: number;
+    }>;
+  } | null = null;
+  private consecratedZones: Array<{
+    x: number;
+    y: number;
+    radius: number;
+    life: number;
+    maxLife: number;
+    tickTimer: number;
+    tickInterval: number;
+    baseDmg: number;
+    dr: number;
+    healPerTick: number;
+    healedSoFar: number;
+    castTracker: Map<number, number>;
+    comboMarkedIds: Set<number>;
+  }> = [];
+  private bastionWaveQueues: Array<{
+    x: number;
+    y: number;
+    remaining: number;
+    timer: number;
+    radius: number;
+    baseDmg: number;
+    knockback: number;
+    bossSlowRatio: number;
+    bossSlowDuration: number;
+    castTracker: Map<number, number>;
+  }> = [];
+  private skillArrows: Array<{
+    x: number;
+    y: number;
+    vx: number;
+    vy: number;
+    radius: number;
+    damage: number;
+    pierce: number;
+    life: number;
+    isSecondarySpike: boolean;
+    castTracker: Map<number, number>;
+    hitIds: Set<number>;
+  }> = [];
+  private rootTraps: Array<{
+    x: number;
+    y: number;
+    radius: number;
+    life: number;
+    maxLife: number;
+    tickTimer: number;
+    tickInterval: number;
+    baseDmg: number;
+    castTracker: Map<number, number>;
+  }> = [];
+  private wildHuntQueue: {
+    wavesRemaining: number;
+    timer: number;
+    interval: number;
+    radius: number;
+    baseDmg: number;
+    targets: Array<{ enemyId: number; lastX: number; lastY: number }>;
+    drops: Array<{
+      x: number;
+      y: number;
+      radius: number;
+      delay: number;
+      maxDelay: number;
+      flashLife: number;
+      struck: boolean;
+      castTracker: Map<number, number>;
+      baseDmg: number;
+    }>;
+    castTracker: Map<number, number>;
+  } | null = null;
+  private magmaArmorAura: {
+    life: number;
+    maxLife: number;
+    tickTimer: number;
+    tickInterval: number;
+    radius: number;
+    baseDmg: number;
+    castTracker: Map<number, number>;
+  } | null = null;
+  private hellfireQueue: {
+    waveIndex: number;
+    phase: 'telegraph' | 'erupt_wait';
+    timer: number;
+    baseDmg: number;
+    castTracker: Map<number, number>;
+    telegraphRadius: number | null;
+    telegraphTimer: number;
+    telegraphMax: number;
+    rings: Array<{
+      x: number;
+      y: number;
+      radius: number;
+      maxRadius: number;
+      life: number;
+      maxLife: number;
+    }>;
+  } | null = null;
+  private soulRendPending: Array<{
+    delay: number;
+    x: number;
+    y: number;
+    aimAngle: number;
+    radius: number;
+    baseDmg: number;
+    castTracker: Map<number, number>;
+  }> = [];
+  private reaperUltQueue: {
+    sweepsRemaining: number;
+    timer: number;
+    interval: number;
+    baseDmg: number;
+    sweepIndex: number;
+    healedSoFar: number;
+    castTracker: Map<number, number>;
+    activeSweeps: Array<{
+      x1: number;
+      y1: number;
+      x2: number;
+      y2: number;
+      life: number;
+      maxLife: number;
+    }>;
+  } | null = null;
 
   // Progression
   private level = 1;
@@ -484,6 +687,7 @@ export class PixelSwarmEngine {
   private liveTelemetry: LiveFrameTelemetry = {
     hp: 100,
     maxHp: 100,
+    shield: 0,
     energy: 1,
     dashCooldownLeft: 0,
     xp: 0,
@@ -1208,6 +1412,20 @@ export class PixelSwarmEngine {
     return canTriggerDash(this.stamina, this.dashCooldownTimer, this.dashTimer);
   }
 
+  public triggerHeroSkill(slot: HeroSkillSlot): 'cast' | 'buffered' | 'denied' | 'locked' {
+    if (this.state !== 'playing') return 'locked';
+    retroAudio.unlock();
+    const res = attemptTriggerHeroSkill(this.heroSkillState, slot);
+    if (res === 'cast') {
+      this.executeHeroSkill(slot);
+      commitHeroSkillCast(this.heroSkillState, slot);
+      this.emitHudSnapshot();
+    } else if (res === 'buffered' || res === 'denied') {
+      this.emitHudSnapshot();
+    }
+    return res;
+  }
+
   public setHero(heroId: HeroId): void {
     this.heroId = heroId;
   }
@@ -1285,6 +1503,25 @@ export class PixelSwarmEngine {
     this.attackAngle = 0;
     this.maxHp = computeHeroMaxHp(this.heroId, this.metaUpgrades);
     this.hp = this.maxHp;
+    this.playerShield = 0;
+    this.playerShieldTimer = 0;
+    this.playerDmgReduceTimer = 0;
+    this.playerDmgReduceFactor = 0;
+    this.skillDamageDealt = 0;
+    this.heroSkillState = createInitialHeroSkillState(this.heroId, 1);
+    this.skillCastAnimTimer = 0;
+    this.skillSlashArcs = [];
+    this.thunderStepAfterimages = [];
+    this.stormfallQueue = null;
+    this.consecratedZones = [];
+    this.bastionWaveQueues = [];
+    this.skillArrows = [];
+    this.rootTraps = [];
+    this.wildHuntQueue = null;
+    this.magmaArmorAura = null;
+    this.hellfireQueue = null;
+    this.soulRendPending = [];
+    this.reaperUltQueue = null;
     this.invulnTimer = 0.5;
     this.playerFlashTimer = 0;
     this.squashX = 1;
@@ -1433,6 +1670,20 @@ export class PixelSwarmEngine {
     this.novaRings = [];
     this.bossBar = null;
     this.bossBarEntityId = null;
+    this.skillSlashArcs = [];
+    this.thunderStepAfterimages = [];
+    this.stormfallQueue = null;
+    this.consecratedZones = [];
+    this.bastionWaveQueues = [];
+    this.skillArrows = [];
+    this.rootTraps = [];
+    this.wildHuntQueue = null;
+    this.magmaArmorAura = null;
+    this.hellfireQueue = null;
+    this.soulRendPending = [];
+    this.reaperUltQueue = null;
+    this.playerDmgReduceTimer = 0;
+    this.playerDmgReduceFactor = 0;
 
     this.elapsedSeconds = 0;
     this.miniBoss1Spawned = false;
@@ -1664,6 +1915,33 @@ export class PixelSwarmEngine {
     }
     this.dashCooldownTimer = Math.max(0, this.dashCooldownTimer - dt);
     this.dashBufferTimer = Math.max(0, this.dashBufferTimer - dt);
+    if (this.playerShield > 0 && this.playerShieldTimer > 0) {
+      this.playerShieldTimer -= dt;
+      if (this.playerShieldTimer <= 0) {
+        this.playerShield = 0;
+        this.playerShieldTimer = 0;
+      }
+    }
+    if (this.playerDmgReduceTimer > 0) {
+      this.playerDmgReduceTimer = Math.max(0, this.playerDmgReduceTimer - dt);
+      if (this.playerDmgReduceTimer <= 0) {
+        this.playerDmgReduceFactor = 0;
+      }
+    }
+    this.skillCastAnimTimer = Math.max(0, this.skillCastAnimTimer - dt);
+
+    const skillStep = stepHeroSkillCooldowns(this.heroSkillState, dt, false);
+    if (skillStep.readySlots.length > 0 && skillStep.bufferedCasts.length === 0) {
+      retroAudio.playSkillReady();
+    }
+    for (const bufferedSlot of skillStep.bufferedCasts) {
+      this.executeHeroSkill(bufferedSlot);
+      commitHeroSkillCast(this.heroSkillState, bufferedSlot);
+    }
+    if (skillStep.readySlots.length > 0 || skillStep.bufferedCasts.length > 0) {
+      this.emitHudSnapshot();
+    }
+
     this.gemComboTimer = Math.max(0, this.gemComboTimer - dt);
     if (this.gemComboTimer <= 0) this.gemCombo = 0;
     this.killStreakTimer = Math.max(0, this.killStreakTimer - dt);
@@ -1690,6 +1968,7 @@ export class PixelSwarmEngine {
     this.updateSpawning(dt);
     this.rebuildSpatialGrid();
     this.updateWeapons(dt);
+    this.updateHeroSkillEffects(dt);
     this.updateProjectiles(dt);
     this.updateMines(dt);
     this.updateFlailSwings(dt);
@@ -2427,6 +2706,17 @@ export class PixelSwarmEngine {
       bossSkill: bossKey ? createBossSkill(bossKey) : undefined,
       bossAttack: 0,
       skillDamageMult,
+      shockMarkTimer: 0,
+      judgeMarkTimer: 0,
+      rootMarkTimer: 0,
+      bloodMarkTimer: 0,
+      bloodMarkRank: 0,
+      bloodMarkTickTimer: 0,
+      pullTimer: 0,
+      pullTargetX: x,
+      pullTargetY: y,
+      skillSlowTimer: 0,
+      skillSlowFactor: 1,
     });
   }
 
@@ -3012,6 +3302,48 @@ export class PixelSwarmEngine {
       }
 
       e.frostTimer = Math.max(0, e.frostTimer - dt);
+      e.shockMarkTimer = Math.max(0, e.shockMarkTimer - dt);
+      e.judgeMarkTimer = Math.max(0, e.judgeMarkTimer - dt);
+      e.rootMarkTimer = Math.max(0, e.rootMarkTimer - dt);
+      if (e.bloodMarkTimer > 0) {
+        e.bloodMarkTimer = Math.max(0, e.bloodMarkTimer - dt);
+        e.bloodMarkTickTimer -= dt;
+        if (e.bloodMarkTickTimer <= 0 && e.bloodMarkTimer > 0) {
+          const reaperCfg = HERO_SKILLS_CONFIG.reaper.skill1;
+          e.bloodMarkTickTimer = reaperCfg.tickInterval;
+          const rIdx = Math.max(0, Math.min(reaperCfg.baseDamagePerTick.length - 1, (e.bloodMarkRank || 1) - 1));
+          const dotDmg = computeHeroSkillDamage(
+            reaperCfg.baseDamagePerTick[rIdx],
+            HEROES[this.heroId].damageMult,
+            this.passives,
+            this.metaUpgrades,
+            this.getCurrentSkillWaveMult()
+          );
+          this.damageEnemy(e, dotDmg, this.px, this.py, 0, undefined, undefined, {
+            slot: 'skill1',
+            castTracker: e.bloodMarkCastTracker,
+            isSkill: true,
+          });
+          if (e.koTimer > 0) continue;
+        }
+        if (e.bloodMarkTimer <= 0) {
+          e.bloodMarkRank = 0;
+          e.bloodMarkHealBudget = undefined;
+          e.bloodMarkCastTracker = undefined;
+        }
+      }
+      if (e.pullTimer > 0 && !isBossKind(e.kind)) {
+        const pullLerp = Math.min(1, dt / Math.max(0.02, e.pullTimer));
+        e.x += (e.pullTargetX - e.x) * pullLerp;
+        e.y += (e.pullTargetY - e.y) * pullLerp;
+        e.pullTimer = Math.max(0, e.pullTimer - dt);
+      }
+      if (e.skillSlowTimer > 0) {
+        e.skillSlowTimer = Math.max(0, e.skillSlowTimer - dt);
+        if (e.skillSlowTimer <= 0) {
+          e.skillSlowFactor = 1;
+        }
+      }
       if (e.burnTimer > 0) {
         e.burnTimer -= dt;
         e.burnTickTimer -= dt;
@@ -3022,7 +3354,10 @@ export class PixelSwarmEngine {
         }
       }
 
-      const slowFactor = e.frostTimer > 0 ? 0.58 : 1;
+      const bossUnitSlowCap = isBossKind(e.kind) ? 0.75 : 0.4;
+      const skillSlow =
+        e.skillSlowTimer > 0 ? Math.max(bossUnitSlowCap, Math.min(1, e.skillSlowFactor)) : 1;
+      const slowFactor = (e.frostTimer > 0 ? 0.58 : 1) * skillSlow;
       const dx = this.px - e.x;
       const dy = this.py - e.y;
       const dist = Math.hypot(dx, dy) || 1;
@@ -3275,18 +3610,41 @@ export class PixelSwarmEngine {
     sourceY: number,
     knockbackForce: number,
     sourceWeaponId?: WeaponId,
-    projectileKind?: ProjectileEntity['kind']
+    projectileKind?: ProjectileEntity['kind'],
+    skillOpts?: {
+      slot: HeroSkillSlot;
+      castTracker?: Map<number, number>;
+      isSkill?: boolean;
+    }
   ): void {
     const critChance =
       HEROES[this.heroId].critChance +
       this.passives.eye * 0.06 +
       this.metaUpgrades.crown * 0.03;
-    const isCrit = Boolean(sourceWeaponId) && Math.random() < critChance;
-    let finalAmount = isCrit ? Math.round(amount * 1.6) : amount;
+    const isCrit =
+      (Boolean(sourceWeaponId) || Boolean(skillOpts?.isSkill)) && Math.random() < critChance;
+    let finalAmount = isCrit ? Math.round(amount * 1.6) : Math.round(amount);
 
-    const isSynergy = sourceWeaponId === 'arc' && enemy.burnTimer > 0;
+    const isSynergy = !skillOpts?.isSkill && sourceWeaponId === 'arc' && enemy.burnTimer > 0;
     if (isSynergy) {
       finalAmount = Math.round(finalAmount * 1.35);
+    }
+
+    if (enemy.bloodMarkTimer > 0 && enemy.bloodMarkRank > 0) {
+      finalAmount = applyBloodMarkDamageAmplifier(finalAmount, true, enemy.bloodMarkRank);
+    }
+
+    if (skillOpts?.castTracker && isBossKind(enemy.kind)) {
+      finalAmount = clampBossSkillDamage(
+        enemy.id,
+        enemy.maxHp,
+        skillOpts.slot,
+        finalAmount,
+        skillOpts.castTracker
+      );
+      if (finalAmount <= 0) {
+        return;
+      }
     }
 
     const pan = this.getAudioPan(enemy.x);
@@ -3333,9 +3691,12 @@ export class PixelSwarmEngine {
     enemy.hp -= remaining;
     enemy.hitFlashTimer = 0.08;
 
-    if (sourceWeaponId) {
+    const totalDealt = Math.round(actualDamage + (finalAmount - remaining));
+    if (skillOpts?.isSkill) {
+      this.skillDamageDealt += totalDealt;
+    } else if (sourceWeaponId) {
       const w = this.weapons.find((item) => item.id === sourceWeaponId);
-      if (w) w.damageDealt += Math.round(actualDamage + (finalAmount - remaining));
+      if (w) w.damageDealt += totalDealt;
     }
 
     if (knockbackForce > 0) {
@@ -3343,12 +3704,16 @@ export class PixelSwarmEngine {
       const dy = enemy.y - sourceY;
       const len = Math.hypot(dx, dy) || 1;
       const kbResistance = isBossKind(enemy.kind)
-        ? 0.08
+        ? skillOpts?.isSkill
+          ? 0
+          : 0.08
         : enemy.kind === 'golem' || enemy.kind === 'shieldman'
           ? 0.28
           : 1;
-      enemy.knockVx += (dx / len) * knockbackForce * kbResistance;
-      enemy.knockVy += (dy / len) * knockbackForce * kbResistance;
+      if (kbResistance > 0) {
+        enemy.knockVx += (dx / len) * knockbackForce * kbResistance;
+        enemy.knockVy += (dy / len) * knockbackForce * kbResistance;
+      }
     }
 
     if (blockedFrontal) {
@@ -3359,7 +3724,7 @@ export class PixelSwarmEngine {
         enemy.x,
         enemy.y - enemy.radius - 4,
         isCrit ? `${Math.round(finalAmount)}!` : `${Math.round(finalAmount)}`,
-        isCrit ? '#ff8b4a' : '#f5dfa0'
+        isCrit ? '#ff8b4a' : skillOpts?.isSkill ? '#93c5fd' : '#f5dfa0'
       );
     }
 
@@ -3390,6 +3755,28 @@ export class PixelSwarmEngine {
       this.kills += 1;
       this.killStreak += 1;
       this.killStreakTimer = 3.8;
+
+      const isEliteKill =
+        enemy.isElite || enemy.kind === 'golem' || enemy.kind === 'shieldman' || bossUnit;
+      const cdrRes = applyKillUltimateCdr(this.heroSkillState, isEliteKill);
+      if (cdrRes.becameReady) {
+        retroAudio.playSkillReady();
+      }
+
+      if (enemy.bloodMarkTimer > 0 && this.hp > 0) {
+        const reqHeal = Math.round(this.maxHp * HERO_SKILLS_CONFIG.reaper.skill1.killHealRatio);
+        const allowedHeal = enemy.bloodMarkHealBudget
+          ? Math.min(reqHeal, enemy.bloodMarkHealBudget.remaining)
+          : clampSkillHealAmount(this.maxHp, reqHeal);
+        if (enemy.bloodMarkHealBudget && allowedHeal > 0) {
+          enemy.bloodMarkHealBudget.remaining = Math.max(0, enemy.bloodMarkHealBudget.remaining - allowedHeal);
+        }
+        const actualHeal = Math.min(allowedHeal, Math.max(0, this.maxHp - this.hp));
+        if (actualHeal > 0) {
+          this.hp += actualHeal;
+          this.spawnDamageText(this.px, this.py - 20, `+${actualHeal}`, '#8fe08a');
+        }
+      }
 
       if (this.metaUpgrades.fang > 0) {
         this.fangKillCounter += 1;
@@ -3630,7 +4017,40 @@ export class PixelSwarmEngine {
   private damagePlayer(amount: number): void {
     if (this.invulnTimer > 0 || this.defeatBeatTimer > 0) return;
     const flatReduce = this.passives.ward * 3 + this.metaUpgrades.shield;
-    const mitigated = Math.max(2, amount - flatReduce);
+    const dr = this.playerDmgReduceTimer > 0 ? this.playerDmgReduceFactor : 0;
+    let mitigated = Math.max(2, Math.round(amount * (1 - dr)) - flatReduce);
+
+    let absorbed = 0;
+    if (this.playerShield > 0 && mitigated > 0) {
+      absorbed = Math.min(this.playerShield, mitigated);
+      this.playerShield -= absorbed;
+      mitigated -= absorbed;
+      for (let i = 0; i < 6; i++) {
+        this.spawnParticle(
+          this.px,
+          this.py,
+          (Math.random() - 0.5) * 160,
+          (Math.random() - 0.5) * 160,
+          3,
+          0.25,
+          '#7dd3fc'
+        );
+      }
+      if (this.playerShield <= 0) {
+        this.playerShield = 0;
+        this.playerShieldTimer = 0;
+        retroAudio.playShieldBreak(0);
+      }
+    }
+
+    if (mitigated <= 0) {
+      this.invulnTimer = 0.55;
+      retroAudio.playShieldBlock(0);
+      this.spawnDamageText(this.px, this.py - 20, `-${absorbed}`, '#7dd3fc');
+      this.emitHudSnapshot();
+      return;
+    }
+
     this.hp = Math.max(0, this.hp - mitigated);
     this.invulnTimer = 0.72;
     this.playerFlashTimer = 0.14;
@@ -3732,6 +4152,14 @@ export class PixelSwarmEngine {
             this.xp -= this.xpToNext;
             this.level += 1;
             this.xpToNext = xpRequiredForLevel(this.level);
+            const unlockBanner = syncHeroSkillRanksForLevel(this.heroSkillState, this.level);
+            if (unlockBanner) {
+              retroAudio.playSkillUnlock();
+              for (let p = 0; p < 10; p++) {
+                const a = (p / 10) * Math.PI * 2;
+                this.spawnParticle(this.px, this.py, Math.cos(a) * 140, Math.sin(a) * 140, 4, 0.36, '#f2cf7e');
+              }
+            }
             const options = generateUpgradeDraft(this.weapons, this.passives);
             retroAudio.playLevelUp();
             this.clearInputs();
@@ -3794,6 +4222,7 @@ export class PixelSwarmEngine {
         damageDealt: Math.round(w.damageDealt),
         color: w.evolved ? '#f2cf7e' : WEAPON_COLORS[w.id],
       })),
+      skillDamageDealt: Math.round(this.skillDamageDealt),
       bossHpRemainingRatio: boss ? Math.max(0, boss.hp / boss.maxHp) : 0,
     };
 
@@ -3851,9 +4280,11 @@ export class PixelSwarmEngine {
     this.callbacks.onHudUpdate({
       hp: Math.round(this.hp),
       maxHp: Math.round(this.maxHp),
+      playerShield: Math.round(this.playerShield),
       xp: Math.round(this.xp),
       xpToNext: Math.round(this.xpToNext),
       level: this.level,
+      heroId: this.heroId,
       elapsedSeconds: Math.round(this.elapsedSeconds),
       targetDurationSeconds: RUN_TARGET_SECONDS,
       kills: this.kills,
@@ -3899,6 +4330,7 @@ export class PixelSwarmEngine {
         enemies: enemyBlips,
         hearts: heartBlips,
       },
+      heroSkills: toHeroSkillHudSnapshot(this.heroSkillState),
     });
   }
 
@@ -3964,6 +4396,7 @@ export class PixelSwarmEngine {
     const t = this.liveTelemetry;
     t.hp = Math.max(0, this.hp);
     t.maxHp = Math.max(1, this.maxHp);
+    t.shield = Math.max(0, this.playerShield);
     t.energy = Math.max(0, Math.min(1, this.stamina / maxStam));
     t.dashCooldownLeft =
       this.dashCooldownTimer > 0
@@ -4005,17 +4438,18 @@ export class PixelSwarmEngine {
     slot.color = color;
   }
 
-  private spawnDamageText(x: number, y: number, text: string, color: string): void {
+  private spawnDamageText(x: number, y: number, text: string, color: string, big = false): void {
     const slot = this.damageTexts[this.damageTextCursor];
     this.damageTextCursor = (this.damageTextCursor + 1) % MAX_DAMAGE_TEXTS;
     slot.active = true;
     slot.x = x + (Math.random() - 0.5) * 14;
     slot.y = y;
-    slot.vy = -42;
+    slot.vy = big ? -52 : -42;
     slot.text = text;
     slot.color = color;
-    slot.life = 0.55;
-    slot.maxLife = 0.55;
+    slot.life = big ? 0.85 : 0.55;
+    slot.maxLife = big ? 0.85 : 0.55;
+    slot.big = big;
   }
 
   private spawnLightningArc(
@@ -4435,16 +4869,24 @@ export class PixelSwarmEngine {
 
     this.renderArenaFloor(ctx);
     this.renderRampartsAndTraps(ctx);
+    this.renderConsecratedZones(ctx, nowSec);
+    this.renderRootTraps(ctx, nowSec);
+    this.renderMagmaArmor(ctx, nowSec);
     this.renderMines(ctx, nowSec);
     this.renderNovaRings(ctx);
     this.renderTelegraphs(ctx);
+    this.renderStormfallGround(ctx);
+    this.renderWildHuntGround(ctx);
+    this.renderHellfireTelegraph(ctx);
     for (const e of this.enemies) {
       if (e.koTimer === 0 && isBossKind(e.kind)) {
         e.bossSkill?.drawGround(ctx, 0, 0);
       }
     }
     this.renderDashGhosts(ctx);
+    this.renderThunderStepAfterimages(ctx);
     this.renderDepthSortedWorld(ctx);
+    this.renderEnemySkillMarks(ctx, nowSec);
     for (const e of this.enemies) {
       if (e.koTimer === 0 && isBossKind(e.kind)) {
         e.bossSkill?.drawTop(ctx, 0, 0);
@@ -4452,6 +4894,12 @@ export class PixelSwarmEngine {
     }
     this.renderOrbitingWeapons(ctx, nowSec);
     this.renderFlailSwings(ctx);
+    this.renderSkillSlashArcs(ctx);
+    this.renderHellfireRings(ctx);
+    this.renderReaperSweeps(ctx);
+    this.renderStormfallBolts(ctx);
+    this.renderWildHuntDrops(ctx);
+    this.renderSkillArrows(ctx);
     this.renderProjectiles(ctx);
     this.renderLightningArcs(ctx);
     this.renderParticles(ctx);
@@ -5226,17 +5674,29 @@ export class PixelSwarmEngine {
 
     ctx.strokeStyle = isDashing
       ? '#fde047'
-      : this.playerSlowTimer > 0
+      : this.playerShield > 0
         ? '#7dd3fc'
-        : this.isSprinting
-          ? '#ffcb57'
-          : this.sprintExhausted
-            ? 'rgba(239, 68, 68, 0.72)'
-            : 'rgba(242, 207, 126, 0.85)';
-    ctx.lineWidth = this.isSprinting || isDashing || this.playerSlowTimer > 0 ? 2.5 : 2;
+        : this.playerSlowTimer > 0
+          ? '#7dd3fc'
+          : this.isSprinting
+            ? '#ffcb57'
+            : this.sprintExhausted
+              ? 'rgba(239, 68, 68, 0.72)'
+              : 'rgba(242, 207, 126, 0.85)';
+    ctx.lineWidth = this.playerShield > 0 || this.isSprinting || isDashing || this.playerSlowTimer > 0 ? 2.5 : 2;
     ctx.beginPath();
     ctx.ellipse(0, 17, 17, 6.5, 0, 0, Math.PI * 2);
     ctx.stroke();
+
+    if (this.playerShield > 0) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(125, 211, 252, 0.78)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, 21 + Math.sin(this.idleClock * 6) * 1.2, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
 
     // Articulated lean on sprint / dash
     const bodyLean = isDashing
@@ -5545,17 +6005,1989 @@ export class PixelSwarmEngine {
   private renderDamageTexts(ctx: CanvasRenderingContext2D): void {
     const halfW = this.viewW * 0.5 + 60;
     const halfH = this.viewH * 0.5 + 60;
-    ctx.font = '700 13px "JetBrains Mono", monospace';
     ctx.textAlign = 'center';
     for (const t of this.damageTexts) {
       if (!t.active) continue;
       if (Math.abs(t.x - this.camX) > halfW || Math.abs(t.y - this.camY) > halfH) continue;
       ctx.globalAlpha = Math.max(0, t.life / t.maxLife);
+      ctx.font = t.big
+        ? '700 17px "Chakra Petch", "JetBrains Mono", sans-serif'
+        : '700 13px "JetBrains Mono", monospace';
       ctx.fillStyle = '#0c0d0b';
       ctx.fillText(t.text, Math.round(t.x) + 1, Math.round(t.y) + 1);
+      if (t.big) {
+        ctx.fillText(t.text, Math.round(t.x) - 1, Math.round(t.y) - 1);
+      }
       ctx.fillStyle = t.color;
       ctx.fillText(t.text, Math.round(t.x), Math.round(t.y));
     }
     ctx.globalAlpha = 1;
+  }
+
+  private getCurrentSkillWaveMult(): number {
+    return computeWaveDifficulty(this.elapsedSeconds, this.mapId, this.campaignStage, this.difficulty).hpMultiplier;
+  }
+
+  private findPrioritySkillTarget(maxRange: number): EnemyEntity | null {
+    let best: EnemyEntity | null = null;
+    let bestTier = -1;
+    let bestDist2 = Infinity;
+    const rangeSq = maxRange * maxRange;
+    const bossRangeSq = (maxRange * 1.35) * (maxRange * 1.35);
+
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i];
+      if (e.koTimer > 0) continue;
+      const dx = e.x - this.px;
+      const dy = e.y - this.py;
+      const d2 = dx * dx + dy * dy;
+      const isBoss = isBossKind(e.kind);
+      if (d2 > (isBoss ? bossRangeSq : rangeSq)) continue;
+      const tier = isBoss ? 2 : (e.isElite || e.kind === 'golem' || e.kind === 'shieldman') ? 1 : 0;
+      if (tier > bestTier || (tier === bestTier && d2 < bestDist2)) {
+        bestTier = tier;
+        bestDist2 = d2;
+        best = e;
+      }
+    }
+    return best;
+  }
+
+  private getSkillMoveInput(): { dx: number; dy: number; active: boolean } {
+    let ix = this.touchMoveX;
+    let iy = this.touchMoveY;
+    if (this.keysHeld.has('KeyA') || this.keysHeld.has('ArrowLeft')) ix -= 1;
+    if (this.keysHeld.has('KeyD') || this.keysHeld.has('ArrowRight')) ix += 1;
+    if (this.keysHeld.has('KeyW') || this.keysHeld.has('ArrowUp')) iy -= 1;
+    if (this.keysHeld.has('KeyS') || this.keysHeld.has('ArrowDown')) iy += 1;
+    if (Math.hypot(ix, iy) < 0.05 && this.pointerActive) {
+      const worldPt = this.screenToWorld(this.pointerClientX, this.pointerClientY);
+      const dx = worldPt.x - this.px;
+      const dy = worldPt.y - this.py;
+      const len = Math.hypot(dx, dy);
+      if (len > 14) {
+        ix = dx / len;
+        iy = dy / len;
+      }
+    }
+    const len = Math.hypot(ix, iy);
+    if (len > 0.05) {
+      return { dx: ix / len, dy: iy / len, active: true };
+    }
+    return { dx: this.facingX, dy: this.facingY, active: false };
+  }
+
+  private isAngleInCone(targetX: number, targetY: number, aimAngle: number, halfConeRad: number): boolean {
+    const dx = targetX - this.px;
+    const dy = targetY - this.py;
+    if (dx * dx + dy * dy <= 34 * 34) return true;
+    let diff = Math.atan2(dy, dx) - aimAngle;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    return Math.abs(diff) <= halfConeRad + 0.12;
+  }
+
+  private pickStormfallTarget(): { x: number; y: number } {
+    const boss = this.enemies.find((e) => e.koTimer === 0 && isBossKind(e.kind));
+    if (boss && Math.hypot(boss.x - this.px, boss.y - this.py) < 520 && Math.random() < 0.48) {
+      return {
+        x: boss.x + (Math.random() - 0.5) * 34,
+        y: boss.y + (Math.random() - 0.5) * 34,
+      };
+    }
+
+    let bestAnchor: EnemyEntity | null = null;
+    let bestNeighbors = -1;
+    const maxSample = Math.min(48, this.enemies.length);
+    for (let i = 0; i < maxSample; i++) {
+      const cand = this.enemies[i];
+      if (cand.koTimer > 0) continue;
+      if (Math.abs(cand.x - this.px) > this.viewW * 0.48 || Math.abs(cand.y - this.py) > this.viewH * 0.48) {
+        continue;
+      }
+      let neighbors = 0;
+      this.forEachEnemyNear(cand.x, cand.y, 90, () => {
+        neighbors++;
+      });
+      if (neighbors > bestNeighbors) {
+        bestNeighbors = neighbors;
+        bestAnchor = cand;
+      }
+    }
+
+    if (bestAnchor) {
+      return {
+        x: bestAnchor.x + (Math.random() - 0.5) * 44,
+        y: bestAnchor.y + (Math.random() - 0.5) * 44,
+      };
+    }
+    const a = Math.random() * Math.PI * 2;
+    const d = 65 + Math.random() * 140;
+    return {
+      x: Math.max(-ARENA_HALF_W + 60, Math.min(ARENA_HALF_W - 60, this.px + Math.cos(a) * d)),
+      y: Math.max(-ARENA_HALF_H + 80, Math.min(ARENA_HALF_H - 60, this.py + Math.sin(a) * d)),
+    };
+  }
+
+  private executeHeroSkill(slot: HeroSkillSlot): void {
+    const runtime = this.heroSkillState.slots[slot];
+    const rank = Math.max(1, runtime.rank);
+    const waveMult = this.getCurrentSkillWaveMult();
+    const heroDef = HEROES[this.heroId];
+    this.skillCastAnimTimer = SKILL_CAST_ANIM_DURATION;
+
+    if (this.heroId === 'volt') {
+      const cfg = HERO_SKILLS_CONFIG.volt;
+      if (slot === 'skill1') {
+        const rIdx = Math.min(cfg.skill1.baseDamage.length - 1, rank - 1);
+        const baseDmg = cfg.skill1.baseDamage[rIdx];
+        const coneRad = (cfg.skill1.coneDeg[rIdx] * Math.PI) / 180;
+        const range = cfg.skill1.range[rIdx];
+        const target = this.findPrioritySkillTarget(range + 180);
+        const aimAngle = target
+          ? Math.atan2(target.y - this.py, target.x - this.px)
+          : Math.atan2(this.facingY, this.facingX);
+        if (!this.playerMoving && Math.abs(Math.cos(aimAngle)) > 0.15) {
+          this.facingX = Math.cos(aimAngle) >= 0 ? 1 : -1;
+        }
+        const rawDmg = computeHeroSkillDamage(baseDmg, heroDef.damageMult, this.passives, this.metaUpgrades, waveMult);
+        const castTracker = new Map<number, number>();
+        this.skillSlashArcs.push({
+          x: this.px,
+          y: this.py,
+          angle: aimAngle,
+          coneRad,
+          range,
+          life: 0.24,
+          maxLife: 0.24,
+          color: '#7dd3fc',
+          rimColor: '#fef08a',
+        });
+        this.forEachEnemyNear(this.px, this.py, range + 46, (enemy) => {
+          if (
+            this.enemyHitsCircle(enemy, this.px, this.py, range) &&
+            (isBossKind(enemy.kind) || this.isAngleInCone(enemy.x, enemy.y, aimAngle, coneRad * 0.5))
+          ) {
+            enemy.shockMarkTimer = Math.max(enemy.shockMarkTimer, cfg.skill1.markDuration);
+            this.damageEnemy(enemy, rawDmg, this.px, this.py, 110, undefined, undefined, {
+              slot: 'skill1',
+              castTracker,
+              isSkill: true,
+            });
+            this.spawnLightningArc(this.px, this.py, enemy.x, enemy.y, '#7dd3fc', false);
+          }
+        });
+        for (let i = 0; i < 8; i++) {
+          const sa = aimAngle + ((i / 7) - 0.5) * coneRad;
+          this.spawnParticle(
+            this.px + Math.cos(sa) * range * 0.65,
+            this.py + Math.sin(sa) * range * 0.65,
+            Math.cos(sa) * 120,
+            Math.sin(sa) * 120,
+            4,
+            0.22,
+            '#7dd3fc'
+          );
+        }
+        retroAudio.playHeroSkillCast('volt', 'skill1');
+        return;
+      }
+
+      if (slot === 'skill2') {
+        const rIdx = Math.min(cfg.skill2.baseDamage.length - 1, rank - 1);
+        const baseDmg = cfg.skill2.baseDamage[rIdx];
+        const dashDist = cfg.skill2.dashDistance[rIdx];
+        const mv = this.getSkillMoveInput();
+        let dx = mv.dx;
+        let dy = mv.dy;
+        if (!mv.active) {
+          const pri = this.findPrioritySkillTarget(dashDist + 160);
+          if (pri) {
+            const pd = Math.hypot(pri.x - this.px, pri.y - this.py) || 1;
+            dx = (pri.x - this.px) / pd;
+            dy = (pri.y - this.py) / pd;
+          }
+        }
+        const startX = this.px;
+        const startY = this.py;
+        this.facingX = dx;
+        this.facingY = dy;
+        this.invulnTimer = Math.max(this.invulnTimer, cfg.skill2.dashDuration);
+
+        const steps = 8;
+        const samplePoints: Array<{ x: number; y: number }> = [{ x: startX, y: startY }];
+        for (let s = 1; s <= steps; s++) {
+          const stepDist = dashDist / steps;
+          let nx = Math.max(-ARENA_HALF_W + 32, Math.min(ARENA_HALF_W - 32, this.px + dx * stepDist));
+          let ny = Math.max(-ARENA_HALF_H + 56, Math.min(ARENA_HALF_H - 32, this.py + dy * stepDist));
+          for (const pillar of this.pillars) {
+            const pdx = nx - pillar.x;
+            const pdy = ny - pillar.y;
+            const minD = pillar.radius + 13;
+            const d = Math.hypot(pdx, pdy);
+            if (d > 0 && d < minD) {
+              nx = pillar.x + (pdx / d) * minD;
+              ny = pillar.y + (pdy / d) * minD;
+            }
+          }
+          this.px = nx;
+          this.py = ny;
+          samplePoints.push({ x: nx, y: ny });
+          if (s % 2 === 1) {
+            this.thunderStepAfterimages.push({
+              x: nx,
+              y: ny,
+              dir: dx >= 0 ? 1 : -1,
+              life: 0.34,
+              maxLife: 0.34,
+            });
+          }
+        }
+
+        this.spawnLightningArc(startX, startY, this.px, this.py, '#7dd3fc', true);
+        const rawDmg = computeHeroSkillDamage(baseDmg, heroDef.damageMult, this.passives, this.metaUpgrades, waveMult);
+        const castTracker = new Map<number, number>();
+        const hitIds = new Set<number>();
+        const comboOrigins: Array<{ x: number; y: number }> = [];
+        let comboTriggered = false;
+
+        for (const pt of samplePoints) {
+          this.forEachEnemyNear(pt.x, pt.y, cfg.skill2.hitWidth + 42, (enemy) => {
+            if (hitIds.has(enemy.id)) return;
+            if (this.enemyHitsCircle(enemy, pt.x, pt.y, cfg.skill2.hitWidth)) {
+              hitIds.add(enemy.id);
+              const hadShock = enemy.shockMarkTimer > 0;
+              this.damageEnemy(enemy, rawDmg, startX, startY, 100, undefined, undefined, {
+                slot: 'skill2',
+                castTracker,
+                isSkill: true,
+              });
+              if (hadShock) {
+                enemy.shockMarkTimer = 0;
+                comboTriggered = true;
+                if (comboOrigins.length < 3) {
+                  comboOrigins.push({ x: enemy.x, y: enemy.y });
+                }
+              }
+            }
+          });
+        }
+
+        if (comboTriggered) {
+          const c1BecameReady = refundSkillCooldown(
+            this.heroSkillState,
+            'skill1',
+            cfg.skill2.comboSkill1Refund
+          );
+          if (c1BecameReady) {
+            retroAudio.playSkillReady();
+          }
+          retroAudio.playComboBurst();
+          const comboBonusDmg = Math.round(rawDmg * cfg.skill2.comboBonusMult);
+          for (const origin of comboOrigins) {
+            this.spawnDamageText(origin.x, origin.y - 22, 'COMBO!', '#ffd24a', true);
+            this.novaRings.push({
+              x: origin.x,
+              y: origin.y,
+              radius: 16,
+              maxRadius: cfg.skill2.comboRadius,
+              life: 0.28,
+              maxLife: 0.28,
+              color: '#ffd24a',
+              dualRing: true,
+            });
+            this.forEachEnemyNear(origin.x, origin.y, cfg.skill2.comboRadius + 32, (near) => {
+              if (this.enemyHitsCircle(near, origin.x, origin.y, cfg.skill2.comboRadius)) {
+                this.spawnLightningArc(origin.x, origin.y, near.x, near.y, '#ffd24a', true);
+                this.damageEnemy(near, comboBonusDmg, origin.x, origin.y, 120, undefined, undefined, {
+                  slot: 'skill2',
+                  castTracker,
+                  isSkill: true,
+                });
+              }
+            });
+          }
+        }
+        retroAudio.playHeroSkillCast('volt', 'skill2');
+        this.trauma = Math.min(1, this.trauma + 0.16);
+        return;
+      }
+
+      // Volt Ultimate: Stormfall
+      const rIdx = Math.min(cfg.ultimate.baseDamage.length - 1, rank - 1);
+      const baseDmg = cfg.ultimate.baseDamage[rIdx];
+      const count = cfg.ultimate.strikeCount[rIdx];
+      this.stormfallQueue = {
+        remaining: count,
+        timer: 0,
+        interval: (cfg.ultimate.duration - 0.3) / Math.max(1, count - 1),
+        radius: cfg.ultimate.radius,
+        baseDmg,
+        castTracker: new Map<number, number>(),
+        strikes: [],
+      };
+      retroAudio.playHeroSkillCast('volt', 'ultimate');
+      this.trauma = Math.min(1, this.trauma + 0.25);
+      return;
+    }
+
+    if (this.heroId === 'paladin') {
+      const cfg = HERO_SKILLS_CONFIG.paladin;
+      if (slot === 'skill1') {
+        const rIdx = Math.min(cfg.skill1.baseDamage.length - 1, rank - 1);
+        const baseDmg = cfg.skill1.baseDamage[rIdx];
+        const coneRad = (cfg.skill1.coneDeg * Math.PI) / 180;
+        const range = cfg.skill1.range[rIdx];
+        const target = this.findPrioritySkillTarget(range + 160);
+        const aimAngle = target
+          ? Math.atan2(target.y - this.py, target.x - this.px)
+          : Math.atan2(this.facingY, this.facingX);
+        const rawDmg = computeHeroSkillDamage(baseDmg, heroDef.damageMult, this.passives, this.metaUpgrades, waveMult);
+        const castTracker = new Map<number, number>();
+        this.skillSlashArcs.push({
+          x: this.px,
+          y: this.py,
+          angle: aimAngle,
+          coneRad,
+          range,
+          life: 0.26,
+          maxLife: 0.26,
+          color: '#f2cf7e',
+          rimColor: '#fff6dc',
+        });
+        this.forEachEnemyNear(this.px, this.py, range + 46, (enemy) => {
+          if (
+            this.enemyHitsCircle(enemy, this.px, this.py, range) &&
+            (isBossKind(enemy.kind) || this.isAngleInCone(enemy.x, enemy.y, aimAngle, coneRad * 0.5))
+          ) {
+            if (!isBossKind(enemy.kind) && enemy.aiState === 'windup') {
+              enemy.aiState = 'seek';
+              enemy.aiTimer = 1.6;
+              this.spawnDamageText(enemy.x, enemy.y - enemy.radius - 16, 'BREAK!', '#f2cf7e');
+            }
+            enemy.judgeMarkTimer = Math.max(enemy.judgeMarkTimer, cfg.skill1.markDuration);
+            this.damageEnemy(enemy, rawDmg, this.px, this.py, cfg.skill1.knockback, undefined, undefined, {
+              slot: 'skill1',
+              castTracker,
+              isSkill: true,
+            });
+          }
+        });
+        retroAudio.playHeroSkillCast('paladin', 'skill1');
+        return;
+      }
+
+      if (slot === 'skill2') {
+        const rIdx = Math.min(cfg.skill2.baseDamagePerTick.length - 1, rank - 1);
+        const radius = cfg.skill2.radius[rIdx];
+        const dr = cfg.skill2.damageReduction[rIdx];
+        const totalHeal = clampSkillHealAmount(
+          this.maxHp,
+          Math.round(this.maxHp * cfg.skill2.totalHealRatio[rIdx])
+        );
+        const totalTicks = Math.round(cfg.skill2.duration / cfg.skill2.tickInterval);
+        this.consecratedZones.push({
+          x: this.px,
+          y: this.py,
+          radius,
+          life: cfg.skill2.duration,
+          maxLife: cfg.skill2.duration,
+          tickTimer: 0.12,
+          tickInterval: cfg.skill2.tickInterval,
+          baseDmg: cfg.skill2.baseDamagePerTick[rIdx],
+          dr,
+          healPerTick: totalHeal / Math.max(1, totalTicks),
+          healedSoFar: 0,
+          castTracker: new Map<number, number>(),
+          comboMarkedIds: new Set<number>(),
+        });
+        if (this.consecratedZones.length > 2) {
+          this.consecratedZones.shift();
+        }
+        retroAudio.playHeroSkillCast('paladin', 'skill2');
+        return;
+      }
+
+      // Paladin Ultimate: Last Bastion
+      const rIdx = Math.min(cfg.ultimate.baseDamagePerWave.length - 1, rank - 1);
+      const shieldReq = Math.round(this.maxHp * cfg.ultimate.shieldRatio[rIdx]);
+      const shieldRes = clampPlayerShieldAdd(this.playerShield, this.maxHp, shieldReq);
+      this.playerShield = shieldRes.nextShield;
+      this.playerShieldTimer = Math.max(this.playerShieldTimer, cfg.ultimate.shieldDuration);
+      if (shieldRes.added > 0) {
+        this.spawnDamageText(this.px, this.py - 28, `+${shieldRes.added} SHIELD`, '#7dd3fc', true);
+      }
+      this.bastionWaveQueues.push({
+        x: this.px,
+        y: this.py,
+        remaining: cfg.ultimate.waveCount,
+        timer: 0,
+        radius: cfg.ultimate.waveRadius,
+        baseDmg: cfg.ultimate.baseDamagePerWave[rIdx],
+        knockback: cfg.ultimate.knockback,
+        bossSlowRatio: cfg.ultimate.bossSlowRatio,
+        bossSlowDuration: cfg.ultimate.bossSlowDuration,
+        castTracker: new Map<number, number>(),
+      });
+      retroAudio.playHeroSkillCast('paladin', 'ultimate');
+      this.trauma = Math.min(1, this.trauma + 0.25);
+      return;
+    }
+
+    if (this.heroId === 'ranger') {
+      const cfg = HERO_SKILLS_CONFIG.ranger;
+      if (slot === 'skill1') {
+        const rIdx = Math.min(cfg.skill1.baseDamage.length - 1, rank - 1);
+        const arrowCount = cfg.skill1.arrowCount[rIdx];
+        const pierce = cfg.skill1.pierce[rIdx];
+        const baseDmg = cfg.skill1.baseDamage[rIdx];
+        const target = this.findPrioritySkillTarget(560);
+        const aimAngle = target
+          ? Math.atan2(target.y - this.py, target.x - this.px)
+          : Math.atan2(this.facingY, this.facingX);
+        if (!this.playerMoving && Math.abs(Math.cos(aimAngle)) > 0.15) {
+          this.facingX = Math.cos(aimAngle) >= 0 ? 1 : -1;
+        }
+        const rawDmg = computeHeroSkillDamage(
+          baseDmg,
+          heroDef.damageMult,
+          this.passives,
+          this.metaUpgrades,
+          waveMult
+        );
+        const castTracker = new Map<number, number>();
+        const spreadStep = arrowCount >= 7 ? 0.13 : arrowCount >= 5 ? 0.15 : 0.18;
+        const halfSpread = ((arrowCount - 1) * spreadStep) * 0.5;
+        for (let i = 0; i < arrowCount; i++) {
+          const a = aimAngle - halfSpread + i * spreadStep;
+          this.skillArrows.push({
+            x: this.px + Math.cos(a) * 16,
+            y: this.py + Math.sin(a) * 16,
+            vx: Math.cos(a) * cfg.skill1.arrowSpeed,
+            vy: Math.sin(a) * cfg.skill1.arrowSpeed,
+            radius: 10,
+            damage: rawDmg,
+            pierce,
+            life: 0.9,
+            isSecondarySpike: false,
+            castTracker,
+            hitIds: new Set<number>(),
+          });
+        }
+        if (this.skillArrows.length > 64) {
+          this.skillArrows.splice(0, this.skillArrows.length - 64);
+        }
+        retroAudio.playHeroSkillCast('ranger', 'skill1');
+        return;
+      }
+
+      if (slot === 'skill2') {
+        const rIdx = Math.min(cfg.skill2.baseDamagePerTick.length - 1, rank - 1);
+        const radius = cfg.skill2.radius[rIdx];
+        const anchor = this.pickClusterSkillPoint(460, radius * 0.72);
+        this.rootTraps.push({
+          x: anchor.x,
+          y: anchor.y,
+          radius,
+          life: cfg.skill2.duration,
+          maxLife: cfg.skill2.duration,
+          tickTimer: 0.08,
+          tickInterval: cfg.skill2.tickInterval,
+          baseDmg: cfg.skill2.baseDamagePerTick[rIdx],
+          castTracker: new Map<number, number>(),
+        });
+        if (this.rootTraps.length > 2) {
+          this.rootTraps.shift();
+        }
+        retroAudio.playHeroSkillCast('ranger', 'skill2');
+        return;
+      }
+
+      // Ranger Ultimate: Wild Hunt
+      const rIdx = Math.min(cfg.ultimate.baseDamagePerWave.length - 1, rank - 1);
+      const count = cfg.ultimate.targetCount[rIdx];
+      const baseDmg = cfg.ultimate.baseDamagePerWave[rIdx];
+      const picked = this.pickPrioritySkillTargets(count, 620);
+      const targets: Array<{ enemyId: number; lastX: number; lastY: number }> = picked.map((e) => ({
+        enemyId: e.id,
+        lastX: e.x,
+        lastY: e.y,
+      }));
+      while (targets.length < count) {
+        if (picked.length > 0) {
+          const ref = picked[targets.length % picked.length];
+          const a = (targets.length * Math.PI * 2) / count;
+          targets.push({
+            enemyId: -1,
+            lastX: ref.x + Math.cos(a) * 65,
+            lastY: ref.y + Math.sin(a) * 65,
+          });
+        } else {
+          const a = (targets.length * Math.PI * 2) / count;
+          targets.push({
+            enemyId: -1,
+            lastX: this.px + Math.cos(a) * 140,
+            lastY: this.py + Math.sin(a) * 140,
+          });
+        }
+      }
+      this.wildHuntQueue = {
+        wavesRemaining: cfg.ultimate.waveCount,
+        timer: 0,
+        interval: (cfg.ultimate.duration - 0.35) / Math.max(1, cfg.ultimate.waveCount - 1),
+        radius: cfg.ultimate.radius,
+        baseDmg,
+        targets,
+        drops: [],
+        castTracker: new Map<number, number>(),
+      };
+      retroAudio.playHeroSkillCast('ranger', 'ultimate');
+      this.trauma = Math.min(1, this.trauma + 0.22);
+      return;
+    }
+
+    if (this.heroId === 'pyro') {
+      const cfg = HERO_SKILLS_CONFIG.pyro;
+      if (slot === 'skill1') {
+        const rIdx = Math.min(cfg.skill1.baseDamage.length - 1, rank - 1);
+        const baseDmg = cfg.skill1.baseDamage[rIdx];
+        const coneRad = (cfg.skill1.coneDeg[rIdx] * Math.PI) / 180;
+        const range = cfg.skill1.range[rIdx];
+        const target = this.findPrioritySkillTarget(range + 150);
+        const aimAngle = target
+          ? Math.atan2(target.y - this.py, target.x - this.px)
+          : Math.atan2(this.facingY, this.facingX);
+        if (!this.playerMoving && Math.abs(Math.cos(aimAngle)) > 0.15) {
+          this.facingX = Math.cos(aimAngle) >= 0 ? 1 : -1;
+        }
+        const rawDmg = computeHeroSkillDamage(
+          baseDmg,
+          heroDef.damageMult,
+          this.passives,
+          this.metaUpgrades,
+          waveMult
+        );
+        const castTracker = new Map<number, number>();
+        this.skillSlashArcs.push({
+          x: this.px,
+          y: this.py,
+          angle: aimAngle,
+          coneRad,
+          range,
+          life: 0.26,
+          maxLife: 0.26,
+          color: '#f97316',
+          rimColor: '#fef08a',
+        });
+        this.forEachEnemyNear(this.px, this.py, range + 46, (enemy) => {
+          if (
+            this.enemyHitsCircle(enemy, this.px, this.py, range) &&
+            (isBossKind(enemy.kind) || this.isAngleInCone(enemy.x, enemy.y, aimAngle, coneRad * 0.5))
+          ) {
+            enemy.burnTimer = Math.max(enemy.burnTimer, cfg.skill1.burnDuration);
+            this.damageEnemy(enemy, rawDmg, this.px, this.py, 75, undefined, undefined, {
+              slot: 'skill1',
+              castTracker,
+              isSkill: true,
+            });
+          }
+        });
+        for (let i = 0; i < 10; i++) {
+          const sa = aimAngle + (i / 9 - 0.5) * coneRad;
+          this.spawnParticle(
+            this.px + Math.cos(sa) * range * 0.55,
+            this.py + Math.sin(sa) * range * 0.55,
+            Math.cos(sa) * 145,
+            Math.sin(sa) * 145,
+            4,
+            0.26,
+            i % 2 === 0 ? '#fb923c' : '#fef08a'
+          );
+        }
+        retroAudio.playHeroSkillCast('pyro', 'skill1');
+        return;
+      }
+
+      if (slot === 'skill2') {
+        const rIdx = Math.min(cfg.skill2.shieldRatio.length - 1, rank - 1);
+        const shieldReq = Math.round(this.maxHp * cfg.skill2.shieldRatio[rIdx]);
+        const shieldRes = clampPlayerShieldAdd(this.playerShield, this.maxHp, shieldReq);
+        this.playerShield = shieldRes.nextShield;
+        this.playerShieldTimer = Math.max(this.playerShieldTimer, cfg.skill2.shieldDuration);
+        if (shieldRes.added > 0) {
+          this.spawnDamageText(this.px, this.py - 28, `+${shieldRes.added} SHIELD`, '#7dd3fc', true);
+        }
+
+        const castTracker = new Map<number, number>();
+        this.magmaArmorAura = {
+          life: cfg.skill2.shieldDuration,
+          maxLife: cfg.skill2.shieldDuration,
+          tickTimer: 0.12,
+          tickInterval: cfg.skill2.tickInterval,
+          radius: cfg.skill2.auraRadius,
+          baseDmg: cfg.skill2.baseDamagePerTick[rIdx],
+          castTracker,
+        };
+
+        // COMBO Pyro: Detonate all burning enemies within 260px
+        const detDmg = computeHeroSkillDamage(
+          cfg.skill2.comboDetonateDamage[rIdx],
+          heroDef.damageMult,
+          this.passives,
+          this.metaUpgrades,
+          waveMult
+        );
+        let detonatedCount = 0;
+        this.forEachEnemyNear(this.px, this.py, cfg.skill2.comboRadius + 40, (enemy) => {
+          if (enemy.burnTimer > 0 && this.enemyHitsCircle(enemy, this.px, this.py, cfg.skill2.comboRadius)) {
+            detonatedCount += 1;
+            enemy.burnTimer = Math.max(enemy.burnTimer, cfg.skill2.comboBurnRefresh);
+            this.novaRings.push({
+              x: enemy.x,
+              y: enemy.y,
+              radius: 10,
+              maxRadius: 56,
+              life: 0.24,
+              maxLife: 0.24,
+              color: '#f97316',
+              dualRing: false,
+            });
+            for (let p = 0; p < 5; p++) {
+              const pa = (p / 5) * Math.PI * 2;
+              this.spawnParticle(enemy.x, enemy.y, Math.cos(pa) * 140, Math.sin(pa) * 140, 4, 0.24, '#fbbf24');
+            }
+            this.damageEnemy(enemy, detDmg, this.px, this.py, 95, undefined, undefined, {
+              slot: 'skill2',
+              castTracker,
+              isSkill: true,
+            });
+          }
+        });
+        if (detonatedCount > 0) {
+          this.spawnDamageText(this.px, this.py - 42, 'COMBO!', '#ffd24a', true);
+          this.novaRings.push({
+            x: this.px,
+            y: this.py,
+            radius: 30,
+            maxRadius: cfg.skill2.comboRadius,
+            life: 0.3,
+            maxLife: 0.3,
+            color: '#fb923c',
+            dualRing: true,
+          });
+          retroAudio.playComboBurst();
+        }
+        retroAudio.playHeroSkillCast('pyro', 'skill2');
+        return;
+      }
+
+      // Pyro Ultimate: Inferno Eruption
+      const rIdx = Math.min(cfg.ultimate.baseDamagePerWave.length - 1, rank - 1);
+      this.playerDmgReduceTimer = Math.max(
+        this.playerDmgReduceTimer,
+        cfg.ultimate.damageReductionDuration
+      );
+      this.playerDmgReduceFactor = Math.max(
+        this.playerDmgReduceFactor,
+        cfg.ultimate.damageReduction
+      );
+      this.hellfireQueue = {
+        waveIndex: 0,
+        phase: 'telegraph',
+        timer: cfg.ultimate.telegraphSeconds,
+        baseDmg: cfg.ultimate.baseDamagePerWave[rIdx],
+        castTracker: new Map<number, number>(),
+        telegraphRadius: cfg.ultimate.ringRadii[0],
+        telegraphTimer: cfg.ultimate.telegraphSeconds,
+        telegraphMax: cfg.ultimate.telegraphSeconds,
+        rings: [],
+      };
+      retroAudio.playHeroSkillCast('pyro', 'ultimate');
+      this.trauma = Math.min(1, this.trauma + 0.25);
+      return;
+    }
+
+    if (this.heroId === 'reaper') {
+      const cfg = HERO_SKILLS_CONFIG.reaper;
+      if (slot === 'skill1') {
+        const rIdx = Math.min(cfg.skill1.targetCount.length - 1, rank - 1);
+        const count = cfg.skill1.targetCount[rIdx];
+        const targets = this.pickPrioritySkillTargets(count, 600);
+        const sharedHealBudget = { remaining: clampSkillHealAmount(this.maxHp, this.maxHp) };
+        const sharedCastTracker = new Map<number, number>();
+        for (const t of targets) {
+          t.bloodMarkTimer = cfg.skill1.markDuration;
+          t.bloodMarkRank = rank;
+          t.bloodMarkTickTimer = cfg.skill1.tickInterval;
+          t.bloodMarkHealBudget = sharedHealBudget;
+          t.bloodMarkCastTracker = sharedCastTracker;
+          this.novaRings.push({
+            x: t.x,
+            y: t.y,
+            radius: 10,
+            maxRadius: 42,
+            life: 0.22,
+            maxLife: 0.22,
+            color: '#ef4444',
+            dualRing: false,
+          });
+          for (let p = 0; p < 6; p++) {
+            const pa = (p / 6) * Math.PI * 2;
+            this.spawnParticle(t.x, t.y, Math.cos(pa) * 110, Math.sin(pa) * 110, 4, 0.25, '#f43f5e');
+          }
+        }
+        retroAudio.playHeroSkillCast('reaper', 'skill1');
+        return;
+      }
+
+      if (slot === 'skill2') {
+        const rIdx = Math.min(cfg.skill2.pullRadius.length - 1, rank - 1);
+        const pullRadius = cfg.skill2.pullRadius[rIdx];
+        const pri = this.findPrioritySkillTarget(pullRadius + 80);
+        const aimAngle = pri
+          ? Math.atan2(pri.y - this.py, pri.x - this.px)
+          : Math.atan2(this.facingY, this.facingX);
+        if (!this.playerMoving && Math.abs(Math.cos(aimAngle)) > 0.15) {
+          this.facingX = Math.cos(aimAngle) >= 0 ? 1 : -1;
+        }
+        const focalX = Math.max(
+          -ARENA_HALF_W + 64,
+          Math.min(ARENA_HALF_W - 64, this.px + Math.cos(aimAngle) * 54)
+        );
+        const focalY = Math.max(
+          -ARENA_HALF_H + 84,
+          Math.min(ARENA_HALF_H - 64, this.py + Math.sin(aimAngle) * 54)
+        );
+
+        let pullCount = 0;
+        this.forEachEnemyNear(this.px, this.py, pullRadius + 32, (enemy) => {
+          if (isBossKind(enemy.kind) || enemy.koTimer > 0) return;
+          if (this.enemyHitsCircle(enemy, this.px, this.py, pullRadius)) {
+            const jitterA = (enemy.id % 12) * ((Math.PI * 2) / 12);
+            const jitterR = 16 + (enemy.id % 3) * 10;
+            enemy.pullTargetX = Math.max(
+              -ARENA_HALF_W + enemy.radius,
+              Math.min(ARENA_HALF_W - enemy.radius, focalX + Math.cos(jitterA) * jitterR)
+            );
+            enemy.pullTargetY = Math.max(
+              -ARENA_HALF_H + enemy.radius + 30,
+              Math.min(ARENA_HALF_H - enemy.radius, focalY + Math.sin(jitterA) * jitterR)
+            );
+            enemy.pullTimer = cfg.skill2.pullDuration;
+            if (pullCount < 10) {
+              this.spawnParticle(enemy.x, enemy.y, (focalX - enemy.x) * 4, (focalY - enemy.y) * 4, 3, 0.2, '#c084fc');
+              pullCount++;
+            }
+          }
+        });
+
+        this.soulRendPending.push({
+          delay: cfg.skill2.pullDuration,
+          x: focalX,
+          y: focalY,
+          aimAngle,
+          radius: cfg.skill2.slashRadius,
+          baseDmg: cfg.skill2.baseDamage[rIdx],
+          castTracker: new Map<number, number>(),
+        });
+        retroAudio.playHeroSkillCast('reaper', 'skill2');
+        return;
+      }
+
+      // Reaper Ultimate: Requiem of Souls
+      const rIdx = Math.min(cfg.ultimate.baseDamagePerSweep.length - 1, rank - 1);
+      this.reaperUltQueue = {
+        sweepsRemaining: cfg.ultimate.sweepCount,
+        timer: 0,
+        interval: cfg.ultimate.duration / cfg.ultimate.sweepCount,
+        baseDmg: cfg.ultimate.baseDamagePerSweep[rIdx],
+        sweepIndex: 0,
+        healedSoFar: 0,
+        castTracker: new Map<number, number>(),
+        activeSweeps: [],
+      };
+      retroAudio.playHeroSkillCast('reaper', 'ultimate');
+      this.trauma = Math.min(1, this.trauma + 0.26);
+    }
+  }
+
+  private pickClusterSkillPoint(maxRange: number, sampleRadius: number): { x: number; y: number } {
+    const boss = this.enemies.find(
+      (e) => e.koTimer === 0 && isBossKind(e.kind) && Math.hypot(e.x - this.px, e.y - this.py) <= maxRange
+    );
+    let bestAnchor: EnemyEntity | null = null;
+    let bestScore = -1;
+    const maxSample = Math.min(56, this.enemies.length);
+    const maxRangeSq = maxRange * maxRange;
+    for (let i = 0; i < maxSample; i++) {
+      const cand = this.enemies[i];
+      if (cand.koTimer > 0) continue;
+      const d2 = (cand.x - this.px) ** 2 + (cand.y - this.py) ** 2;
+      if (d2 > maxRangeSq) continue;
+      let count = 0;
+      this.forEachEnemyNear(cand.x, cand.y, sampleRadius, () => {
+        count++;
+      });
+      if (count > bestScore) {
+        bestScore = count;
+        bestAnchor = cand;
+      }
+    }
+    if (boss && bestScore < 4) {
+      return { x: boss.x, y: boss.y };
+    }
+    if (bestAnchor) {
+      return { x: bestAnchor.x, y: bestAnchor.y };
+    }
+    if (boss) {
+      return { x: boss.x, y: boss.y };
+    }
+    return {
+      x: Math.max(-ARENA_HALF_W + 70, Math.min(ARENA_HALF_W - 70, this.px + this.facingX * 110)),
+      y: Math.max(-ARENA_HALF_H + 90, Math.min(ARENA_HALF_H - 70, this.py + this.facingY * 110)),
+    };
+  }
+
+  private pickPrioritySkillTargets(maxCount: number, maxRange: number): EnemyEntity[] {
+    const rangeSq = maxRange * maxRange;
+    const bossRangeSq = (maxRange * 1.3) * (maxRange * 1.3);
+    const candidates: Array<{ enemy: EnemyEntity; tier: number; dist2: number }> = [];
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i];
+      if (e.koTimer > 0) continue;
+      const dx = e.x - this.px;
+      const dy = e.y - this.py;
+      const d2 = dx * dx + dy * dy;
+      const boss = isBossKind(e.kind);
+      if (d2 > (boss ? bossRangeSq : rangeSq)) continue;
+      const tier = boss ? 3 : e.isElite ? 2 : e.kind === 'golem' || e.kind === 'shieldman' ? 1 : 0;
+      candidates.push({ enemy: e, tier, dist2: d2 });
+    }
+    candidates.sort((a, b) => {
+      if (b.tier !== a.tier) return b.tier - a.tier;
+      return a.dist2 - b.dist2;
+    });
+    return candidates.slice(0, maxCount).map((c) => c.enemy);
+  }
+
+  private spreadBloodMarkFromHit(
+    originX: number,
+    originY: number,
+    spreadCount: number,
+    radius: number,
+    rank: number,
+    healBudget?: { remaining: number },
+    castTracker?: Map<number, number>
+  ): void {
+    const cfg = HERO_SKILLS_CONFIG.reaper.skill1;
+    const radiusSq = radius * radius;
+    const candidates: Array<{ enemy: EnemyEntity; d2: number }> = [];
+    this.forEachEnemyNear(originX, originY, radius + 36, (e) => {
+      if (e.koTimer > 0 || e.bloodMarkTimer > 0) return;
+      const d2 = (e.x - originX) ** 2 + (e.y - originY) ** 2;
+      if (d2 <= radiusSq) {
+        candidates.push({ enemy: e, d2 });
+      }
+    });
+    candidates.sort((a, b) => a.d2 - b.d2);
+    const budget = healBudget ?? { remaining: clampSkillHealAmount(this.maxHp, this.maxHp) };
+    const tracker = castTracker ?? new Map<number, number>();
+    for (let i = 0; i < Math.min(spreadCount, candidates.length); i++) {
+      const target = candidates[i].enemy;
+      target.bloodMarkTimer = cfg.markDuration;
+      target.bloodMarkRank = rank;
+      target.bloodMarkTickTimer = cfg.tickInterval;
+      target.bloodMarkHealBudget = budget;
+      target.bloodMarkCastTracker = tracker;
+      this.spawnLightningArc(originX, originY, target.x, target.y, '#ef4444', false);
+    }
+  }
+
+  private distanceToSegmentSq(
+    px: number,
+    py: number,
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number
+  ): number {
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const lenSq = dx * dx + dy * dy;
+    if (lenSq <= 0.0001) return (px - x1) ** 2 + (py - y1) ** 2;
+    const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
+    const projX = x1 + t * dx;
+    const projY = y1 + t * dy;
+    return (px - projX) ** 2 + (py - projY) ** 2;
+  }
+
+  private updateHeroSkillEffects(dt: number): void {
+    const waveMult = this.getCurrentSkillWaveMult();
+    const heroDef = HEROES[this.heroId];
+
+    for (let i = this.skillSlashArcs.length - 1; i >= 0; i--) {
+      this.skillSlashArcs[i].life -= dt;
+      if (this.skillSlashArcs[i].life <= 0) {
+        this.skillSlashArcs.splice(i, 1);
+      }
+    }
+
+    for (let i = this.thunderStepAfterimages.length - 1; i >= 0; i--) {
+      this.thunderStepAfterimages[i].life -= dt;
+      if (this.thunderStepAfterimages[i].life <= 0) {
+        this.thunderStepAfterimages.splice(i, 1);
+      }
+    }
+
+    if (this.stormfallQueue) {
+      const q = this.stormfallQueue;
+      const cfg = HERO_SKILLS_CONFIG.volt.ultimate;
+      if (q.remaining > 0) {
+        q.timer -= dt;
+        if (q.timer <= 0) {
+          q.timer = q.interval;
+          q.remaining -= 1;
+          const pt = this.pickStormfallTarget();
+          q.strikes.push({
+            x: pt.x,
+            y: pt.y,
+            radius: q.radius,
+            delay: cfg.telegraphSeconds,
+            maxDelay: cfg.telegraphSeconds,
+            boltLife: 0.2,
+            struck: false,
+            castTracker: q.castTracker,
+            baseDmg: q.baseDmg,
+          });
+        }
+      }
+
+      for (let i = q.strikes.length - 1; i >= 0; i--) {
+        const st = q.strikes[i];
+        if (!st.struck) {
+          st.delay -= dt;
+          if (st.delay <= 0) {
+            st.struck = true;
+            const rawDmg = computeHeroSkillDamage(
+              st.baseDmg,
+              HEROES.volt.damageMult,
+              this.passives,
+              this.metaUpgrades,
+              waveMult
+            );
+            this.novaRings.push({
+              x: st.x,
+              y: st.y,
+              radius: 14,
+              maxRadius: st.radius,
+              life: 0.24,
+              maxLife: 0.24,
+              color: '#7dd3fc',
+              dualRing: false,
+            });
+            for (let p = 0; p < 8; p++) {
+              const pa = (p / 8) * Math.PI * 2;
+              this.spawnParticle(st.x, st.y, Math.cos(pa) * 140, Math.sin(pa) * 140, 4, 0.25, '#e0f2fe');
+            }
+            this.forEachEnemyNear(st.x, st.y, st.radius + 36, (enemy) => {
+              if (this.enemyHitsCircle(enemy, st.x, st.y, st.radius)) {
+                this.damageEnemy(enemy, rawDmg, st.x, st.y, 90, undefined, undefined, {
+                  slot: 'ultimate',
+                  castTracker: st.castTracker,
+                  isSkill: true,
+                });
+              }
+            });
+            retroAudio.playCrystalZap();
+          }
+        } else {
+          st.boltLife -= dt;
+          if (st.boltLife <= 0) {
+            q.strikes.splice(i, 1);
+          }
+        }
+      }
+
+      if (q.remaining <= 0 && q.strikes.length === 0) {
+        this.stormfallQueue = null;
+      }
+    }
+
+    const paladinCfg = HERO_SKILLS_CONFIG.paladin.skill2;
+    for (let i = this.consecratedZones.length - 1; i >= 0; i--) {
+      const z = this.consecratedZones[i];
+      z.life -= dt;
+      if (z.life <= 0) {
+        this.consecratedZones.splice(i, 1);
+        continue;
+      }
+      if (circlesOverlap(this.px, this.py, 12, z.x, z.y, z.radius)) {
+        this.playerDmgReduceTimer = Math.max(this.playerDmgReduceTimer, 0.12);
+        this.playerDmgReduceFactor = Math.max(this.playerDmgReduceFactor, z.dr);
+      }
+      z.tickTimer -= dt;
+      if (z.tickTimer <= 0) {
+        z.tickTimer += z.tickInterval;
+        const healStep = clampSkillHealAmount(this.maxHp, z.healPerTick, z.healedSoFar);
+        if (healStep > 0 && this.hp < this.maxHp) {
+          this.hp = Math.min(this.maxHp, this.hp + healStep);
+          z.healedSoFar += healStep;
+          this.spawnDamageText(this.px, this.py - 20, `+${healStep}`, '#8fe08a');
+        }
+        const baseTickDmg = computeHeroSkillDamage(
+          z.baseDmg,
+          heroDef.damageMult,
+          this.passives,
+          this.metaUpgrades,
+          waveMult
+        );
+        this.forEachEnemyNear(z.x, z.y, z.radius + 36, (enemy) => {
+          if (this.enemyHitsCircle(enemy, z.x, z.y, z.radius)) {
+            const judged = enemy.judgeMarkTimer > 0;
+            const dmg = judged
+              ? Math.round(baseTickDmg * (1 + paladinCfg.comboDamageBonus))
+              : baseTickDmg;
+            if (judged) {
+              const boss = isBossKind(enemy.kind);
+              const slowFactor = boss
+                ? clampBossSlowFactor(paladinCfg.comboSlowBoss)
+                : 1 - paladinCfg.comboSlowNormal;
+              enemy.skillSlowTimer = Math.max(enemy.skillSlowTimer, 0.65);
+              enemy.skillSlowFactor = Math.min(enemy.skillSlowFactor, slowFactor);
+              if (!z.comboMarkedIds.has(enemy.id)) {
+                z.comboMarkedIds.add(enemy.id);
+                this.spawnDamageText(enemy.x, enemy.y - enemy.radius - 18, 'COMBO!', '#ffd24a', true);
+                retroAudio.playComboBurst();
+              }
+            }
+            this.damageEnemy(enemy, dmg, z.x, z.y, 0, undefined, undefined, {
+              slot: 'skill2',
+              castTracker: z.castTracker,
+              isSkill: true,
+            });
+          }
+        });
+      }
+    }
+
+    for (let i = this.bastionWaveQueues.length - 1; i >= 0; i--) {
+      const w = this.bastionWaveQueues[i];
+      w.timer -= dt;
+      if (w.timer <= 0 && w.remaining > 0) {
+        w.remaining -= 1;
+        w.timer = HERO_SKILLS_CONFIG.paladin.ultimate.waveInterval;
+        w.x = this.px;
+        w.y = this.py;
+        const waveDmg = computeHeroSkillDamage(
+          w.baseDmg,
+          HEROES.paladin.damageMult,
+          this.passives,
+          this.metaUpgrades,
+          waveMult
+        );
+        this.novaRings.push({
+          x: w.x,
+          y: w.y,
+          radius: 26,
+          maxRadius: w.radius,
+          life: 0.36,
+          maxLife: 0.36,
+          color: '#f2cf7e',
+          dualRing: true,
+        });
+        this.forEachEnemyNear(w.x, w.y, w.radius + 40, (enemy) => {
+          if (this.enemyHitsCircle(enemy, w.x, w.y, w.radius)) {
+            if (isBossKind(enemy.kind)) {
+              enemy.skillSlowTimer = Math.max(enemy.skillSlowTimer, w.bossSlowDuration);
+              enemy.skillSlowFactor = Math.min(
+                enemy.skillSlowFactor,
+                clampBossSlowFactor(w.bossSlowRatio)
+              );
+            }
+            this.damageEnemy(enemy, waveDmg, w.x, w.y, w.knockback, undefined, undefined, {
+              slot: 'ultimate',
+              castTracker: w.castTracker,
+              isSkill: true,
+            });
+          }
+        });
+      }
+      if (w.remaining <= 0) {
+        this.bastionWaveQueues.splice(i, 1);
+      }
+    }
+
+    // Ranger C1 Thorn Arrows + Secondary Combo Spikes
+    const rangerC1Cfg = HERO_SKILLS_CONFIG.ranger.skill1;
+    for (let i = this.skillArrows.length - 1; i >= 0; i--) {
+      const a = this.skillArrows[i];
+      a.life -= dt;
+      if (a.life <= 0) {
+        this.skillArrows.splice(i, 1);
+        continue;
+      }
+      a.x += a.vx * dt;
+      a.y += a.vy * dt;
+
+      let removed = false;
+      this.forEachEnemyNear(a.x, a.y, a.radius + 36, (enemy) => {
+        if (removed || a.hitIds.has(enemy.id)) return;
+        if (this.enemyHitsCircle(enemy, a.x, a.y, a.radius)) {
+          a.hitIds.add(enemy.id);
+          const rooted = !a.isSecondarySpike && enemy.rootMarkTimer > 0;
+          const dealtDmg = rooted
+            ? Math.round(a.damage * (1 + rangerC1Cfg.comboBonusMult))
+            : a.damage;
+          this.damageEnemy(
+            enemy,
+            dealtDmg,
+            a.x - a.vx * 0.02,
+            a.y - a.vy * 0.02,
+            70,
+            undefined,
+            undefined,
+            {
+              slot: 'skill1',
+              castTracker: a.castTracker,
+              isSkill: true,
+            }
+          );
+          if (rooted) {
+            this.spawnDamageText(enemy.x, enemy.y - enemy.radius - 18, 'COMBO!', '#ffd24a', true);
+            retroAudio.playComboBurst();
+            const spikeDmg = Math.max(1, Math.round(a.damage * rangerC1Cfg.comboSpikeRatio));
+            const nearby: Array<{ enemy: EnemyEntity; d2: number }> = [];
+            const rSq = rangerC1Cfg.comboSpikeRadius * rangerC1Cfg.comboSpikeRadius;
+            this.forEachEnemyNear(enemy.x, enemy.y, rangerC1Cfg.comboSpikeRadius + 30, (cand) => {
+              if (cand.id === enemy.id || cand.koTimer > 0) return;
+              const d2 = (cand.x - enemy.x) ** 2 + (cand.y - enemy.y) ** 2;
+              if (d2 <= rSq) {
+                nearby.push({ enemy: cand, d2 });
+              }
+            });
+            nearby.sort((u, v) => u.d2 - v.d2);
+            const baseAngle = Math.atan2(a.vy, a.vx);
+            for (let sp = 0; sp < rangerC1Cfg.comboSpikeCount; sp++) {
+              const target = nearby[sp]?.enemy;
+              const spAngle = target
+                ? Math.atan2(target.y - enemy.y, target.x - enemy.x)
+                : baseAngle + (sp === 0 ? -0.95 : 0.95);
+              this.skillArrows.push({
+                x: enemy.x,
+                y: enemy.y,
+                vx: Math.cos(spAngle) * (rangerC1Cfg.arrowSpeed * 0.88),
+                vy: Math.sin(spAngle) * (rangerC1Cfg.arrowSpeed * 0.88),
+                radius: 8,
+                damage: spikeDmg,
+                pierce: 1,
+                life: 0.24,
+                isSecondarySpike: true,
+                castTracker: a.castTracker,
+                hitIds: new Set<number>([enemy.id]),
+              });
+            }
+          }
+          a.pierce -= 1;
+          if (a.pierce <= 0) {
+            this.skillArrows.splice(i, 1);
+            removed = true;
+          }
+        }
+      });
+    }
+    if (this.skillArrows.length > 72) {
+      this.skillArrows.splice(0, this.skillArrows.length - 72);
+    }
+
+    // Ranger C2 Briar Snare traps
+    const rangerC2Cfg = HERO_SKILLS_CONFIG.ranger.skill2;
+    for (let i = this.rootTraps.length - 1; i >= 0; i--) {
+      const trap = this.rootTraps[i];
+      trap.life -= dt;
+      if (trap.life <= 0) {
+        this.rootTraps.splice(i, 1);
+        continue;
+      }
+      this.forEachEnemyNear(trap.x, trap.y, trap.radius + 34, (enemy) => {
+        if (this.enemyHitsCircle(enemy, trap.x, trap.y, trap.radius)) {
+          const boss = isBossKind(enemy.kind);
+          const slowFactor = boss
+            ? clampBossSlowFactor(rangerC2Cfg.slowBoss)
+            : 1 - rangerC2Cfg.slowNormal;
+          enemy.skillSlowTimer = Math.max(enemy.skillSlowTimer, 0.2);
+          enemy.skillSlowFactor = Math.min(enemy.skillSlowFactor, slowFactor);
+          enemy.rootMarkTimer = Math.max(enemy.rootMarkTimer, rangerC2Cfg.markGraceAfterLeave);
+        }
+      });
+      trap.tickTimer -= dt;
+      if (trap.tickTimer <= 0) {
+        trap.tickTimer += trap.tickInterval;
+        const tickDmg = computeHeroSkillDamage(
+          trap.baseDmg,
+          HEROES.ranger.damageMult,
+          this.passives,
+          this.metaUpgrades,
+          waveMult
+        );
+        this.forEachEnemyNear(trap.x, trap.y, trap.radius + 36, (enemy) => {
+          if (this.enemyHitsCircle(enemy, trap.x, trap.y, trap.radius)) {
+            enemy.rootMarkTimer = Math.max(enemy.rootMarkTimer, rangerC2Cfg.markDuration);
+            this.damageEnemy(enemy, tickDmg, trap.x, trap.y, 0, undefined, undefined, {
+              slot: 'skill2',
+              castTracker: trap.castTracker,
+              isSkill: true,
+            });
+          }
+        });
+      }
+    }
+
+    // Ranger Ult: Wild Hunt waves
+    if (this.wildHuntQueue) {
+      const wq = this.wildHuntQueue;
+      const whCfg = HERO_SKILLS_CONFIG.ranger.ultimate;
+      if (wq.wavesRemaining > 0) {
+        wq.timer -= dt;
+        if (wq.timer <= 0) {
+          wq.timer = wq.interval;
+          wq.wavesRemaining -= 1;
+          for (const tgt of wq.targets) {
+            if (tgt.enemyId >= 0) {
+              const live = this.enemies.find((e) => e.id === tgt.enemyId && e.koTimer === 0);
+              if (live) {
+                tgt.lastX = live.x;
+                tgt.lastY = live.y;
+              }
+            }
+            wq.drops.push({
+              x: tgt.lastX,
+              y: tgt.lastY,
+              radius: wq.radius,
+              delay: whCfg.telegraphSeconds,
+              maxDelay: whCfg.telegraphSeconds,
+              flashLife: 0.22,
+              struck: false,
+              castTracker: wq.castTracker,
+              baseDmg: wq.baseDmg,
+            });
+          }
+        }
+      }
+      for (let i = wq.drops.length - 1; i >= 0; i--) {
+        const drop = wq.drops[i];
+        if (!drop.struck) {
+          drop.delay -= dt;
+          if (drop.delay <= 0) {
+            drop.struck = true;
+            const waveDmg = computeHeroSkillDamage(
+              drop.baseDmg,
+              HEROES.ranger.damageMult,
+              this.passives,
+              this.metaUpgrades,
+              waveMult
+            );
+            this.novaRings.push({
+              x: drop.x,
+              y: drop.y,
+              radius: 16,
+              maxRadius: drop.radius,
+              life: 0.25,
+              maxLife: 0.25,
+              color: '#8dbb74',
+              dualRing: false,
+            });
+            for (let p = 0; p < 6; p++) {
+              const pa = (p / 6) * Math.PI * 2;
+              this.spawnParticle(
+                drop.x,
+                drop.y,
+                Math.cos(pa) * 130,
+                Math.sin(pa) * 130,
+                4,
+                0.24,
+                p % 2 === 0 ? '#f2cf7e' : '#8dbb74'
+              );
+            }
+            this.forEachEnemyNear(drop.x, drop.y, drop.radius + 36, (enemy) => {
+              if (this.enemyHitsCircle(enemy, drop.x, drop.y, drop.radius)) {
+                const dmg =
+                  enemy.rootMarkTimer > 0
+                    ? Math.round(waveDmg * (1 + whCfg.rootedBonusMult))
+                    : waveDmg;
+                this.damageEnemy(enemy, dmg, drop.x, drop.y, 40, undefined, undefined, {
+                  slot: 'ultimate',
+                  castTracker: drop.castTracker,
+                  isSkill: true,
+                });
+              }
+            });
+          }
+        } else {
+          drop.flashLife -= dt;
+          if (drop.flashLife <= 0) {
+            wq.drops.splice(i, 1);
+          }
+        }
+      }
+      if (wq.wavesRemaining <= 0 && wq.drops.length === 0) {
+        this.wildHuntQueue = null;
+      }
+    }
+
+    // Pyro C2 Molten Aegis burn aura
+    if (this.magmaArmorAura) {
+      const aura = this.magmaArmorAura;
+      aura.life -= dt;
+      if (aura.life <= 0) {
+        this.magmaArmorAura = null;
+      } else {
+        aura.tickTimer -= dt;
+        if (aura.tickTimer <= 0) {
+          aura.tickTimer += aura.tickInterval;
+          const auraDmg = computeHeroSkillDamage(
+            aura.baseDmg,
+            HEROES.pyro.damageMult,
+            this.passives,
+            this.metaUpgrades,
+            waveMult
+          );
+          this.forEachEnemyNear(this.px, this.py, aura.radius + 36, (enemy) => {
+            if (this.enemyHitsCircle(enemy, this.px, this.py, aura.radius)) {
+              enemy.burnTimer = Math.max(enemy.burnTimer, 2.0);
+              this.damageEnemy(enemy, auraDmg, this.px, this.py, 0, undefined, undefined, {
+                slot: 'skill2',
+                castTracker: aura.castTracker,
+                isSkill: true,
+              });
+            }
+          });
+        }
+      }
+    }
+
+    // Pyro Ult: Inferno Eruption 3 expanding magma rings
+    if (this.hellfireQueue) {
+      const hq = this.hellfireQueue;
+      const pyroUltCfg = HERO_SKILLS_CONFIG.pyro.ultimate;
+      for (let i = hq.rings.length - 1; i >= 0; i--) {
+        hq.rings[i].life -= dt;
+        if (hq.rings[i].life <= 0) {
+          hq.rings.splice(i, 1);
+        }
+      }
+      if (hq.waveIndex < pyroUltCfg.ringRadii.length) {
+        hq.timer -= dt;
+        if (hq.phase === 'telegraph') {
+          hq.telegraphTimer = Math.max(0, hq.timer);
+          if (hq.timer <= 0) {
+            const radius = pyroUltCfg.ringRadii[hq.waveIndex];
+            hq.telegraphRadius = null;
+            hq.rings.push({
+              x: this.px,
+              y: this.py,
+              radius: Math.max(28, radius * 0.35),
+              maxRadius: radius,
+              life: 0.36,
+              maxLife: 0.36,
+            });
+            const ringDmg = computeHeroSkillDamage(
+              hq.baseDmg,
+              HEROES.pyro.damageMult,
+              this.passives,
+              this.metaUpgrades,
+              waveMult
+            );
+            for (let p = 0; p < 12; p++) {
+              const pa = (p / 12) * Math.PI * 2;
+              this.spawnParticle(
+                this.px + Math.cos(pa) * radius * 0.65,
+                this.py + Math.sin(pa) * radius * 0.65,
+                Math.cos(pa) * 145,
+                Math.sin(pa) * 145,
+                5,
+                0.28,
+                p % 2 === 0 ? '#ef4444' : '#fbbf24'
+              );
+            }
+            this.forEachEnemyNear(this.px, this.py, radius + 42, (enemy) => {
+              if (this.enemyHitsCircle(enemy, this.px, this.py, radius)) {
+                enemy.burnTimer = Math.max(enemy.burnTimer, pyroUltCfg.burnDuration);
+                this.damageEnemy(enemy, ringDmg, this.px, this.py, 110, undefined, undefined, {
+                  slot: 'ultimate',
+                  castTracker: hq.castTracker,
+                  isSkill: true,
+                });
+              }
+            });
+            retroAudio.playExplosion(0);
+            hq.waveIndex += 1;
+            if (hq.waveIndex < pyroUltCfg.ringRadii.length) {
+              hq.phase = 'erupt_wait';
+              hq.timer = pyroUltCfg.waveInterval - pyroUltCfg.telegraphSeconds;
+            }
+          }
+        } else if (hq.timer <= 0) {
+          hq.phase = 'telegraph';
+          hq.timer = pyroUltCfg.telegraphSeconds;
+          hq.telegraphMax = pyroUltCfg.telegraphSeconds;
+          hq.telegraphTimer = pyroUltCfg.telegraphSeconds;
+          hq.telegraphRadius = pyroUltCfg.ringRadii[hq.waveIndex];
+        }
+      } else if (hq.rings.length === 0) {
+        this.hellfireQueue = null;
+      }
+    }
+
+    // Reaper C2 Soul Rend pending slash (executes right as pull finishes)
+    const reaperC2Cfg = HERO_SKILLS_CONFIG.reaper.skill2;
+    for (let i = this.soulRendPending.length - 1; i >= 0; i--) {
+      const sr = this.soulRendPending[i];
+      sr.delay -= dt;
+      if (sr.delay <= 0) {
+        this.soulRendPending.splice(i, 1);
+        const slashDmg = computeHeroSkillDamage(
+          sr.baseDmg,
+          HEROES.reaper.damageMult,
+          this.passives,
+          this.metaUpgrades,
+          waveMult
+        );
+        this.skillSlashArcs.push({
+          x: sr.x,
+          y: sr.y,
+          angle: sr.aimAngle,
+          coneRad: Math.PI * 1.45,
+          range: sr.radius,
+          life: 0.28,
+          maxLife: 0.28,
+          color: '#c084fc',
+          rimColor: '#f43f5e',
+        });
+        let hitCount = 0;
+        let comboTriggered = false;
+        const spreadOrigin = { x: sr.x, y: sr.y };
+        let sharedBudget: { remaining: number } | undefined;
+        let sharedTracker: Map<number, number> | undefined;
+        const c1Rank = Math.max(1, this.heroSkillState.slots.skill1.rank);
+
+        this.forEachEnemyNear(sr.x, sr.y, sr.radius + 42, (enemy) => {
+          if (
+            this.enemyHitsCircle(enemy, sr.x, sr.y, sr.radius) ||
+            this.enemyHitsCircle(enemy, this.px, this.py, sr.radius * 0.85)
+          ) {
+            hitCount += 1;
+            const marked = enemy.bloodMarkTimer > 0;
+            const dmg = marked
+              ? Math.round(slashDmg * reaperC2Cfg.comboDamageMult)
+              : slashDmg;
+            if (marked) {
+              comboTriggered = true;
+              spreadOrigin.x = enemy.x;
+              spreadOrigin.y = enemy.y;
+              sharedBudget = enemy.bloodMarkHealBudget;
+              sharedTracker = enemy.bloodMarkCastTracker;
+            }
+            this.damageEnemy(enemy, dmg, this.px, this.py, 75, undefined, undefined, {
+              slot: 'skill2',
+              castTracker: sr.castTracker,
+              isSkill: true,
+            });
+          }
+        });
+
+        if (hitCount > 0) {
+          const perHit = Math.max(1, Math.round(this.maxHp * reaperC2Cfg.shieldPerHitRatio));
+          const maxFromCast = Math.round(this.maxHp * reaperC2Cfg.maxCastShieldRatio);
+          const reqShield = Math.min(maxFromCast, hitCount * perHit);
+          const shieldRes = clampPlayerShieldAdd(this.playerShield, this.maxHp, reqShield);
+          this.playerShield = shieldRes.nextShield;
+          this.playerShieldTimer = Math.max(this.playerShieldTimer, reaperC2Cfg.shieldDuration);
+          if (shieldRes.added > 0) {
+            this.spawnDamageText(this.px, this.py - 28, `+${shieldRes.added} SHIELD`, '#7dd3fc', true);
+          }
+        }
+        if (comboTriggered) {
+          this.spawnDamageText(spreadOrigin.x, spreadOrigin.y - 24, 'COMBO!', '#ffd24a', true);
+          retroAudio.playComboBurst();
+          this.spreadBloodMarkFromHit(
+            spreadOrigin.x,
+            spreadOrigin.y,
+            reaperC2Cfg.comboSpreadCount,
+            reaperC2Cfg.comboSpreadRadius,
+            c1Rank,
+            sharedBudget,
+            sharedTracker
+          );
+        }
+      }
+    }
+
+    // Reaper Ult: Requiem of Souls 3 diagonal screen sweeps
+    if (this.reaperUltQueue) {
+      const rq = this.reaperUltQueue;
+      const rUltCfg = HERO_SKILLS_CONFIG.reaper.ultimate;
+      for (let i = rq.activeSweeps.length - 1; i >= 0; i--) {
+        rq.activeSweeps[i].life -= dt;
+        if (rq.activeSweeps[i].life <= 0) {
+          rq.activeSweeps.splice(i, 1);
+        }
+      }
+      if (rq.sweepsRemaining > 0) {
+        rq.timer -= dt;
+        if (rq.timer <= 0) {
+          rq.timer = rq.interval;
+          rq.sweepsRemaining -= 1;
+          const idx = rq.sweepIndex++;
+          const spanX = Math.max(420, this.viewW * 0.56);
+          const spanY = Math.max(260, this.viewH * 0.56);
+          const x1 = idx % 2 === 0 ? this.camX - spanX : this.camX + spanX;
+          const y1 = idx === 1 ? this.camY + spanY : this.camY - spanY;
+          const x2 = idx % 2 === 0 ? this.camX + spanX : this.camX - spanX;
+          const y2 = idx === 1 ? this.camY - spanY : this.camY + spanY;
+          rq.activeSweeps.push({
+            x1,
+            y1,
+            x2,
+            y2,
+            life: 0.36,
+            maxLife: 0.36,
+          });
+          const sweepDmg = computeHeroSkillDamage(
+            rq.baseDmg,
+            HEROES.reaper.damageMult,
+            this.passives,
+            this.metaUpgrades,
+            waveMult
+          );
+          let comboSpawned = false;
+          for (let ei = 0; ei < this.enemies.length; ei++) {
+            const enemy = this.enemies[ei];
+            if (enemy.koTimer > 0) continue;
+            const hitR = rUltCfg.sweepHalfWidth + (isBossKind(enemy.kind) ? 44 : enemy.radius);
+            if (this.distanceToSegmentSq(enemy.x, enemy.y, x1, y1, x2, y2) <= hitR * hitR) {
+              const marked = enemy.bloodMarkTimer > 0;
+              const dmg = marked ? Math.round(sweepDmg * rUltCfg.comboDamageMult) : sweepDmg;
+              if (marked && !comboSpawned) {
+                comboSpawned = true;
+                this.spawnDamageText(enemy.x, enemy.y - enemy.radius - 18, 'COMBO!', '#ffd24a', true);
+                retroAudio.playComboBurst();
+              }
+              const isHighTier =
+                isBossKind(enemy.kind) ||
+                enemy.isElite ||
+                enemy.kind === 'golem' ||
+                enemy.kind === 'shieldman';
+              if (isHighTier && this.hp > 0) {
+                const reqHeal = Math.max(1, Math.round(this.maxHp * rUltCfg.eliteBossHealRatio));
+                const allowed = clampSkillHealAmount(this.maxHp, reqHeal, rq.healedSoFar);
+                if (allowed > 0) {
+                  rq.healedSoFar += allowed;
+                  const actual = Math.min(allowed, Math.max(0, this.maxHp - this.hp));
+                  if (actual > 0) {
+                    this.hp += actual;
+                    this.spawnDamageText(this.px, this.py - 20, `+${actual}`, '#8fe08a');
+                  }
+                }
+              }
+              this.damageEnemy(enemy, dmg, this.px, this.py, 55, undefined, undefined, {
+                slot: 'ultimate',
+                castTracker: rq.castTracker,
+                isSkill: true,
+              });
+            }
+          }
+          for (let p = 0; p < 10; p++) {
+            const t = p / 9;
+            const px = x1 + (x2 - x1) * t;
+            const py = y1 + (y2 - y1) * t;
+            this.spawnParticle(
+              px,
+              py,
+              (Math.random() - 0.5) * 90,
+              (Math.random() - 0.5) * 90,
+              4,
+              0.26,
+              p % 2 === 0 ? '#c084fc' : '#f43f5e'
+            );
+          }
+          retroAudio.playCrystalZap();
+        }
+      }
+      if (rq.sweepsRemaining <= 0 && rq.activeSweeps.length === 0) {
+        this.reaperUltQueue = null;
+      }
+    }
+  }
+
+  private renderConsecratedZones(ctx: CanvasRenderingContext2D, nowSec: number): void {
+    for (const z of this.consecratedZones) {
+      const alpha = Math.min(1, z.life / 0.6) * 0.85;
+      ctx.save();
+      ctx.globalAlpha = 0.16 * alpha;
+      ctx.fillStyle = '#f2cf7e';
+      ctx.beginPath();
+      ctx.arc(z.x, z.y, z.radius, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.globalAlpha = 0.72 * alpha;
+      ctx.strokeStyle = '#f2cf7e';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(z.x, z.y, z.radius, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#fff6dc';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([10, 8]);
+      ctx.beginPath();
+      ctx.arc(z.x, z.y, z.radius * 0.66, nowSec * 0.6, nowSec * 0.6 + Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Subtle sanctuary cross at ground center
+      ctx.globalAlpha = 0.45 * alpha;
+      ctx.fillStyle = '#fef08a';
+      ctx.fillRect(Math.round(z.x - 18), Math.round(z.y - 3), 36, 6);
+      ctx.fillRect(Math.round(z.x - 3), Math.round(z.y - 18), 6, 36);
+      ctx.restore();
+    }
+  }
+
+  private renderRootTraps(ctx: CanvasRenderingContext2D, nowSec: number): void {
+    for (const trap of this.rootTraps) {
+      const alpha = Math.min(1, trap.life / 0.5) * 0.9;
+      ctx.save();
+      ctx.globalAlpha = 0.16 * alpha;
+      ctx.fillStyle = '#4d7c0f';
+      ctx.beginPath();
+      ctx.arc(trap.x, trap.y, trap.radius, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.globalAlpha = 0.78 * alpha;
+      ctx.strokeStyle = '#8dbb74';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([10, 6]);
+      ctx.beginPath();
+      ctx.arc(trap.x, trap.y, trap.radius, nowSec * 0.45, nowSec * 0.45 + Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.globalAlpha = 0.55 * alpha;
+      ctx.strokeStyle = '#d99b38';
+      ctx.lineWidth = 2;
+      for (let t = 0; t < 6; t++) {
+        const a = (t / 6) * Math.PI * 2 + nowSec * 0.25;
+        ctx.beginPath();
+        ctx.moveTo(trap.x + Math.cos(a) * 20, trap.y + Math.sin(a) * 20);
+        ctx.lineTo(trap.x + Math.cos(a + 0.35) * (trap.radius * 0.78), trap.y + Math.sin(a + 0.35) * (trap.radius * 0.78));
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
+
+  private renderWildHuntGround(ctx: CanvasRenderingContext2D): void {
+    if (!this.wildHuntQueue) return;
+    for (const drop of this.wildHuntQueue.drops) {
+      if (drop.struck) continue;
+      const p = 1 - drop.delay / Math.max(0.01, drop.maxDelay);
+      ctx.save();
+      ctx.strokeStyle = '#f2cf7e';
+      ctx.globalAlpha = 0.3 + p * 0.35;
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 6]);
+      ctx.beginPath();
+      ctx.arc(drop.x, drop.y, drop.radius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = 'rgba(141, 187, 116, 0.14)';
+      ctx.beginPath();
+      ctx.arc(drop.x, drop.y, Math.max(10, drop.radius * p), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  private renderWildHuntDrops(ctx: CanvasRenderingContext2D): void {
+    if (!this.wildHuntQueue) return;
+    for (const drop of this.wildHuntQueue.drops) {
+      if (!drop.struck) continue;
+      const alpha = Math.max(0, drop.flashLife / 0.22);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      for (let i = -1; i <= 1; i++) {
+        const ax = drop.x + i * 24;
+        const ay = drop.y + (i % 2 === 0 ? -6 : 8);
+        ctx.strokeStyle = '#8dbb74';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(ax + 24, ay - 150);
+        ctx.lineTo(ax, ay);
+        ctx.stroke();
+        ctx.fillStyle = '#fef08a';
+        ctx.fillRect(Math.round(ax - 3), Math.round(ay - 3), 6, 6);
+      }
+      ctx.restore();
+    }
+  }
+
+  private renderSkillArrows(ctx: CanvasRenderingContext2D): void {
+    for (const a of this.skillArrows) {
+      const ang = Math.atan2(a.vy, a.vx);
+      ctx.save();
+      ctx.translate(Math.round(a.x), Math.round(a.y));
+      ctx.rotate(ang);
+      if (a.isSecondarySpike) {
+        ctx.fillStyle = '#0c0d0b';
+        ctx.fillRect(-7, -3, 14, 6);
+        ctx.fillStyle = '#f2cf7e';
+        ctx.fillRect(-6, -2, 10, 4);
+        ctx.fillStyle = '#8dbb74';
+        ctx.fillRect(2, -3, 5, 6);
+      } else {
+        ctx.fillStyle = '#0c0d0b';
+        ctx.fillRect(-13, -4, 24, 8);
+        ctx.fillStyle = '#8dbb74';
+        ctx.fillRect(-11, -2, 16, 4);
+        ctx.fillStyle = '#f2cf7e';
+        ctx.fillRect(3, -3, 7, 6);
+        ctx.fillStyle = '#fff6dc';
+        ctx.fillRect(8, -1, 4, 2);
+      }
+      ctx.restore();
+    }
+  }
+
+  private renderMagmaArmor(ctx: CanvasRenderingContext2D, nowSec: number): void {
+    if (!this.magmaArmorAura) return;
+    const aura = this.magmaArmorAura;
+    const pulse = 0.8 + Math.sin(nowSec * 9) * 0.2;
+    ctx.save();
+    ctx.globalAlpha = 0.14 * pulse;
+    ctx.fillStyle = '#f97316';
+    ctx.beginPath();
+    ctx.arc(this.px, this.py, aura.radius, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.globalAlpha = 0.65 * pulse;
+    ctx.strokeStyle = '#fb923c';
+    ctx.lineWidth = 2.5;
+    ctx.setLineDash([8, 6]);
+    ctx.beginPath();
+    ctx.arc(this.px, this.py, aura.radius, -nowSec * 1.4, -nowSec * 1.4 + Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
+  private renderHellfireTelegraph(ctx: CanvasRenderingContext2D): void {
+    if (!this.hellfireQueue || !this.hellfireQueue.telegraphRadius) return;
+    const r = this.hellfireQueue.telegraphRadius;
+    const p = 1 - this.hellfireQueue.telegraphTimer / Math.max(0.01, this.hellfireQueue.telegraphMax);
+    ctx.save();
+    ctx.globalAlpha = 0.18 + p * 0.16;
+    ctx.strokeStyle = '#fb923c';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([8, 8]);
+    ctx.beginPath();
+    ctx.arc(this.px, this.py, r, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
+  private renderHellfireRings(ctx: CanvasRenderingContext2D): void {
+    if (!this.hellfireQueue) return;
+    for (const ring of this.hellfireQueue.rings) {
+      const t = 1 - ring.life / Math.max(0.01, ring.maxLife);
+      const curR = ring.radius + (ring.maxRadius - ring.radius) * Math.min(1, t * 1.5);
+      const alpha = Math.max(0, ring.life / ring.maxLife);
+      ctx.save();
+      ctx.globalAlpha = alpha * 0.85;
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = 10;
+      ctx.beginPath();
+      ctx.arc(ring.x, ring.y, curR, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(ring.x, ring.y, Math.max(4, curR - 4), 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  private renderReaperSweeps(ctx: CanvasRenderingContext2D): void {
+    if (!this.reaperUltQueue) return;
+    for (const sw of this.reaperUltQueue.activeSweeps) {
+      const alpha = Math.max(0, sw.life / Math.max(0.01, sw.maxLife));
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.globalAlpha = alpha * 0.42;
+      ctx.strokeStyle = '#7e22ce';
+      ctx.lineWidth = 44;
+      ctx.beginPath();
+      ctx.moveTo(sw.x1, sw.y1);
+      ctx.lineTo(sw.x2, sw.y2);
+      ctx.stroke();
+
+      ctx.globalAlpha = alpha * 0.88;
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = 14;
+      ctx.beginPath();
+      ctx.moveTo(sw.x1, sw.y1);
+      ctx.lineTo(sw.x2, sw.y2);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#fef2f2';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(sw.x1, sw.y1);
+      ctx.lineTo(sw.x2, sw.y2);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  private renderStormfallGround(ctx: CanvasRenderingContext2D): void {
+    if (!this.stormfallQueue) return;
+    for (const st of this.stormfallQueue.strikes) {
+      if (st.struck) continue;
+      const p = 1 - st.delay / Math.max(0.01, st.maxDelay);
+      ctx.save();
+      ctx.strokeStyle = '#7dd3fc';
+      ctx.globalAlpha = 0.45 + p * 0.45;
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 6]);
+      ctx.beginPath();
+      ctx.arc(st.x, st.y, st.radius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = 'rgba(125, 211, 252, 0.15)';
+      ctx.beginPath();
+      ctx.arc(st.x, st.y, Math.max(8, st.radius * p), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  private renderStormfallBolts(ctx: CanvasRenderingContext2D): void {
+    if (!this.stormfallQueue) return;
+    for (const st of this.stormfallQueue.strikes) {
+      if (!st.struck) continue;
+      const alpha = Math.max(0, st.boltLife / 0.2);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 8;
+      this.drawJaggedZap(ctx, st.x + 12, st.y - 260, st.x, st.y);
+      ctx.strokeStyle = '#e0f2fe';
+      ctx.lineWidth = 3;
+      this.drawJaggedZap(ctx, st.x + 12, st.y - 260, st.x, st.y);
+      ctx.restore();
+    }
+  }
+
+  private renderThunderStepAfterimages(ctx: CanvasRenderingContext2D): void {
+    const spr = getWhiteSprite(HERO_SPRITES.volt, 3, 1);
+    for (const g of this.thunderStepAfterimages) {
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, g.life / g.maxLife) * 0.65;
+      ctx.translate(Math.round(g.x), Math.round(g.y));
+      ctx.scale(g.dir, 1);
+      ctx.drawImage(spr, Math.round(-spr.width / 2), Math.round(-spr.height / 2));
+      ctx.restore();
+    }
+  }
+
+  private renderSkillSlashArcs(ctx: CanvasRenderingContext2D): void {
+    for (const arc of this.skillSlashArcs) {
+      const progress = 1 - arc.life / arc.maxLife;
+      const alpha = Math.max(0, 1 - progress);
+      ctx.save();
+      ctx.translate(arc.x, arc.y);
+      ctx.rotate(arc.angle);
+      ctx.globalAlpha = alpha * 0.3;
+      ctx.fillStyle = arc.color;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.arc(0, 0, arc.range, -arc.coneRad * 0.5, arc.coneRad * 0.5);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.globalAlpha = alpha * 0.92;
+      ctx.strokeStyle = arc.color;
+      ctx.lineWidth = 10;
+      ctx.beginPath();
+      ctx.arc(0, 0, arc.range - 6, -arc.coneRad * 0.5, arc.coneRad * 0.5);
+      ctx.stroke();
+
+      ctx.strokeStyle = arc.rimColor;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(0, 0, arc.range - 3, -arc.coneRad * 0.45, arc.coneRad * 0.45);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  private renderEnemySkillMarks(ctx: CanvasRenderingContext2D, nowSec: number): void {
+    const halfW = this.viewW * 0.5 + 80;
+    const halfH = this.viewH * 0.5 + 80;
+    for (const e of this.enemies) {
+      if (e.koTimer > 0) continue;
+      if (
+        e.shockMarkTimer <= 0 &&
+        e.judgeMarkTimer <= 0 &&
+        e.rootMarkTimer <= 0 &&
+        e.bloodMarkTimer <= 0
+      ) {
+        continue;
+      }
+      if (Math.abs(e.x - this.camX) > halfW || Math.abs(e.y - this.camY) > halfH) continue;
+      let cursorY = e.y - (isBossKind(e.kind) ? 54 : e.radius + 20);
+      if (e.shockMarkTimer > 0) {
+        const bob = Math.sin(nowSec * 14 + e.id) * 1.5;
+        ctx.fillStyle = '#080a08';
+        ctx.fillRect(Math.round(e.x - 5), Math.round(cursorY + bob - 5), 10, 10);
+        ctx.fillStyle = '#7dd3fc';
+        ctx.fillRect(Math.round(e.x - 2), Math.round(cursorY + bob - 4), 5, 2);
+        ctx.fillRect(Math.round(e.x - 4), Math.round(cursorY + bob - 2), 6, 2);
+        ctx.fillRect(Math.round(e.x - 2), Math.round(cursorY + bob), 5, 2);
+        ctx.fillRect(Math.round(e.x - 3), Math.round(cursorY + bob + 2), 3, 2);
+        cursorY -= 12;
+      }
+      if (e.judgeMarkTimer > 0) {
+        ctx.fillStyle = '#080a08';
+        ctx.fillRect(Math.round(e.x - 5), Math.round(cursorY - 5), 10, 10);
+        ctx.fillStyle = '#f2cf7e';
+        ctx.fillRect(Math.round(e.x - 1), Math.round(cursorY - 4), 2, 8);
+        ctx.fillRect(Math.round(e.x - 4), Math.round(cursorY - 2), 8, 2);
+        cursorY -= 12;
+      }
+      if (e.rootMarkTimer > 0) {
+        ctx.fillStyle = '#080a08';
+        ctx.fillRect(Math.round(e.x - 5), Math.round(cursorY - 5), 10, 10);
+        ctx.fillStyle = '#4d7c0f';
+        ctx.fillRect(Math.round(e.x - 4), Math.round(cursorY - 3), 8, 6);
+        ctx.fillStyle = '#8dbb74';
+        ctx.fillRect(Math.round(e.x - 3), Math.round(cursorY - 1), 6, 2);
+        ctx.fillStyle = '#f2cf7e';
+        ctx.fillRect(Math.round(e.x - 1), Math.round(cursorY - 4), 2, 8);
+        cursorY -= 12;
+      }
+      if (e.bloodMarkTimer > 0) {
+        const pulse = Math.sin(nowSec * 10 + e.id) > 0 ? '#ef4444' : '#f43f5e';
+        ctx.fillStyle = '#080a08';
+        ctx.fillRect(Math.round(e.x - 5), Math.round(cursorY - 5), 10, 10);
+        ctx.fillStyle = '#991b1b';
+        ctx.fillRect(Math.round(e.x - 3), Math.round(cursorY - 3), 6, 6);
+        ctx.fillStyle = pulse;
+        ctx.fillRect(Math.round(e.x - 1), Math.round(cursorY - 4), 2, 8);
+        ctx.fillRect(Math.round(e.x - 4), Math.round(cursorY - 1), 8, 2);
+      }
+    }
   }
 }

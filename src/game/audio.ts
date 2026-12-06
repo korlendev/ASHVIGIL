@@ -1870,6 +1870,237 @@ class RetroAudioEngine {
       });
     });
   }
+
+  playSkillUnlock(): void {
+    const notes = [587.33, 739.99, 880.0, 1174.66];
+    notes.forEach((n, idx) => {
+      this.playTone({
+        type: 'triangle',
+        freqStart: n,
+        freqEnd: n * 1.015,
+        duration: 0.14,
+        gain: 0.068,
+        delay: idx * 0.055,
+        echo: true,
+      });
+    });
+  }
+
+  playSkillReady(): void {
+    this.playTone({
+      type: 'sine',
+      freqStart: 987.77,
+      freqEnd: 1318.51,
+      duration: 0.11,
+      gain: 0.048,
+      echo: true,
+    });
+  }
+
+  playComboBurst(): void {
+    this.playTone({
+      type: 'triangle',
+      freqStart: 659.25,
+      freqEnd: 1318.51,
+      duration: 0.16,
+      gain: 0.082,
+      echo: true,
+    });
+    this.playNoiseBurst({
+      duration: 0.12,
+      gain: 0.085,
+      filterType: 'bandpass',
+      freqStart: 2800,
+      freqEnd: 900,
+      q: 2.0,
+      echo: true,
+    });
+  }
+
+  playHeroSkillCast(heroId: 'volt' | 'paladin' | 'ranger' | 'pyro' | 'reaper', slot: 'skill1' | 'skill2' | 'ultimate'): void {
+    if (heroId === 'volt') {
+      if (slot === 'skill1') {
+        this.playNoiseBurst({
+          duration: 0.14,
+          gain: 0.11,
+          filterType: 'bandpass',
+          freqStart: 3600,
+          freqEnd: 1100,
+          q: 2.2,
+          echo: true,
+        });
+        this.playTone({ type: 'sawtooth', freqStart: 980, freqEnd: 320, duration: 0.14, gain: 0.075, cutoff: 2600 });
+      } else if (slot === 'skill2') {
+        this.playNoiseBurst({
+          duration: 0.18,
+          gain: 0.12,
+          filterType: 'bandpass',
+          freqStart: 4200,
+          freqEnd: 700,
+          q: 2.0,
+          echo: true,
+        });
+        this.playTone({ type: 'triangle', freqStart: 740, freqEnd: 1480, duration: 0.16, gain: 0.08, echo: true });
+      } else {
+        this.duckMusic(0.35, 0.14);
+        this.playNoiseBurst({
+          duration: 0.34,
+          gain: 0.16,
+          filterType: 'bandpass',
+          freqStart: 3800,
+          freqEnd: 420,
+          q: 1.8,
+          echo: true,
+        });
+        this.playTone({ type: 'sawtooth', freqStart: 520, freqEnd: 110, duration: 0.34, gain: 0.1, cutoff: 1900, echo: true });
+      }
+      return;
+    }
+
+    if (heroId === 'paladin') {
+      if (slot === 'skill1') {
+        this.playTone({ type: 'triangle', freqStart: 260, freqEnd: 88, duration: 0.16, gain: 0.11 });
+        this.playNoiseBurst({
+          duration: 0.12,
+          gain: 0.12,
+          filterType: 'lowpass',
+          freqStart: 1400,
+          freqEnd: 320,
+        });
+      } else if (slot === 'skill2') {
+        const chord = [392.0, 493.88, 587.33];
+        chord.forEach((f, idx) => {
+          this.playTone({
+            type: 'sine',
+            freqStart: f,
+            freqEnd: f * 1.01,
+            duration: 0.32,
+            gain: 0.06,
+            delay: idx * 0.04,
+            echo: true,
+          });
+        });
+      } else {
+        this.duckMusic(0.38, 0.12);
+        this.playTone({ type: 'triangle', freqStart: 329.63, freqEnd: 659.25, duration: 0.28, gain: 0.095, echo: true });
+        this.playTone({ type: 'sine', freqStart: 493.88, freqEnd: 987.77, duration: 0.32, gain: 0.08, delay: 0.06, echo: true });
+        this.playNoiseBurst({
+          duration: 0.22,
+          gain: 0.12,
+          filterType: 'lowpass',
+          freqStart: 1800,
+          freqEnd: 280,
+        });
+      }
+      return;
+    }
+
+    if (heroId === 'ranger') {
+      if (slot === 'skill1') {
+        this.playNoiseBurst({
+          duration: 0.13,
+          gain: 0.1,
+          filterType: 'bandpass',
+          freqStart: 2800,
+          freqEnd: 1200,
+          q: 2.4,
+        });
+        this.playTone({ type: 'triangle', freqStart: 780, freqEnd: 340, duration: 0.11, gain: 0.08 });
+      } else if (slot === 'skill2') {
+        this.playNoiseBurst({
+          duration: 0.22,
+          gain: 0.13,
+          filterType: 'lowpass',
+          freqStart: 900,
+          freqEnd: 220,
+        });
+        this.playTone({ type: 'sawtooth', freqStart: 195, freqEnd: 92, duration: 0.24, gain: 0.075, cutoff: 640 });
+      } else {
+        this.duckMusic(0.35, 0.14);
+        this.playTone({ type: 'triangle', freqStart: 440, freqEnd: 659.25, duration: 0.24, gain: 0.09, echo: true });
+        this.playTone({ type: 'sine', freqStart: 659.25, freqEnd: 880, duration: 0.26, gain: 0.075, delay: 0.06, echo: true });
+        this.playNoiseBurst({
+          duration: 0.28,
+          gain: 0.11,
+          filterType: 'bandpass',
+          freqStart: 3200,
+          freqEnd: 1400,
+          q: 2.0,
+          echo: true,
+        });
+      }
+      return;
+    }
+
+    if (heroId === 'pyro') {
+      if (slot === 'skill1') {
+        this.playNoiseBurst({
+          duration: 0.2,
+          gain: 0.13,
+          filterType: 'bandpass',
+          freqStart: 1400,
+          freqEnd: 360,
+          q: 1.3,
+        });
+        this.playTone({ type: 'sawtooth', freqStart: 280, freqEnd: 110, duration: 0.18, gain: 0.075, cutoff: 900 });
+      } else if (slot === 'skill2') {
+        this.playTone({ type: 'triangle', freqStart: 220, freqEnd: 440, duration: 0.22, gain: 0.085, echo: true });
+        this.playNoiseBurst({
+          duration: 0.18,
+          gain: 0.12,
+          filterType: 'lowpass',
+          freqStart: 1600,
+          freqEnd: 420,
+        });
+      } else {
+        this.duckMusic(0.4, 0.12);
+        this.playNoiseBurst({
+          duration: 0.36,
+          gain: 0.16,
+          filterType: 'lowpass',
+          freqStart: 1200,
+          freqEnd: 180,
+          echo: true,
+        });
+        this.playTone({ type: 'sawtooth', freqStart: 160, freqEnd: 58, duration: 0.36, gain: 0.105, cutoff: 760, echo: true });
+      }
+      return;
+    }
+
+    if (heroId === 'reaper') {
+      if (slot === 'skill1') {
+        this.playTone({ type: 'sine', freqStart: 698.46, freqEnd: 523.25, duration: 0.22, gain: 0.08, echo: true });
+        this.playTone({ type: 'triangle', freqStart: 349.23, freqEnd: 261.63, duration: 0.24, gain: 0.06, delay: 0.04, echo: true });
+      } else if (slot === 'skill2') {
+        this.playNoiseBurst({
+          duration: 0.2,
+          gain: 0.12,
+          filterType: 'bandpass',
+          freqStart: 600,
+          freqEnd: 2200,
+          q: 1.8,
+          echo: true,
+        });
+        this.playTone({ type: 'sawtooth', freqStart: 380, freqEnd: 145, duration: 0.22, gain: 0.085, cutoff: 1300, echo: true });
+      } else {
+        this.duckMusic(0.4, 0.12);
+        this.playTone({ type: 'sawtooth', freqStart: 293.66, freqEnd: 110, duration: 0.34, gain: 0.095, cutoff: 1100, echo: true });
+        this.playTone({ type: 'sine', freqStart: 587.33, freqEnd: 440, duration: 0.34, gain: 0.075, delay: 0.05, echo: true });
+        this.playNoiseBurst({
+          duration: 0.28,
+          gain: 0.14,
+          filterType: 'bandpass',
+          freqStart: 2600,
+          freqEnd: 520,
+          q: 1.6,
+          echo: true,
+        });
+      }
+      return;
+    }
+
+    this.playTone({ type: 'triangle', freqStart: 520, freqEnd: 240, duration: 0.16, gain: 0.075, echo: true });
+  }
 }
 
 export const retroAudio = new RetroAudioEngine();

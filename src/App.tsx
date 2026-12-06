@@ -13,6 +13,7 @@ import {
 import { TitleScreen, type TitleMenuStep } from './components/TitleScreen';
 import { retroAudio } from './game/audio';
 import { PixelSwarmEngine, type LiveFrameTelemetry } from './game/engine';
+import { createInitialHeroSkillState, toHeroSkillHudSnapshot } from './game/heroSkills';
 import { TRANSLATIONS } from './game/i18n';
 import { prewarmSceneArt } from './game/sceneArt';
 import {
@@ -55,9 +56,11 @@ const TOUCH_MODE_STORAGE_KEY = 'ashvigil_touch_mode';
 const INITIAL_HUD: HudSnapshot = {
   hp: 100,
   maxHp: 100,
+  playerShield: 0,
   xp: 0,
   xpToNext: xpRequiredForLevel(1),
   level: 1,
+  heroId: 'ranger',
   elapsedSeconds: 0,
   targetDurationSeconds: RUN_TARGET_SECONDS,
   kills: 0,
@@ -91,6 +94,7 @@ const INITIAL_HUD: HudSnapshot = {
     enemies: [],
     hearts: [],
   },
+  heroSkills: toHeroSkillHudSnapshot(createInitialHeroSkillState('ranger', 1)),
 };
 
 function loadMetaSave(): MetaSaveData {
@@ -350,9 +354,18 @@ export default function App() {
 
     const params = new URLSearchParams(window.location.search);
     if (params.get('autostart') === '1') {
+      const paramHero = params.get('hero') as HeroId | null;
       const paramMap = params.get('map') as MapId | null;
       const paramMode = params.get('mode') as GameMode | null;
       const paramDiff = params.get('difficulty') as DifficultyId | null;
+      const startHero: HeroId =
+        paramHero === 'ranger' ||
+        paramHero === 'pyro' ||
+        paramHero === 'volt' ||
+        paramHero === 'reaper' ||
+        paramHero === 'paladin'
+          ? paramHero
+          : 'ranger';
       const startMap: MapId = paramMap && paramMap in MAP_CONFIGS ? paramMap : 'courtyard';
       const startMode: GameMode =
         paramMode === 'campaign' || paramMode === 'endless' ? paramMode : 'standard';
@@ -370,12 +383,13 @@ export default function App() {
         paramBoss === 'loiVuong'
           ? paramBoss
           : undefined;
+      setSelectedHero(startHero);
       setSelectedMap(startMap);
       setSelectedMode(startMode);
       setSelectedDifficulty(startDiff);
       bankedRunGoldRef.current = 0;
       engine.startRun({
-        heroId: 'ranger',
+        heroId: startHero,
         mapId: startMap,
         mode: startMode,
         difficulty: startDiff,
@@ -401,7 +415,7 @@ export default function App() {
           totalGold: initialMeta.gold,
           wave: isVictory ? 6 : 4,
           campaignStage: 1,
-          heroId: 'ranger',
+          heroId: startHero,
           mapId: startMap,
           mode: startMode,
           difficulty: startDiff,
@@ -660,6 +674,30 @@ export default function App() {
         }
       }
 
+      if (
+        gameState === 'playing' &&
+        !e.repeat &&
+        !settingsOpen &&
+        !armoryOpen &&
+        !handbookOpen
+      ) {
+        if (e.code === 'KeyQ') {
+          e.preventDefault();
+          engineRef.current?.triggerHeroSkill('skill1');
+          return;
+        }
+        if (e.code === 'KeyE') {
+          e.preventDefault();
+          engineRef.current?.triggerHeroSkill('skill2');
+          return;
+        }
+        if (e.code === 'KeyF') {
+          e.preventDefault();
+          engineRef.current?.triggerHeroSkill('ultimate');
+          return;
+        }
+      }
+
       if (e.code === 'KeyM') {
         e.preventDefault();
         handleToggleMute();
@@ -761,6 +799,7 @@ export default function App() {
           onTouchMove={(dx, dy) => engineRef.current?.setTouchMove(dx, dy)}
           onTouchDash={() => engineRef.current?.triggerDash() ?? false}
           onTouchSprint={(held) => engineRef.current?.setTouchSprint(held)}
+          onTriggerSkill={(slot) => engineRef.current?.triggerHeroSkill(slot)}
         />
       )}
 

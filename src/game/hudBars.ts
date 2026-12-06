@@ -12,7 +12,7 @@
 import { computeSafeCornerCss, computeSafeEdgeCss, type SafeAreaSide, type SafeCorner } from './viewport';
 
 export interface HudState {
-  hp: number; maxHp: number; energy: number; xp: number; xpNext: number; level: number;
+  hp: number; maxHp: number; shield?: number; energy: number; xp: number; xpNext: number; level: number;
 }
 
 export interface HudBarsOptions {
@@ -26,6 +26,7 @@ const H = {
   ink: '#080a08', track: '#151915', edge: '#595241', edgeLight: '#837860',
   bronze: '#d99b38', gold: '#f2cf7e', white: '#fff6dc',
   hp: ['#ef6a5e', '#b93838', '#7d2329'], hpTrail: '#f2cf7e', heal: '#8fe08a',
+  shield: ['#e0f2fe', '#7dd3fc', '#38bdf8'],
   en: ['#ffe08a', '#e3a62f', '#99661b'], enLow: ['#b08b62', '#7a5a3c', '#523a27'],
   xp: ['#c4f27a', '#74b843', '#44752c'],
 };
@@ -50,9 +51,10 @@ export class HudBars {
   private dpr = 1; private s = 1;
   private topW = 0; private topH = 0; private botW = 0; private botH = 0;
 
-  private state: HudState = { hp: 1, maxHp: 1, energy: 1, xp: 0, xpNext: 1, level: 1 };
+  private state: HudState = { hp: 1, maxHp: 1, shield: 0, energy: 1, xp: 0, xpNext: 1, level: 1 };
   private started = false;
   private hpFill = 1; private hpTrail = 1; private hpWait = 0;
+  private shieldFill = 0;
   private hurt = 0; private healed = 0;
   private enFill = 1; private enTrail = 1; private enReady = 0;
   private xpFill = 0; private level = 1; private gain = 0; private levelUp = 0;
@@ -83,10 +85,12 @@ export class HudBars {
     const prev = this.state;
     this.state = { ...next };
     const hp = lim(next.hp / next.maxHp, 0, 1);
+    const sh = lim((next.shield ?? 0) / Math.max(1, next.maxHp), 0, 1);
     if (!this.started || next.level < this.level) {
       // Lần đầu hoặc chơi lại: nhảy thẳng tới giá trị, không phát hiệu ứng.
       this.started = true;
       this.hpFill = this.hpTrail = hp;
+      this.shieldFill = sh;
       this.enFill = this.enTrail = next.energy;
       this.level = next.level;
       this.xpFill = lim(next.xp / next.xpNext, 0, 1);
@@ -203,7 +207,9 @@ export class HudBars {
   private update(dt: number) {
     const st = this.state;
     const hp = lim(st.hp / st.maxHp, 0, 1);
+    const sh = lim((st.shield ?? 0) / Math.max(1, st.maxHp), 0, 1);
     this.hpFill = ease(this.hpFill, hp, hp > this.hpFill ? 7 : 30, dt);
+    this.shieldFill = ease(this.shieldFill, sh, sh > this.shieldFill ? 16 : 22, dt);
     this.hpWait -= dt;
     if (this.hpTrail < this.hpFill) this.hpTrail = this.hpFill;
     else if (this.hpWait <= 0) this.hpTrail = ease(this.hpTrail, this.hpFill, 6, dt);
@@ -311,11 +317,13 @@ export class HudBars {
     const low = st.hp / st.maxHp <= 0.3;
     const shake = Math.sin(this.time * 85) * this.hurt * 3 * s;
 
-    // ── MÁU ──
+    // ── MÁU (+ KHIÊN) ──
+    const shieldAmt = Math.max(0, Math.round(st.shield ?? 0));
+    const hasShield = shieldAmt > 0 || this.shieldFill > 0.004;
     g.save();
     g.translate(shake, 0);
     const pulse = low ? (Math.sin(this.time * 8) + 1) / 2 : 0;
-    const rim = this.hurt > 0.5 ? H.white : pulse > 0.5 ? H.hp[0] : H.edge;
+    const rim = this.hurt > 0.5 ? H.white : hasShield ? H.shield[1] : pulse > 0.5 ? H.hp[0] : H.edge;
     this.frameBox(g, 0, y, box, box, rim);
     const beat = Math.pow(Math.max(0, Math.sin(this.time * (low ? 9 : 4))), 6) * 0.18;
     this.icon(g, HEART, box / 2, y + box / 2, 1.55 * s * (1 + beat), H.hp[1], H.white);
@@ -324,13 +332,33 @@ export class HudBars {
     if (this.hpTrail > this.hpFill) { g.fillStyle = H.hpTrail; g.fillRect(a.x, a.y, a.w * this.hpTrail, a.h); }
     if (hpTarget > this.hpFill) { g.fillStyle = 'rgba(143,224,138,0.55)'; g.fillRect(a.x, a.y, a.w * hpTarget, a.h); }
     this.fillBar(g, a.x, a.y, a.w * this.hpFill, a.h, H.hp, 45);
+    if (hasShield) {
+      const sw = a.w * lim(this.shieldFill, 0, 1);
+      if (sw > 0.5) {
+        g.save();
+        g.globalAlpha = 0.78;
+        g.fillStyle = H.shield[1];
+        g.fillRect(a.x, a.y, sw, Math.max(3, a.h * 0.42));
+        g.globalAlpha = 0.95;
+        g.fillStyle = H.shield[0];
+        g.fillRect(a.x, a.y, sw, Math.max(1.5, 2 * s));
+        g.globalAlpha = 0.32;
+        g.fillStyle = H.shield[2];
+        g.fillRect(a.x, a.y, sw, a.h);
+        g.restore();
+      }
+    }
     this.ticks(g, a.x, a.y, a.w, a.h, 10);
     if (this.healed > 0) {
       g.globalAlpha = this.healed * 0.45; g.fillStyle = H.heal; g.fillRect(a.x, a.y, a.w * this.hpFill, a.h); g.globalAlpha = 1;
     }
-    const hpText = this.compact
-      ? `${Math.ceil(st.hp)}/${Math.round(st.maxHp)}`
-      : `${Math.ceil(st.hp)} / ${Math.round(st.maxHp)} ${this.opt.labels.hp}`;
+    const hpText = shieldAmt > 0
+      ? (this.compact
+          ? `${Math.ceil(st.hp)}+${shieldAmt}/${Math.round(st.maxHp)}`
+          : `${Math.ceil(st.hp)} (+${shieldAmt}) / ${Math.round(st.maxHp)} ${this.opt.labels.hp}`)
+      : (this.compact
+          ? `${Math.ceil(st.hp)}/${Math.round(st.maxHp)}`
+          : `${Math.ceil(st.hp)} / ${Math.round(st.maxHp)} ${this.opt.labels.hp}`);
     this.label(g, hpText, a.x + a.w / 2, a.y + a.h / 2, 11.5 * s, H.white, 'center', Math.max(20, a.w - 4));
     g.restore();
 

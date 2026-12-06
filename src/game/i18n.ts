@@ -2,6 +2,8 @@ import type {
   DifficultyId,
   GameMode,
   HeroId,
+  HeroSkillId,
+  HeroSkillSlot,
   Language,
   MapId,
   MetaUpgradeId,
@@ -196,6 +198,19 @@ export interface TranslationDict {
   tonicSubtitle: string;
   upgradeBoostLabel: string;
   newWeaponPrefix: string;
+  skillsUi: {
+    shieldLabel: string;
+    unlockBanner: string;
+    rankUpBanner: string;
+    comboTag: string;
+    unlockAtPrefix: string;
+    keys: Record<HeroSkillSlot, string>;
+    slotLabels: Record<HeroSkillSlot, string>;
+    heroSkillsSection: string;
+    skillDamageLabel: string;
+  };
+  heroSkills: Record<HeroSkillId, { name: string; desc: string }>;
+  heroCombos: Record<HeroId, string>;
 }
 
 export const TRANSLATIONS: Record<Language, TranslationDict> = {
@@ -506,6 +521,41 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
     tonicSubtitle: 'Hồi ngay +35 Máu & +500 Điểm',
     upgradeBoostLabel: 'Tăng sát thương, tốc độ & số tia',
     newWeaponPrefix: 'Vũ khí mới',
+    skillsUi: {
+      shieldLabel: 'Khiên',
+      unlockBanner: 'MỞ KHÓA KỸ NĂNG',
+      rankUpBanner: 'THĂNG BẬC KỸ NĂNG',
+      comboTag: 'COMBO!',
+      unlockAtPrefix: 'Lv.',
+      keys: { skill1: 'Q', skill2: 'E', ultimate: 'F' },
+      slotLabels: { skill1: 'Chiêu 1', skill2: 'Chiêu 2', ultimate: 'Ultimate' },
+      heroSkillsSection: 'KỸ NĂNG CHỦ ĐỘNG',
+      skillDamageLabel: 'Kỹ năng Anh hùng',
+    },
+    heroSkills: {
+      volt_c1: { name: 'Trảm Lôi', desc: 'Chém cung sét trước mặt, gắn dấu Tích Điện 4.5s.' },
+      volt_c2: { name: 'Lôi Bộ', desc: 'Lướt điện xuyên qua kẻ thù, bất tử 0.22s & để lại tàn ảnh sét.' },
+      volt_ult: { name: 'Thiên Lôi Giáng', desc: 'Gọi 8/10 tia sét đánh xuống cụm quái đông nhất & Boss.' },
+      paladin_c1: { name: 'Thiết Phán', desc: 'Đập khiên nón 120°, ngắt đòn quái thường & gắn Phán Xét.' },
+      paladin_c2: { name: 'Thánh Địa', desc: 'Vùng thánh ấn giảm sát thương nhận, gây ST & hồi Máu theo nhịp.' },
+      paladin_ult: { name: 'Thành Lũy Cuối Cùng', desc: 'Tạo Khiên bạc + phóng 2 sóng thánh quang đẩy lùi & làm chậm Boss.' },
+      ranger_c1: { name: 'Mưa Tên Gai', desc: 'Bắn quạt 3/5/7 tên gai xuyên phá ưu tiên mục tiêu nguy hiểm.' },
+      ranger_c2: { name: 'Bẫy Rễ Gai', desc: 'Đặt vùng rễ làm chậm, gây ST & gắn dấu Quấn Rễ.' },
+      ranger_ult: { name: 'Cuộc Săn Hoang Dã', desc: 'Gọi 5 đợt mưa tên lên các mục tiêu nguy hiểm nhất.' },
+      pyro_c1: { name: 'Quạt Hỏa', desc: 'Phun lửa hình quạt thiêu đốt kẻ thù trong 3.5s.' },
+      pyro_c2: { name: 'Giáp Nham Hỏa', desc: 'Nhận Khiên & thiêu đốt quái áp sát.' },
+      pyro_ult: { name: 'Hỏa Ngục Phun Trào', desc: '3 đợt dung nham mở rộng thiêu đốt & giảm ST nhận.' },
+      reaper_c1: { name: 'Huyết Ấn', desc: 'Đánh dấu kẻ thù chịu thêm ST & hồi Máu khi hạ gục.' },
+      reaper_c2: { name: 'Đoạt Hồn', desc: 'Kéo quái thường về trước mặt rồi chém tạo Khiên.' },
+      reaper_ult: { name: 'Khúc Ai Hồn', desc: '3 lượt bóng tử thần quét ngang vùng nhìn & hút sinh lực.' },
+    },
+    heroCombos: {
+      volt: 'Lôi Bộ trúng quái Tích Điện nổ sét lan +60% ST & hoàn 3s hồi Trảm Lôi.',
+      paladin: 'Quái mang Phán Xét trong Thánh Địa chịu +40% ST và bị làm chậm.',
+      ranger: 'Mưa Tên Gai trúng mục tiêu Quấn Rễ gây +50% ST & văng 2 gai phụ.',
+      pyro: 'Bật Giáp Nham Hỏa kích nổ toàn bộ quái đang Cháy xung quanh.',
+      reaper: 'Đoạt Hồn / Khúc Ai Hồn trúng mục tiêu Huyết Ấn gây 1.5x ST & lây ấn.',
+    },
   },
   en: {
     gameTitle: 'ASHVIGIL',
@@ -814,5 +864,40 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
     tonicSubtitle: 'Restore +35 HP & +500 Score',
     upgradeBoostLabel: 'Boost damage, cadence & count',
     newWeaponPrefix: 'New Weapon',
+    skillsUi: {
+      shieldLabel: 'Shield',
+      unlockBanner: 'SKILL UNLOCKED',
+      rankUpBanner: 'SKILL RANK UP',
+      comboTag: 'COMBO!',
+      unlockAtPrefix: 'Lv.',
+      keys: { skill1: 'Q', skill2: 'E', ultimate: 'F' },
+      slotLabels: { skill1: 'Skill 1', skill2: 'Skill 2', ultimate: 'Ultimate' },
+      heroSkillsSection: 'ACTIVE SKILLS',
+      skillDamageLabel: 'Hero Skills',
+    },
+    heroSkills: {
+      volt_c1: { name: 'Volt Crescent', desc: 'Electric crescent slash marking foes with Shock for 4.5s.' },
+      volt_c2: { name: 'Thunder Step', desc: 'Lightning dash with 0.22s invulnerability and afterimage bolts.' },
+      volt_ult: { name: 'Stormfall', desc: 'Calls 8/10 lightning strikes onto dense packs and bosses.' },
+      paladin_c1: { name: 'Iron Verdict', desc: '120° shield slam interrupting enemy windups & applying Verdict.' },
+      paladin_c2: { name: 'Consecrated Ground', desc: 'Sanctuary aura reducing damage taken, pulsing damage & healing.' },
+      paladin_ult: { name: 'Last Bastion', desc: 'Grants silver Shield + twin holy waves knocking back & slowing bosses.' },
+      ranger_c1: { name: 'Thorn Volley', desc: 'Fires a piercing fan of 3/5/7 barbed arrows at priority threats.' },
+      ranger_c2: { name: 'Briar Snare', desc: 'Roots and slows enemies in a thorny patch with Root Mark.' },
+      ranger_ult: { name: 'Wild Hunt', desc: 'Rains 5 gilded arrow volleys onto dangerous targets.' },
+      pyro_c1: { name: 'Cinder Fan', desc: 'Conical flame blast igniting enemies for 3.5s.' },
+      pyro_c2: { name: 'Molten Aegis', desc: 'Grants Shield and scorches nearby enemies.' },
+      pyro_ult: { name: 'Inferno Eruption', desc: '3 expanding lava rings burning foes & reducing damage taken.' },
+      reaper_c1: { name: 'Blood Sigil', desc: 'Marks enemies for amplified damage & heals on kill.' },
+      reaper_c2: { name: 'Soul Rend', desc: 'Pulls regular foes inward and cleaves to generate Shield.' },
+      reaper_ult: { name: 'Requiem of Souls', desc: '3 spectral reaper sweeps across the arena stealing HP.' },
+    },
+    heroCombos: {
+      volt: 'Thunder Step hitting Shocked foes triggers a 120px +60% blast & refunds 3s on Skill 1.',
+      paladin: 'Judged foes inside Consecrated Ground take +40% damage and are slowed.',
+      ranger: 'Thorn Volley on Rooted targets deals +50% damage & splinters 2 thorns.',
+      pyro: 'Molten Aegis detonates all Burning foes nearby.',
+      reaper: 'Soul Rend / Requiem hits on Blood Sigil foes deal 1.5x damage & spread sigils.',
+    },
   },
 };

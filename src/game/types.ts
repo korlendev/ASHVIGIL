@@ -161,12 +161,63 @@ export interface MinimapSnapshot {
   hearts: Array<{ nx: number; ny: number }>;
 }
 
+export type HeroSkillSlot = 'skill1' | 'skill2' | 'ultimate';
+
+export type HeroSkillId =
+  | 'volt_c1'
+  | 'volt_c2'
+  | 'volt_ult'
+  | 'paladin_c1'
+  | 'paladin_c2'
+  | 'paladin_ult'
+  | 'ranger_c1'
+  | 'ranger_c2'
+  | 'ranger_ult'
+  | 'pyro_c1'
+  | 'pyro_c2'
+  | 'pyro_ult'
+  | 'reaper_c1'
+  | 'reaper_c2'
+  | 'reaper_ult';
+
+export interface HeroSkillSnapshotItem {
+  slot: HeroSkillSlot;
+  skillId: HeroSkillId;
+  rank: number;
+  maxRank: number;
+  unlockLevel: number;
+  nextRankLevel: number | null;
+  cooldownLeft: number;
+  cooldownTotal: number;
+  buffered: boolean;
+  readyFlash: boolean;
+  denyShakeSeq: number;
+}
+
+export interface HeroSkillBannerEvent {
+  seq: number;
+  heroId: HeroId;
+  slot: HeroSkillSlot;
+  skillId: HeroSkillId;
+  rank: number;
+  isNewUnlock: boolean;
+}
+
+export interface HeroSkillHudSnapshot {
+  enabled: boolean;
+  heroId: HeroId;
+  items: [HeroSkillSnapshotItem, HeroSkillSnapshotItem, HeroSkillSnapshotItem];
+  banner: HeroSkillBannerEvent | null;
+}
+
 export interface HudSnapshot {
   hp: number;
   maxHp: number;
+  playerShield: number;
   xp: number;
   xpToNext: number;
   level: number;
+  heroId: HeroId;
   elapsedSeconds: number;
   targetDurationSeconds: number;
   kills: number;
@@ -193,6 +244,7 @@ export interface HudSnapshot {
   bossHp: number;
   bossMaxHp: number;
   minimap: MinimapSnapshot;
+  heroSkills: HeroSkillHudSnapshot;
 }
 
 export interface StageClearSummary {
@@ -232,5 +284,6 @@ export interface RunSummary {
     damageDealt: number;
     color: string;
   }>;
+  skillDamageDealt?: number;
   bossHpRemainingRatio: number;
 }

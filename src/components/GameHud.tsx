@@ -7,13 +7,14 @@ import { Minimap, type MapPoint } from '../game/minimap';
 import { DASH_STAMINA_COST } from '../game/rules';
 import { EVOLVED_WEAPON_SPRITES, PASSIVE_SPRITES, WEAPON_SPRITES } from '../game/sprites';
 import { TouchControls } from '../game/touchControls';
-import type { HudSnapshot, Language } from '../game/types';
+import type { HeroSkillSlot, HudSnapshot, Language } from '../game/types';
 import {
   computeSafeCornerCss,
   computeSafeEdgeCss,
   readSafeAreaInsetsPx,
   useViewportProfile,
 } from '../game/viewport';
+import { HeroSkillBar } from './HeroSkillBar';
 import { PixelSprite } from './PixelSprite';
 
 interface GameHudProps {
@@ -27,6 +28,7 @@ interface GameHudProps {
   onTouchMove: (dx: number, dy: number) => void;
   onTouchDash: () => boolean;
   onTouchSprint: (held: boolean) => void;
+  onTriggerSkill: (slot: HeroSkillSlot) => void;
 }
 
 function formatTime(totalSeconds: number): string {
@@ -46,6 +48,7 @@ export function GameHud({
   onTouchMove,
   onTouchDash,
   onTouchSprint,
+  onTriggerSkill,
 }: GameHudProps) {
   const t = TRANSLATIONS[language];
   const viewport = useViewportProfile();
@@ -67,6 +70,7 @@ export function GameHud({
 
   const [topHeightPx, setTopHeightPx] = useState(76);
   const [rightReservePx, setRightReservePx] = useState(112);
+  const [botReservePx, setBotReservePx] = useState(34);
 
   const difficultyBadge =
     hud.mode === 'campaign'
@@ -81,6 +85,8 @@ export function GameHud({
     if (hBars) {
       const th = Math.round(hBars.topHeight());
       if (th > 0) setTopHeightPx((prev) => (prev === th ? prev : th));
+      const br = Math.round(hBars.bottomReserve());
+      if (br > 0) setBotReservePx((prev) => (prev === br ? prev : br));
     }
     if (mMap) {
       const rw = Math.round(mMap.reservedWidth());
@@ -111,6 +117,7 @@ export function GameHud({
     hBars.setState({
       hp: hud.hp,
       maxHp: Math.max(1, hud.maxHp),
+      shield: hud.playerShield,
       energy: hud.stamina / Math.max(1, hud.maxStamina),
       xp: hud.xp,
       xpNext: Math.max(1, hud.xpToNext),
@@ -236,6 +243,7 @@ export function GameHud({
       hudBarsRef.current?.setState({
         hp: frame.hp,
         maxHp: frame.maxHp,
+        shield: frame.shield,
         energy: frame.energy,
         xp: frame.xp,
         xpNext: frame.xpNext,
@@ -486,6 +494,17 @@ export function GameHud({
           </div>
         </div>
       )}
+
+      {/* Active Hero Skill Bar (hidden when hero is not enabled in Đợt 1) */}
+      <HeroSkillBar
+        visible={visible}
+        language={language}
+        heroSkills={hud.heroSkills}
+        showTouchControls={showTouchControls}
+        viewport={viewport}
+        bottomReservePx={botReservePx}
+        onTriggerSkill={onTriggerSkill}
+      />
     </div>
   );
 }
