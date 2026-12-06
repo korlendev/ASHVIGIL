@@ -10,28 +10,34 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-
       - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
-
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 21
-
       - run: npm ci
       - run: npm test
       - run: npm run build
       - run: npx cap sync android
-
+      - name: Verify fullscreen config
+        run: |
+          grep -q 'android:screenOrientation="sensorLandscape"' android/app/src/main/AndroidManifest.xml
+          grep -q 'android:maxAspectRatio="3.0"' android/app/src/main/AndroidManifest.xml
+          grep -q 'WindowInsetsCompat.Type.systemBars()' android/app/src/main/java/com/ashvigil/game/MainActivity.java
+          grep -q 'BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE' android/app/src/main/java/com/ashvigil/game/MainActivity.java
+          grep -qE 'LAYOUT_IN_DISPLAY_CUTOUT_MODE_(ALWAYS|SHORT_EDGES)' android/app/src/main/java/com/ashvigil/game/MainActivity.java
+          grep -q 'shortEdges' android/app/src/main/res/values-v28/styles.xml
+          grep -q 'always' android/app/src/main/res/values-v30/styles.xml
+          grep -q '"insetsHandling": "disable"' capacitor.config.json
+          grep -q 'viewport-fit=cover' index.html
       - name: Build debug APK
         working-directory: android
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug
-
       - uses: actions/upload-artifact@v7
         with:
           name: ashvigil-debug-apk

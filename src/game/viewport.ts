@@ -334,10 +334,11 @@ export async function requestImmersiveLandscape(isMobile: boolean): Promise<void
   // Native APK manages permanent sensorLandscape & immersive system bars in AndroidManifest + MainActivity
   if (!isMobile || typeof document === 'undefined' || isNativeAppPlatform()) return;
   try {
+    const doc = document as Document & { webkitFullscreenElement?: Element | null };
     const docEl = document.documentElement as HTMLElement & {
       webkitRequestFullscreen?: () => Promise<void> | void;
     };
-    if (!document.fullscreenElement) {
+    if (!doc.fullscreenElement && !doc.webkitFullscreenElement) {
       if (typeof docEl.requestFullscreen === 'function') {
         await docEl.requestFullscreen({ navigationUI: 'hide' } as FullscreenOptions);
       } else if (typeof docEl.webkitRequestFullscreen === 'function') {

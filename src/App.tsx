@@ -271,16 +271,22 @@ export default function App() {
 
   useEffect(() => {
     if (viewport.isNativeApp || !viewport.isMobile) return;
-    // Standalone PWA contexts allow immediate orientation/fullscreen lock; web mobile unlocks on first tap
+    // Standalone PWA contexts allow immediate orientation/fullscreen lock; web mobile unlocks on tap
     if (viewport.isStandaloneApp) {
       void requestImmersiveLandscape(true);
     }
-    const onFirstMobileGesture = () => {
-      void requestImmersiveLandscape(true);
+    const onMobileGesture = () => {
+      const doc = document as Document & { webkitFullscreenElement?: Element | null };
+      const isFullscreen = Boolean(doc.fullscreenElement || doc.webkitFullscreenElement);
+      if (!isFullscreen || window.innerWidth < window.innerHeight) {
+        void requestImmersiveLandscape(true);
+      }
     };
-    window.addEventListener('pointerdown', onFirstMobileGesture, { passive: true, once: true });
+    window.addEventListener('touchend', onMobileGesture, { passive: true });
+    window.addEventListener('click', onMobileGesture, { passive: true });
     return () => {
-      window.removeEventListener('pointerdown', onFirstMobileGesture);
+      window.removeEventListener('touchend', onMobileGesture);
+      window.removeEventListener('click', onMobileGesture);
     };
   }, [viewport.isNativeApp, viewport.isMobile, viewport.isStandaloneApp]);
 
@@ -843,7 +849,11 @@ export default function App() {
       {!viewport.isNativeApp && viewport.isMobile && viewport.isPortrait && (
         <div
           data-testid="portrait-rotate-overlay"
-          className="fixed inset-0 z-[60] bg-[#070a10]/96 flex flex-col items-center justify-center p-6 text-center modal-backdrop-enter"
+          onClick={() => {
+            retroAudio.playUiClick();
+            void requestImmersiveLandscape(true);
+          }}
+          className="fixed inset-0 z-[60] bg-[#070a10]/96 flex flex-col items-center justify-center p-6 text-center modal-backdrop-enter cursor-pointer"
           role="dialog"
           aria-modal="true"
           aria-label={t.landscapeHint}
