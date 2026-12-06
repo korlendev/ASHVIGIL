@@ -237,21 +237,41 @@ export default function App() {
   }, [viewport.deviceKind, viewport.isStandaloneApp]);
 
   useEffect(() => {
-    if (viewport.isMobile && viewport.isPortrait && gameState === 'playing') {
+    if (!viewport.isNativeApp && viewport.isMobile && viewport.isPortrait && gameState === 'playing') {
       engineRef.current?.pauseGame();
     }
     if (wasPortraitRef.current && !viewport.isPortrait) {
       window.dispatchEvent(new Event('resize'));
-      if (viewport.isMobile) {
+      if (!viewport.isNativeApp && viewport.isMobile) {
         void requestImmersiveLandscape(true);
       }
     }
     wasPortraitRef.current = viewport.isPortrait;
-  }, [viewport.isMobile, viewport.isPortrait, gameState]);
+  }, [viewport.isNativeApp, viewport.isMobile, viewport.isPortrait, gameState]);
 
   useEffect(() => {
-    if (!viewport.isMobile) return;
-    // Standalone / APK contexts allow immediate orientation/fullscreen lock; web mobile unlocks on first tap
+    if (!viewport.isNativeApp) return;
+    const syncLayoutAfterBarsHide = () => {
+      window.requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+      window.setTimeout(() => window.dispatchEvent(new Event('resize')), 150);
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') syncLayoutAfterBarsHide();
+    };
+    syncLayoutAfterBarsHide();
+    window.addEventListener('focus', syncLayoutAfterBarsHide);
+    window.addEventListener('ashvigil-safe-area', syncLayoutAfterBarsHide);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('focus', syncLayoutAfterBarsHide);
+      window.removeEventListener('ashvigil-safe-area', syncLayoutAfterBarsHide);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [viewport.isNativeApp]);
+
+  useEffect(() => {
+    if (viewport.isNativeApp || !viewport.isMobile) return;
+    // Standalone PWA contexts allow immediate orientation/fullscreen lock; web mobile unlocks on first tap
     if (viewport.isStandaloneApp) {
       void requestImmersiveLandscape(true);
     }
@@ -262,7 +282,7 @@ export default function App() {
     return () => {
       window.removeEventListener('pointerdown', onFirstMobileGesture);
     };
-  }, [viewport.isMobile, viewport.isStandaloneApp]);
+  }, [viewport.isNativeApp, viewport.isMobile, viewport.isStandaloneApp]);
 
   useEffect(() => {
     document.body.dataset.state = 'title';
@@ -502,7 +522,7 @@ export default function App() {
     setSettingsOpen(false);
     setArmoryOpen(false);
     setHandbookOpen(false);
-    if (viewport.isMobile) {
+    if (!viewport.isNativeApp && viewport.isMobile) {
       void requestImmersiveLandscape(true);
     }
     setLoadingTarget({
@@ -511,7 +531,7 @@ export default function App() {
       mode: selectedMode,
       difficulty: selectedDifficulty,
     });
-  }, [selectedHero, selectedMap, selectedMode, selectedDifficulty, viewport.isMobile]);
+  }, [selectedHero, selectedMap, selectedMode, selectedDifficulty, viewport.isMobile, viewport.isNativeApp]);
 
   const handleLoadingStartScene = useCallback(() => {
     if (!loadingTarget) return;
@@ -693,7 +713,7 @@ export default function App() {
           bestScore={metaSave.bestScore}
           gold={metaSave.gold}
           onEnterDeploy={() => {
-            if (viewport.isMobile) {
+            if (!viewport.isNativeApp && viewport.isMobile) {
               void requestImmersiveLandscape(true);
             }
             setMenuStep('deploy');
@@ -820,7 +840,7 @@ export default function App() {
         />
       )}
 
-      {viewport.isMobile && viewport.isPortrait && (
+      {!viewport.isNativeApp && viewport.isMobile && viewport.isPortrait && (
         <div
           data-testid="portrait-rotate-overlay"
           className="fixed inset-0 z-[60] bg-[#070a10]/96 flex flex-col items-center justify-center p-6 text-center modal-backdrop-enter"

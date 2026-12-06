@@ -28,7 +28,7 @@ import type {
   MapId,
   MetaUpgrades,
 } from '../game/types';
-import { useViewportProfile } from '../game/viewport';
+import { computeSafeEdgeCss, useViewportProfile } from '../game/viewport';
 import { AnimatedLogoBanner } from './AnimatedLogoBanner';
 import { PixelSprite } from './PixelSprite';
 
@@ -344,18 +344,10 @@ export function TitleScreen({
           key="step-home"
           className="screen-step-enter relative w-full h-full flex flex-col justify-between box-border"
           style={{
-            paddingTop: isCompact
-              ? 'max(10px, env(safe-area-inset-top, 0px))'
-              : 'max(22px, env(safe-area-inset-top, 0px))',
-            paddingBottom: isCompact
-              ? 'max(10px, env(safe-area-inset-bottom, 0px))'
-              : 'max(22px, env(safe-area-inset-bottom, 0px))',
-            paddingLeft: isCompact
-              ? 'max(16px, env(safe-area-inset-left, 0px))'
-              : 'max(32px, env(safe-area-inset-left, 0px))',
-            paddingRight: isCompact
-              ? 'max(16px, env(safe-area-inset-right, 0px))'
-              : 'max(32px, env(safe-area-inset-right, 0px))',
+            paddingTop: computeSafeEdgeCss('top', isCompact ? 12 : 22),
+            paddingBottom: computeSafeEdgeCss('bottom', isCompact ? 12 : 22),
+            paddingLeft: computeSafeEdgeCss('left', isCompact ? 16 : 32),
+            paddingRight: computeSafeEdgeCss('right', isCompact ? 16 : 32),
           }}
         >
           {/* Top Row: Clean Top-Left Logo & Top-Right Gold/Record Badges */}
@@ -506,18 +498,10 @@ export function TitleScreen({
             isTight ? 'gap-1.5' : 'max-w-[1400px] gap-4'
           }`}
           style={{
-            paddingTop: isTight
-              ? 'max(6px, env(safe-area-inset-top, 0px))'
-              : 'max(16px, env(safe-area-inset-top, 0px))',
-            paddingBottom: isTight
-              ? 'max(6px, env(safe-area-inset-bottom, 0px))'
-              : 'max(16px, env(safe-area-inset-bottom, 0px))',
-            paddingLeft: isTight
-              ? 'max(10px, env(safe-area-inset-left, 0px))'
-              : 'max(24px, env(safe-area-inset-left, 0px))',
-            paddingRight: isTight
-              ? 'max(10px, env(safe-area-inset-right, 0px))'
-              : 'max(24px, env(safe-area-inset-right, 0px))',
+            paddingTop: computeSafeEdgeCss('top', isTight ? 12 : 16),
+            paddingBottom: computeSafeEdgeCss('bottom', isTight ? 12 : 16),
+            paddingLeft: computeSafeEdgeCss('left', isTight ? 12 : 24),
+            paddingRight: computeSafeEdgeCss('right', isTight ? 12 : 24),
             background:
               'radial-gradient(circle at 25% 32%, rgba(44, 34, 24, 0.32) 0%, transparent 52%), radial-gradient(circle at 75% 32%, rgba(28, 36, 52, 0.34) 0%, transparent 52%), #08090e',
           }}

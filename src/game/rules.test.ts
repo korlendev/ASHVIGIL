@@ -32,7 +32,14 @@ import {
   xpRequiredForLevel,
   MAP_CONFIGS,
 } from './rules';
-import { classifyDevice, computeCameraZoom, computeResponsiveLayout, computeUiScale } from './viewport';
+import {
+  classifyDevice,
+  computeCameraZoom,
+  computeResponsiveLayout,
+  computeSafeEdgeCss,
+  computeUiScale,
+  isNativeAppPlatform,
+} from './viewport';
 import { BOSS_CONFIG, createBossSkill, hitsBoss } from './bossSkills';
 import { toBossKey } from './engine';
 import { LOADING_SLIDES, MENU_SLIDES } from './sceneArt';
@@ -479,3 +486,14 @@ test('menu backdrop slides provide 6 distinct themes separate from combat loadin
   }
 });
 
+test('safe-area edge helpers enforce >= 12px floor and combine native CSS vars with env() fallback', () => {
+  assert.equal(
+    computeSafeEdgeCss('left', 12),
+    'max(12px, var(--safe-left, 0px), env(safe-area-inset-left, 0px))'
+  );
+  assert.equal(
+    computeSafeEdgeCss('top', 20),
+    'max(20px, var(--safe-top, 0px), env(safe-area-inset-top, 0px))'
+  );
+  assert.equal(isNativeAppPlatform(), false);
+});

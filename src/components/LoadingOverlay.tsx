@@ -9,7 +9,7 @@ import {
 } from '../game/sceneArt';
 import { HERO_SPRITES, MAP_SPRITES } from '../game/sprites';
 import type { HeroId, Language, MapId } from '../game/types';
-import { useViewportProfile } from '../game/viewport';
+import { computeSafeEdgeCss, useViewportProfile } from '../game/viewport';
 import { PixelSprite } from './PixelSprite';
 
 interface LoadingOverlayProps {
@@ -110,18 +110,10 @@ export function LoadingOverlay({
         isRevealing ? 'loading-reveal-exit' : ''
       }`}
       style={{
-        paddingTop: isCompact
-          ? 'max(10px, env(safe-area-inset-top, 0px))'
-          : 'max(20px, env(safe-area-inset-top, 0px))',
-        paddingBottom: isCompact
-          ? 'max(10px, env(safe-area-inset-bottom, 0px))'
-          : 'max(20px, env(safe-area-inset-bottom, 0px))',
-        paddingLeft: isCompact
-          ? 'max(12px, env(safe-area-inset-left, 0px))'
-          : 'max(28px, env(safe-area-inset-left, 0px))',
-        paddingRight: isCompact
-          ? 'max(12px, env(safe-area-inset-right, 0px))'
-          : 'max(28px, env(safe-area-inset-right, 0px))',
+        paddingTop: computeSafeEdgeCss('top', isCompact ? 12 : 20),
+        paddingBottom: computeSafeEdgeCss('bottom', isCompact ? 12 : 20),
+        paddingLeft: computeSafeEdgeCss('left', isCompact ? 12 : 28),
+        paddingRight: computeSafeEdgeCss('right', isCompact ? 12 : 28),
       }}
       role="status"
       aria-live="polite"

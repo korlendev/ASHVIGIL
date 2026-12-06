@@ -134,7 +134,7 @@ export function LevelUpModal({ language, level, options, onPick }: LevelUpModalP
     <div
       className={`fixed inset-0 z-30 flex items-center justify-center bg-black/82 ${
         closing ? 'modal-backdrop-exit' : 'modal-backdrop-enter'
-      } ${isCompact ? 'p-3' : 'p-4'}`}
+      } ${isCompact ? 'safe-modal-pad' : 'safe-modal-pad-lg'}`}
       role="dialog"
       aria-modal="true"
       aria-label={t.chooseUpgrade}
@@ -628,7 +628,7 @@ export function ArmoryModal({
     <div
       className={`fixed inset-0 z-40 flex items-center justify-center bg-black/84 ${
         closing ? 'modal-backdrop-exit' : 'modal-backdrop-enter'
-      } ${isCompact ? 'p-2' : 'p-4'}`}
+      } ${isCompact ? 'safe-modal-pad' : 'safe-modal-pad-lg'}`}
       role="dialog"
       aria-modal="true"
       aria-label={t.armoryTitle}
@@ -753,7 +753,7 @@ export function StageClearModal({
     <div
       className={`fixed inset-0 z-30 flex items-center justify-center bg-black/84 ${
         closing ? 'modal-backdrop-exit' : 'modal-backdrop-enter'
-      } ${isCompact ? 'p-3' : 'p-4'}`}
+      } ${isCompact ? 'safe-modal-pad' : 'safe-modal-pad-lg'}`}
       role="dialog"
       aria-modal="true"
       aria-label={t.stageClear.title}
@@ -1038,7 +1038,7 @@ export function HandbookModal({ language, onClose }: HandbookModalProps) {
     <div
       className={`fixed inset-0 z-40 flex items-center justify-center bg-black/84 ${
         closing ? 'modal-backdrop-exit' : 'modal-backdrop-enter'
-      } ${isCompact ? 'p-3' : 'p-4'}`}
+      } ${isCompact ? 'safe-modal-pad' : 'safe-modal-pad-lg'}`}
       role="dialog"
       aria-modal="true"
       aria-label={t.handbookTitle}
@@ -1323,7 +1323,7 @@ export function PauseModal({
 
   return (
     <div
-      className={`fixed inset-0 z-30 flex items-center justify-center p-4 bg-black/82 ${
+      className={`fixed inset-0 z-30 flex items-center justify-center safe-modal-pad-lg bg-black/82 ${
         closing ? 'modal-backdrop-exit' : 'modal-backdrop-enter'
       }`}
       role="dialog"
@@ -1476,7 +1476,7 @@ export function SettingsModal({
     <div
       className={`fixed inset-0 z-40 flex items-center justify-center bg-black/84 ${
         closing ? 'modal-backdrop-exit' : 'modal-backdrop-enter'
-      } ${isCompact ? 'p-2' : 'p-4'}`}
+      } ${isCompact ? 'safe-modal-pad' : 'safe-modal-pad-lg'}`}
       role="dialog"
       aria-modal="true"
       aria-label={t.settingsTitle}
@@ -1826,7 +1826,7 @@ export function GameOverModal({
       data-testid="gameover-modal"
       className={`fixed inset-0 z-30 flex items-center justify-center bg-black/84 ${
         closing ? 'modal-backdrop-exit' : 'modal-backdrop-enter'
-      } ${isCompact ? 'p-2.5' : 'p-4'}`}
+      } ${isCompact ? 'safe-modal-pad' : 'safe-modal-pad-lg'}`}
       role="dialog"
       aria-modal="true"
       aria-label={isVictory ? t.dawnTitle : t.flameOutTitle}

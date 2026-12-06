@@ -6,6 +6,8 @@
  *   map.reservedWidth();  // px tính từ mép phải: đặt nút tạm dừng, đồng hồ bên trái mốc này
  *   map.destroy();
  */
+import { computeSafeEdgeCss, type SafeAreaSide } from './viewport';
+
 export interface MapPoint { x: number; y: number }
 export interface MapEnemy extends MapPoint { kind: 'normal' | 'elite' | 'boss' }
 export interface MinimapState {
@@ -52,6 +54,9 @@ export class Minimap {
     window.addEventListener('resize', () => requestAnimationFrame(() => {
       if (!this.abort.signal.aborted) this.layout();
     }), { signal: this.abort.signal });
+    window.addEventListener('ashvigil-safe-area', () => requestAnimationFrame(() => {
+      if (!this.abort.signal.aborted) this.layout();
+    }), { signal: this.abort.signal });
     this.layout();
     this.raf = requestAnimationFrame(this.frame);
   }
@@ -71,8 +76,10 @@ export class Minimap {
     const w = this.root.offsetWidth, h = this.root.offsetHeight;
     if (w <= 0 || h <= 0) return;
     const rotated = this.opt.isRotated?.() ?? false;
-    const sides = rotated ? ['right', 'bottom', 'left', 'top'] : ['top', 'right', 'bottom', 'left'];
-    this.root.style.padding = sides.map((k) => `env(safe-area-inset-${k})`).join(' ');
+    const sides: SafeAreaSide[] = rotated
+      ? ['right', 'bottom', 'left', 'top']
+      : ['top', 'right', 'bottom', 'left'];
+    this.root.style.padding = sides.map((k) => computeSafeEdgeCss(k, 12)).join(' ');
     const cs = getComputedStyle(this.root);
     const pt = parseFloat(cs.paddingTop) || 0;
     this.pr = parseFloat(cs.paddingRight) || 0;

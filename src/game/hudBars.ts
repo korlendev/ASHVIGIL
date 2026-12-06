@@ -9,6 +9,8 @@
  *
  * Toàn bộ HUD là pointer-events: none nên không chặn thao tác chạm.
  */
+import { computeSafeEdgeCss, type SafeAreaSide } from './viewport';
+
 export interface HudState {
   hp: number; maxHp: number; energy: number; xp: number; xpNext: number; level: number;
 }
@@ -66,6 +68,9 @@ export class HudBars {
     this.observer = new ResizeObserver(() => this.layout());
     this.observer.observe(this.root);
     window.addEventListener('resize', () => requestAnimationFrame(() => {
+      if (!this.abort.signal.aborted) this.layout();
+    }), { signal: this.abort.signal });
+    window.addEventListener('ashvigil-safe-area', () => requestAnimationFrame(() => {
       if (!this.abort.signal.aborted) this.layout();
     }), { signal: this.abort.signal });
     this.layout();
@@ -127,8 +132,10 @@ export class HudBars {
   layout() {
     const w = this.root.offsetWidth, h = this.root.offsetHeight;
     if (w <= 0 || h <= 0) return;
-    const sides = this.opt.isRotated() ? ['right', 'bottom', 'left', 'top'] : ['top', 'right', 'bottom', 'left'];
-    this.root.style.padding = sides.map((k) => `env(safe-area-inset-${k})`).join(' ');
+    const sides: SafeAreaSide[] = this.opt.isRotated()
+      ? ['right', 'bottom', 'left', 'top']
+      : ['top', 'right', 'bottom', 'left'];
+    this.root.style.padding = sides.map((k) => computeSafeEdgeCss(k, 12)).join(' ');
     const cs = getComputedStyle(this.root);
     const pt = parseFloat(cs.paddingTop) || 0, pr = parseFloat(cs.paddingRight) || 0;
     const pb = parseFloat(cs.paddingBottom) || 0, pl = parseFloat(cs.paddingLeft) || 0;

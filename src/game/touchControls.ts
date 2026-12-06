@@ -319,10 +319,14 @@ export class TouchControls {
     this.w = nextW;
     this.h = nextH;
 
-    const sides = this.opt.isRotated()
-      ? ['right', 'bottom', 'left', 'top']
-      : ['top', 'right', 'bottom', 'left'];
-    this.root.style.padding = sides.map((s) => `env(safe-area-inset-${s})`).join(' ');
+    const sides = (
+      this.opt.isRotated()
+        ? ['right', 'bottom', 'left', 'top']
+        : ['top', 'right', 'bottom', 'left']
+    ) as ('top' | 'right' | 'bottom' | 'left')[];
+    this.root.style.padding = sides
+      .map((s) => `max(12px, var(--safe-${s}, 0px), env(safe-area-inset-${s}, 0px))`)
+      .join(' ');
     const cs = getComputedStyle(this.root);
     this.pad = {
       t: parseFloat(cs.paddingTop) || 0,
@@ -429,6 +433,14 @@ export class TouchControls {
 
     window.addEventListener(
       'resize',
+      () =>
+        requestAnimationFrame(() => {
+          if (!this.abort.signal.aborted) this.layout();
+        }),
+      o
+    );
+    window.addEventListener(
+      'ashvigil-safe-area',
       () =>
         requestAnimationFrame(() => {
           if (!this.abort.signal.aborted) this.layout();

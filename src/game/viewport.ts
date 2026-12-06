@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import { useEffect, useState } from 'react';
 
 export type DeviceKind = 'mobile' | 'pc';
@@ -51,7 +52,51 @@ export interface ViewportProfile {
   isMobile: boolean;
   isPortrait: boolean;
   isStandaloneApp: boolean;
+  isNativeApp: boolean;
   layout: ResponsiveLayoutMetrics;
+}
+
+export type SafeAreaSide = 'top' | 'right' | 'bottom' | 'left';
+
+export interface SafeAreaInsetsPx {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+}
+
+export function isNativeAppPlatform(): boolean {
+  try {
+    return typeof window !== 'undefined' && Capacitor.isNativePlatform();
+  } catch {
+    return false;
+  }
+}
+
+export function computeSafeEdgeCss(side: SafeAreaSide, minPx = 12): string {
+  const floor = Math.max(0, Math.round(minPx));
+  return `max(${floor}px, var(--safe-${side}, 0px), env(safe-area-inset-${side}, 0px))`;
+}
+
+export function readSafeAreaInsetsPx(): SafeAreaInsetsPx {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return { top: 0, right: 0, bottom: 0, left: 0 };
+  }
+  const win = window as Window & {
+    __ASHVIGIL_SAFE_INSETS__?: Partial<SafeAreaInsetsPx>;
+  };
+  const nativeInsets = win.__ASHVIGIL_SAFE_INSETS__;
+  const rootStyle = getComputedStyle(document.documentElement);
+  const parseCss = (prop: string, fallback = 0) => {
+    const val = parseFloat(rootStyle.getPropertyValue(prop));
+    return Number.isFinite(val) ? Math.max(0, val) : fallback;
+  };
+  return {
+    top: Math.max(0, Number(nativeInsets?.top) || 0, parseCss('--safe-top')),
+    right: Math.max(0, Number(nativeInsets?.right) || 0, parseCss('--safe-right')),
+    bottom: Math.max(0, Number(nativeInsets?.bottom) || 0, parseCss('--safe-bottom')),
+    left: Math.max(0, Number(nativeInsets?.left) || 0, parseCss('--safe-left')),
+  };
 }
 
 function clamp(min: number, value: number, max: number): number {
@@ -228,6 +273,7 @@ function measureViewport(): ViewportProfile {
       isMobile: false,
       isPortrait: false,
       isStandaloneApp: false,
+      isNativeApp: false,
       layout: computeResponsiveLayout(1280, 720, false),
     };
   }
@@ -248,7 +294,9 @@ function measureViewport(): ViewportProfile {
     cordova?: unknown;
     AndroidInterface?: unknown;
   };
+  const isNativeApp = isNativeAppPlatform();
   const isStandalone =
+    isNativeApp ||
     window.matchMedia('(display-mode: standalone)').matches ||
     window.matchMedia('(display-mode: fullscreen)').matches ||
     Boolean(nav.standalone) ||
@@ -277,12 +325,14 @@ function measureViewport(): ViewportProfile {
     vh,
     ...classified,
     isPortrait: vw < vh,
+    isNativeApp,
     layout: computeResponsiveLayout(vw, vh, classified.isCompact),
   };
 }
 
 export async function requestImmersiveLandscape(isMobile: boolean): Promise<void> {
-  if (!isMobile || typeof document === 'undefined') return;
+  // Native APK manages permanent sensorLandscape & immersive system bars in AndroidManifest + MainActivity
+  if (!isMobile || typeof document === 'undefined' || isNativeAppPlatform()) return;
   try {
     const docEl = document.documentElement as HTMLElement & {
       webkitRequestFullscreen?: () => Promise<void> | void;
@@ -324,26 +374,39 @@ export function useViewportProfile(): ViewportProfile {
         prev.isTouch === next.isTouch &&
         prev.isMobile === next.isMobile &&
         prev.isPortrait === next.isPortrait &&
-        prev.isStandaloneApp === next.isStandaloneApp
+        prev.isStandaloneApp === next.isStandaloneApp &&
+        prev.isNativeApp === next.isNativeApp
           ? prev
           : next
       );
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        update();
+        window.setTimeout(update, 140);
+      }
     };
     update();
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(update) : null;
     ro?.observe(document.documentElement);
     window.addEventListener('resize', update);
     window.addEventListener('orientationchange', update);
+    window.addEventListener('focus', update);
+    window.addEventListener('ashvigil-safe-area', update);
     window.visualViewport?.addEventListener('resize', update);
     window.visualViewport?.addEventListener('scroll', update);
     document.addEventListener('fullscreenchange', update);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       ro?.disconnect();
       window.removeEventListener('resize', update);
       window.removeEventListener('orientationchange', update);
+      window.removeEventListener('focus', update);
+      window.removeEventListener('ashvigil-safe-area', update);
       window.visualViewport?.removeEventListener('resize', update);
       window.visualViewport?.removeEventListener('scroll', update);
       document.removeEventListener('fullscreenchange', update);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, []);
 

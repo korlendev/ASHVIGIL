@@ -80,7 +80,7 @@ import type {
   WeaponId,
   WeaponState,
 } from './types';
-import { computeCameraZoom } from './viewport';
+import { computeCameraZoom, readSafeAreaInsetsPx } from './viewport';
 
 export function toBossKey(kind: BossVariant): BossSkillKey {
   if (kind === 'treantBoss') return 'mocVuong';
@@ -340,8 +340,10 @@ export class PixelSwarmEngine {
   private viewW = 1280;
   private viewH = 720;
   private dpr = 1;
+  private safeTopInset = 0;
   private needsStaticRender = true;
   private resizeObserver: ResizeObserver | null = null;
+  private onResizeBound: () => void;
   private rafId: number | null = null;
   private lastFrameMs = 0;
 
@@ -552,6 +554,8 @@ export class PixelSwarmEngine {
       this.pointerActive = false;
     };
 
+    this.onResizeBound = () => this.resizeCanvas();
+
     window.addEventListener('keydown', this.onKeyDownBound);
     window.addEventListener('keyup', this.onKeyUpBound);
     window.addEventListener('blur', this.onWindowBlurBound);
@@ -559,6 +563,10 @@ export class PixelSwarmEngine {
     this.canvas.addEventListener('pointerdown', this.onPointerDownBound);
     window.addEventListener('pointermove', this.onPointerMoveBound);
     window.addEventListener('pointerup', this.onPointerUpBound);
+    window.addEventListener('resize', this.onResizeBound);
+    window.addEventListener('orientationchange', this.onResizeBound);
+    window.addEventListener('ashvigil-safe-area', this.onResizeBound);
+    window.visualViewport?.addEventListener('resize', this.onResizeBound);
 
     this.resizeCanvas();
     this.resizeObserver = new ResizeObserver(() => this.resizeCanvas());
@@ -1055,8 +1063,9 @@ export class PixelSwarmEngine {
 
   private resizeCanvas(): void {
     const rect = this.container.getBoundingClientRect();
-    this.width = Math.max(320, Math.floor(rect.width));
-    this.height = Math.max(240, Math.floor(rect.height));
+    this.width = Math.max(320, Math.floor(rect.width || window.innerWidth));
+    this.height = Math.max(240, Math.floor(rect.height || window.innerHeight));
+    this.safeTopInset = readSafeAreaInsetsPx().top;
     this.dpr = Math.min(2, window.devicePixelRatio || 1);
     this.cameraZoom = computeCameraZoom(this.width, this.height);
     this.viewW = this.width / this.cameraZoom;
@@ -1576,6 +1585,10 @@ export class PixelSwarmEngine {
     this.canvas.removeEventListener('pointerdown', this.onPointerDownBound);
     window.removeEventListener('pointermove', this.onPointerMoveBound);
     window.removeEventListener('pointerup', this.onPointerUpBound);
+    window.removeEventListener('resize', this.onResizeBound);
+    window.removeEventListener('orientationchange', this.onResizeBound);
+    window.removeEventListener('ashvigil-safe-area', this.onResizeBound);
+    window.visualViewport?.removeEventListener('resize', this.onResizeBound);
     if (this.canvas.parentElement === this.container) {
       this.container.removeChild(this.canvas);
     }
@@ -4473,9 +4486,10 @@ export class PixelSwarmEngine {
       this.renderBossDirectionIndicator(ctx);
       if (this.bossBar) {
         const bossScale = Math.min(2, (this.width * 0.45) / 240, (this.height * 0.2) / 60);
+        const bossTopY = Math.max(8, this.safeTopInset + 4);
         ctx.save();
         ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-        this.bossBar.draw(ctx, this.width * 0.5, 8, bossScale);
+        this.bossBar.draw(ctx, this.width * 0.5, bossTopY, bossScale);
         ctx.restore();
       }
     }
