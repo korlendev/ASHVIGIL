@@ -29,6 +29,8 @@ jobs:
           grep -q 'WindowInsetsCompat.Type.systemBars()' android/app/src/main/java/com/ashvigil/game/MainActivity.java
           grep -q 'BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE' android/app/src/main/java/com/ashvigil/game/MainActivity.java
           grep -qE 'LAYOUT_IN_DISPLAY_CUTOUT_MODE_(ALWAYS|SHORT_EDGES)' android/app/src/main/java/com/ashvigil/game/MainActivity.java
+          grep -q 'getFitInsetsTypes' android/app/src/main/java/com/ashvigil/game/MainActivity.java
+          grep -q 'safe-corner-tl' android/app/src/main/java/com/ashvigil/game/MainActivity.java
           grep -q 'shortEdges' android/app/src/main/res/values-v28/styles.xml
           grep -q 'always' android/app/src/main/res/values-v30/styles.xml
           grep -q 'android:theme="@style/AppTheme.NoActionBar"' android/app/src/main/AndroidManifest.xml

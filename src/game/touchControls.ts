@@ -6,6 +6,8 @@
  * - Chạm nhẹ chưa kéo trả về (0, 0).
  * - Nút Lướt/Chạy bên phải hoạt động đa chạm độc lập: chạm lướt ngay, giữ >= 0.22s chuyển chạy.
  */
+import { computeSafeCornerCss, computeSafeEdgeCss } from './viewport';
+
 export interface TouchControlsOptions {
   onMove: (x: number, y: number) => void;
   onDash: () => boolean | void;
@@ -319,14 +321,12 @@ export class TouchControls {
     this.w = nextW;
     this.h = nextH;
 
-    const sides = (
-      this.opt.isRotated()
-        ? ['right', 'bottom', 'left', 'top']
-        : ['top', 'right', 'bottom', 'left']
-    ) as ('top' | 'right' | 'bottom' | 'left')[];
-    this.root.style.padding = sides
-      .map((s) => `max(12px, var(--safe-${s}, 0px), env(safe-area-inset-${s}, 0px))`)
-      .join(' ');
+    const rotated = this.opt.isRotated();
+    const topCss = computeSafeEdgeCss(rotated ? 'right' : 'top', 8);
+    const rightCss = computeSafeCornerCss(rotated ? 'tr' : 'br', 10);
+    const botCss = computeSafeEdgeCss(rotated ? 'left' : 'bottom', 6);
+    const leftCss = computeSafeCornerCss(rotated ? 'br' : 'bl', 10);
+    this.root.style.padding = `${topCss} ${rightCss} ${botCss} ${leftCss}`;
     const cs = getComputedStyle(this.root);
     this.pad = {
       t: parseFloat(cs.paddingTop) || 0,
@@ -339,7 +339,7 @@ export class TouchControls {
     const fit = (this.w / 2 - this.pad.l) / (STICK_EXTENT * 2);
     this.R = Math.min(clamp(short * 0.145, 42, 68), fit);
     this.B = clamp(short * 0.12, 36, 56);
-    const m = clamp(short * 0.04, 10, 24);
+    const m = clamp(short * 0.015, 2, 8);
     const res = this.opt.bottomReserve;
     const bottom = this.h - this.pad.b - (typeof res === 'function' ? res() : res) - m;
     this.home = this.keepLeft(this.pad.l + m + this.R * STICK_EXTENT, bottom - this.R * STICK_EXTENT);

@@ -1088,13 +1088,13 @@ export class PixelSwarmEngine {
       const vg = vctx.createRadialGradient(
         vCanvas.width * 0.5,
         vCanvas.height * 0.5,
-        vCanvas.width * 0.32,
+        vCanvas.width * 0.44,
         vCanvas.width * 0.5,
         vCanvas.height * 0.5,
-        vCanvas.width * 0.78
+        vCanvas.width * 0.88
       );
       vg.addColorStop(0, 'rgba(6, 8, 10, 0)');
-      vg.addColorStop(1, 'rgba(4, 5, 7, 0.42)');
+      vg.addColorStop(1, 'rgba(4, 5, 7, 0.2)');
       vctx.fillStyle = vg;
       vctx.fillRect(0, 0, vCanvas.width, vCanvas.height);
       this.vignetteCanvas = vCanvas;

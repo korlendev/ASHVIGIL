@@ -57,6 +57,7 @@ export interface ViewportProfile {
 }
 
 export type SafeAreaSide = 'top' | 'right' | 'bottom' | 'left';
+export type SafeCorner = 'tl' | 'tr' | 'br' | 'bl';
 
 export interface SafeAreaInsetsPx {
   top: number;
@@ -76,6 +77,12 @@ export function isNativeAppPlatform(): boolean {
 export function computeSafeEdgeCss(side: SafeAreaSide, minPx = 12): string {
   const floor = Math.max(0, Math.round(minPx));
   return `max(${floor}px, var(--safe-${side}, 0px), env(safe-area-inset-${side}, 0px))`;
+}
+
+export function computeSafeCornerCss(corner: SafeCorner, minPx = 10): string {
+  const floor = Math.max(0, Math.round(minPx));
+  const fallbackSide: SafeAreaSide = corner === 'tl' || corner === 'bl' ? 'left' : 'right';
+  return `max(${floor}px, var(--safe-corner-${corner}, var(--safe-${fallbackSide}, 0px)), env(safe-area-inset-${fallbackSide}, 0px))`;
 }
 
 export function readSafeAreaInsetsPx(): SafeAreaInsetsPx {

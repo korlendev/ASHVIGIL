@@ -8,7 +8,12 @@ import { DASH_STAMINA_COST } from '../game/rules';
 import { EVOLVED_WEAPON_SPRITES, PASSIVE_SPRITES, WEAPON_SPRITES } from '../game/sprites';
 import { TouchControls } from '../game/touchControls';
 import type { HudSnapshot, Language } from '../game/types';
-import { computeSafeEdgeCss, readSafeAreaInsetsPx, useViewportProfile } from '../game/viewport';
+import {
+  computeSafeCornerCss,
+  computeSafeEdgeCss,
+  readSafeAreaInsetsPx,
+  useViewportProfile,
+} from '../game/viewport';
 import { PixelSprite } from './PixelSprite';
 
 interface GameHudProps {
@@ -266,7 +271,7 @@ export function GameHud({
   const bossTopPx = Math.max(8, safeInsets.top + 4);
   const bossScale = Math.min(2, (viewport.vw * 0.45) / 240, (viewport.vh * 0.2) / 60);
   const bannerTopPx = Math.round(bossTopPx + 60 * bossScale + 8);
-  const compactStatsTopPx = Math.max(58, Math.round(viewport.layout.minimapSize + 14));
+  const compactStatsTopPx = Math.max(54, Math.round(viewport.layout.minimapSize + 6));
 
   return (
     <div
@@ -292,7 +297,7 @@ export function GameHud({
         className="fixed z-25 pointer-events-none flex items-center gap-1 flex-wrap"
         style={{
           top: `${topHeightPx + 5}px`,
-          left: computeSafeEdgeCss('left', 12),
+          left: computeSafeCornerCss('tl', compactHud ? 10 : 14),
           maxWidth: compactHud ? '27vw' : '330px',
         }}
       >
@@ -375,8 +380,8 @@ export function GameHud({
           compactHud ? 'gap-1' : 'gap-2'
         }`}
         style={{
-          top: computeSafeEdgeCss('top', 12),
-          right: `${rightReservePx + (compactHud ? 4 : 6)}px`,
+          top: computeSafeEdgeCss('top', compactHud ? 8 : 12),
+          right: `${rightReservePx}px`,
         }}
       >
         <div className="flex flex-col items-end text-right justify-start pt-0.5 pointer-events-none">
@@ -463,8 +468,8 @@ export function GameHud({
           data-testid="hud-compact-stats"
           className="fixed z-25 pointer-events-none flex flex-col items-end text-right font-mono-num text-[11px] leading-tight hud-text-stroke"
           style={{
-            top: `calc(${compactStatsTopPx}px + ${computeSafeEdgeCss('top', 12)})`,
-            right: computeSafeEdgeCss('right', 12),
+            top: `calc(${compactStatsTopPx}px + ${computeSafeEdgeCss('top', 8)})`,
+            right: computeSafeCornerCss('tr', 10),
           }}
         >
           <div className="flex items-center gap-1.5 whitespace-nowrap text-[#e2e8f0]">

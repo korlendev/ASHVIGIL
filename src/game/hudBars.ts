@@ -9,7 +9,7 @@
  *
  * Toàn bộ HUD là pointer-events: none nên không chặn thao tác chạm.
  */
-import { computeSafeEdgeCss, type SafeAreaSide } from './viewport';
+import { computeSafeCornerCss, computeSafeEdgeCss, type SafeAreaSide, type SafeCorner } from './viewport';
 
 export interface HudState {
   hp: number; maxHp: number; energy: number; xp: number; xpNext: number; level: number;
@@ -38,6 +38,7 @@ const ease = (from: number, to: number, rate: number, dt: number) => to + (from 
 
 export class HudBars {
   private root = document.createElement('div');
+  private topProbe = document.createElement('div');
   private top = document.createElement('canvas');
   private bottom = document.createElement('canvas');
   private tg = this.top.getContext('2d')!;
@@ -62,8 +63,9 @@ export class HudBars {
       ...options,
     };
     this.root.style.cssText = 'position:absolute;inset:0;z-index:10;pointer-events:none;overflow:hidden;box-sizing:border-box;';
+    this.topProbe.style.cssText = 'position:absolute;inset:0;visibility:hidden;pointer-events:none;box-sizing:border-box;';
     this.top.style.cssText = this.bottom.style.cssText = 'position:absolute;display:block;';
-    this.root.append(this.top, this.bottom);
+    this.root.append(this.topProbe, this.top, this.bottom);
     container.appendChild(this.root);
     this.observer = new ResizeObserver(() => this.layout());
     this.observer.observe(this.root);
@@ -132,28 +134,49 @@ export class HudBars {
   layout() {
     const w = this.root.offsetWidth, h = this.root.offsetHeight;
     if (w <= 0 || h <= 0) return;
-    const sides: SafeAreaSide[] = this.opt.isRotated()
-      ? ['right', 'bottom', 'left', 'top']
-      : ['top', 'right', 'bottom', 'left'];
-    this.root.style.padding = sides.map((k) => computeSafeEdgeCss(k, 12)).join(' ');
-    const cs = getComputedStyle(this.root);
-    const pt = parseFloat(cs.paddingTop) || 0, pr = parseFloat(cs.paddingRight) || 0;
-    const pb = parseFloat(cs.paddingBottom) || 0, pl = parseFloat(cs.paddingLeft) || 0;
     this.s = this.scale();
     this.compact = w < 960 || h < 520;
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const m = Math.round((this.compact ? 6 : 8) * this.s);
+    const rotated = this.opt.isRotated();
+    const sideMinX = this.compact ? 10 : 14;
+    const topMinY = this.compact ? 8 : 10;
+    const botMinY = this.compact ? 6 : 10;
+
+    const corners: Record<'tl' | 'tr' | 'br' | 'bl', SafeCorner> = rotated
+      ? { tl: 'bl', tr: 'tl', br: 'tr', bl: 'br' }
+      : { tl: 'tl', tr: 'tr', br: 'br', bl: 'bl' };
+    const topSide: SafeAreaSide = rotated ? 'right' : 'top';
+    const botSide: SafeAreaSide = rotated ? 'left' : 'bottom';
+
+    const topCss = computeSafeEdgeCss(topSide, topMinY);
+    const botCss = computeSafeEdgeCss(botSide, botMinY);
+    const botRightCss = computeSafeCornerCss(corners.br, sideMinX);
+    const botLeftCss = computeSafeCornerCss(corners.bl, sideMinX);
+    const topLeftCss = computeSafeCornerCss(corners.tl, sideMinX);
+    const topRightCss = computeSafeCornerCss(corners.tr, sideMinX);
+
+    this.root.style.padding = `${topCss} ${botRightCss} ${botCss} ${botLeftCss}`;
+    this.topProbe.style.padding = `${topCss} ${topRightCss} ${botCss} ${topLeftCss}`;
+
+    const cs = getComputedStyle(this.root);
+    const topCs = getComputedStyle(this.topProbe);
+    const pt = parseFloat(cs.paddingTop) || 0;
+    const pr = parseFloat(cs.paddingRight) || 0;
+    const pb = parseFloat(cs.paddingBottom) || 0;
+    const pl = parseFloat(cs.paddingLeft) || 0;
+    const topPl = parseFloat(topCs.paddingLeft) || pl;
+
     // Giới hạn bề rộng để chừa giữa màn hình cho thanh máu boss.
     const bossScale = Math.min(2, (w * 0.45) / 240, (h * 0.2) / 60);
-    const maxLeftForBoss = Math.floor((w - 240 * bossScale) / 2) - pl - m - 8;
+    const maxLeftForBoss = Math.floor((w - 240 * bossScale) / 2) - topPl - 8;
     this.topW = this.compact
       ? Math.round(lim(Math.min(w * 0.24, maxLeftForBoss), 124, 210))
       : Math.round(lim(w * 0.3, 160, 330));
     this.topH = Math.round((this.opt.difficulty ? (this.compact ? 66 : 62) : 48) * this.s);
-    this.botW = Math.round(w - pl - pr - m * 2);
+    this.botW = Math.round(w - pl - pr);
     this.botH = Math.round(26 * this.s);
-    this.fit(this.top, this.topW, this.topH, pl + m, pt + m);
-    this.fit(this.bottom, this.botW, this.botH, pl + m, h - pb - this.botH - Math.round(5 * this.s));
+    this.fit(this.top, this.topW, this.topH, topPl, pt);
+    this.fit(this.bottom, this.botW, this.botH, pl, h - pb - this.botH);
     if (this.topW > 0 && this.topH > 0) this.drawTop();
     if (this.botW > 0 && this.botH > 0) this.drawBottom();
   }

@@ -344,10 +344,10 @@ export function TitleScreen({
           key="step-home"
           className="screen-step-enter relative w-full h-full flex flex-col justify-between box-border"
           style={{
-            paddingTop: computeSafeEdgeCss('top', isCompact ? 12 : 22),
-            paddingBottom: computeSafeEdgeCss('bottom', isCompact ? 12 : 22),
-            paddingLeft: computeSafeEdgeCss('left', isCompact ? 16 : 32),
-            paddingRight: computeSafeEdgeCss('right', isCompact ? 16 : 32),
+            paddingTop: computeSafeEdgeCss('top', isCompact ? 10 : 20),
+            paddingBottom: computeSafeEdgeCss('bottom', isCompact ? 10 : 20),
+            paddingLeft: computeSafeEdgeCss('left', isCompact ? 12 : 28),
+            paddingRight: computeSafeEdgeCss('right', isCompact ? 10 : 24),
           }}
         >
           {/* Top Row: Clean Top-Left Logo & Top-Right Gold/Record Badges */}
@@ -494,14 +494,14 @@ export function TitleScreen({
            ========================================================================= */
         <div
           key="step-deploy"
-          className={`screen-step-enter font-chakra relative w-full h-full mx-auto flex flex-col text-white overflow-hidden box-border ${
-            isTight ? 'gap-1.5' : 'max-w-[1400px] gap-4'
+          className={`screen-step-enter font-chakra relative w-full h-full flex flex-col text-white overflow-hidden box-border ${
+            isTight ? 'gap-1.5' : 'gap-4'
           }`}
           style={{
-            paddingTop: computeSafeEdgeCss('top', isTight ? 12 : 16),
-            paddingBottom: computeSafeEdgeCss('bottom', isTight ? 12 : 16),
-            paddingLeft: computeSafeEdgeCss('left', isTight ? 12 : 24),
-            paddingRight: computeSafeEdgeCss('right', isTight ? 12 : 24),
+            paddingTop: computeSafeEdgeCss('top', isTight ? 8 : 14),
+            paddingBottom: computeSafeEdgeCss('bottom', isTight ? 8 : 14),
+            paddingLeft: computeSafeEdgeCss('left', isTight ? 10 : 20),
+            paddingRight: computeSafeEdgeCss('right', isTight ? 10 : 20),
             background:
               'radial-gradient(circle at 25% 32%, rgba(44, 34, 24, 0.32) 0%, transparent 52%), radial-gradient(circle at 75% 32%, rgba(28, 36, 52, 0.34) 0%, transparent 52%), #08090e',
           }}

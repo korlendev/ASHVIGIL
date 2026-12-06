@@ -3,6 +3,7 @@ package com.ashvigil.game;
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
 import android.graphics.Color;
+import android.graphics.Rect;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.RoundedCorner;
@@ -13,12 +14,14 @@ import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.webkit.WebView;
 import androidx.core.graphics.Insets;
+import androidx.core.view.DisplayCutoutCompat;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.WebViewListener;
+import java.util.List;
 import java.util.Locale;
 
 public class MainActivity extends BridgeActivity {
@@ -29,6 +32,10 @@ public class MainActivity extends BridgeActivity {
     private int safeRightCssPx = 0;
     private int safeBottomCssPx = 0;
     private int safeLeftCssPx = 0;
+    private int safeCornerTlCssPx = 0;
+    private int safeCornerTrCssPx = 0;
+    private int safeCornerBrCssPx = 0;
+    private int safeCornerBlCssPx = 0;
 
     private final Runnable rehideSystemBarsRunnable = this::applyImmersive;
 
@@ -109,8 +116,20 @@ public class MainActivity extends BridgeActivity {
     private void applyCutoutAttributes(Window window) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             WindowManager.LayoutParams lp = window.getAttributes();
+            boolean changed = false;
             if (lp.layoutInDisplayCutoutMode != WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS) {
                 lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+                changed = true;
+            }
+            if (lp.getFitInsetsTypes() != 0) {
+                lp.setFitInsetsTypes(0);
+                changed = true;
+            }
+            if (lp.getFitInsetsSides() != 0) {
+                lp.setFitInsetsSides(0);
+                changed = true;
+            }
+            if (changed) {
                 window.setAttributes(lp);
             }
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -265,17 +284,55 @@ public class MainActivity extends BridgeActivity {
         int bottomPx = cutout.bottom;
         int leftPx = cutout.left;
 
+        int viewW = decor.getWidth() > 0 ? decor.getWidth() : getResources().getDisplayMetrics().widthPixels;
+        int viewH = decor.getHeight() > 0 ? decor.getHeight() : getResources().getDisplayMetrics().heightPixels;
+        int topBandPx = Math.round(viewH * 0.28f);
+        int bottomBandPx = Math.round(viewH * 0.72f);
+
+        int tlCutoutPx = 0;
+        int blCutoutPx = 0;
+        int trCutoutPx = 0;
+        int brCutoutPx = 0;
+
+        DisplayCutoutCompat cutoutCompat = insets.getDisplayCutout();
+        List<Rect> rects = cutoutCompat != null ? cutoutCompat.getBoundingRects() : null;
+        if (rects != null && !rects.isEmpty()) {
+            for (Rect r : rects) {
+                if (leftPx > 0 && r.left <= leftPx + 4 && r.right <= viewW / 2) {
+                    if (r.top < topBandPx) {
+                        tlCutoutPx = Math.max(tlCutoutPx, leftPx);
+                    }
+                    if (r.bottom > bottomBandPx) {
+                        blCutoutPx = Math.max(blCutoutPx, leftPx);
+                    }
+                }
+                if (rightPx > 0 && r.right >= viewW - rightPx - 4 && r.left >= viewW / 2) {
+                    if (r.top < topBandPx) {
+                        trCutoutPx = Math.max(trCutoutPx, rightPx);
+                    }
+                    if (r.bottom > bottomBandPx) {
+                        brCutoutPx = Math.max(brCutoutPx, rightPx);
+                    }
+                }
+            }
+        } else {
+            tlCutoutPx = leftPx;
+            blCutoutPx = leftPx;
+            trCutoutPx = rightPx;
+            brCutoutPx = rightPx;
+        }
+
+        int tlCornerPx = 0;
+        int trCornerPx = 0;
+        int brCornerPx = 0;
+        int blCornerPx = 0;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             WindowInsets raw = decor.getRootWindowInsets();
             if (raw != null) {
-                int tl = cornerSafeMargin(raw.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT));
-                int tr = cornerSafeMargin(raw.getRoundedCorner(RoundedCorner.POSITION_TOP_RIGHT));
-                int br = cornerSafeMargin(raw.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_RIGHT));
-                int bl = cornerSafeMargin(raw.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT));
-                topPx = Math.max(topPx, Math.max(tl, tr));
-                rightPx = Math.max(rightPx, Math.max(tr, br));
-                bottomPx = Math.max(bottomPx, Math.max(bl, br));
-                leftPx = Math.max(leftPx, Math.max(tl, bl));
+                tlCornerPx = cornerSafeMargin(raw.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT));
+                trCornerPx = cornerSafeMargin(raw.getRoundedCorner(RoundedCorner.POSITION_TOP_RIGHT));
+                brCornerPx = cornerSafeMargin(raw.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_RIGHT));
+                blCornerPx = cornerSafeMargin(raw.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT));
             }
         }
 
@@ -288,6 +345,12 @@ public class MainActivity extends BridgeActivity {
         safeRightCssPx = (int) Math.ceil(rightPx / density);
         safeBottomCssPx = (int) Math.ceil(bottomPx / density);
         safeLeftCssPx = (int) Math.ceil(leftPx / density);
+
+        safeCornerTlCssPx = (int) Math.ceil(Math.max(tlCutoutPx, tlCornerPx) / density);
+        safeCornerTrCssPx = (int) Math.ceil(Math.max(trCutoutPx, trCornerPx) / density);
+        safeCornerBrCssPx = (int) Math.ceil(Math.max(brCutoutPx, brCornerPx) / density);
+        safeCornerBlCssPx = (int) Math.ceil(Math.max(blCutoutPx, blCornerPx) / density);
+
         pushSafeInsetsToWebView();
     }
 
@@ -348,6 +411,10 @@ public class MainActivity extends BridgeActivity {
         final int right = safeRightCssPx;
         final int bottom = safeBottomCssPx;
         final int left = safeLeftCssPx;
+        final int ctl = safeCornerTlCssPx;
+        final int ctr = safeCornerTrCssPx;
+        final int cbr = safeCornerBrCssPx;
+        final int cbl = safeCornerBlCssPx;
         bridge.executeOnMainThread(() -> {
             WebView webView = bridge.getWebView();
             if (webView == null) {
@@ -355,15 +422,23 @@ public class MainActivity extends BridgeActivity {
             }
             String js = String.format(
                 Locale.US,
-                "try{var r=document.documentElement;r.style.setProperty('--safe-top','%dpx');r.style.setProperty('--safe-right','%dpx');r.style.setProperty('--safe-bottom','%dpx');r.style.setProperty('--safe-left','%dpx');window.__ASHVIGIL_SAFE_INSETS__={top:%d,right:%d,bottom:%d,left:%d};window.dispatchEvent(new Event('ashvigil-safe-area'));window.dispatchEvent(new Event('resize'));}catch(e){}",
+                "try{var r=document.documentElement;r.style.setProperty('--safe-top','%dpx');r.style.setProperty('--safe-right','%dpx');r.style.setProperty('--safe-bottom','%dpx');r.style.setProperty('--safe-left','%dpx');r.style.setProperty('--safe-corner-tl','%dpx');r.style.setProperty('--safe-corner-tr','%dpx');r.style.setProperty('--safe-corner-br','%dpx');r.style.setProperty('--safe-corner-bl','%dpx');window.__ASHVIGIL_SAFE_INSETS__={top:%d,right:%d,bottom:%d,left:%d,tl:%d,tr:%d,br:%d,bl:%d};window.dispatchEvent(new Event('ashvigil-safe-area'));window.dispatchEvent(new Event('resize'));}catch(e){}",
                 top,
                 right,
                 bottom,
                 left,
+                ctl,
+                ctr,
+                cbr,
+                cbl,
                 top,
                 right,
                 bottom,
-                left
+                left,
+                ctl,
+                ctr,
+                cbr,
+                cbl
             );
             webView.evaluateJavascript(js, null);
         });

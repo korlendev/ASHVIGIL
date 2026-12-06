@@ -6,7 +6,7 @@
  *   map.reservedWidth();  // px tính từ mép phải: đặt nút tạm dừng, đồng hồ bên trái mốc này
  *   map.destroy();
  */
-import { computeSafeEdgeCss, type SafeAreaSide } from './viewport';
+import { computeSafeCornerCss, computeSafeEdgeCss } from './viewport';
 
 export interface MapPoint { x: number; y: number }
 export interface MapEnemy extends MapPoint { kind: 'normal' | 'elite' | 'boss' }
@@ -63,7 +63,7 @@ export class Minimap {
 
   setState(state: MinimapState) { this.state = state; }
   setTorches(torches: MapPoint[]) { this.opt.torches = torches; }
-  reservedWidth() { return this.pr + this.margin * 2 + this.size; }
+  reservedWidth() { return this.pr + this.margin + this.size; }
 
   destroy() {
     cancelAnimationFrame(this.raf);
@@ -75,20 +75,21 @@ export class Minimap {
   layout() {
     const w = this.root.offsetWidth, h = this.root.offsetHeight;
     if (w <= 0 || h <= 0) return;
+    const compact = w < 960 || h < 520;
     const rotated = this.opt.isRotated?.() ?? false;
-    const sides: SafeAreaSide[] = rotated
-      ? ['right', 'bottom', 'left', 'top']
-      : ['top', 'right', 'bottom', 'left'];
-    this.root.style.padding = sides.map((k) => computeSafeEdgeCss(k, 12)).join(' ');
+    const topCss = computeSafeEdgeCss(rotated ? 'right' : 'top', compact ? 8 : 12);
+    const rightCss = computeSafeCornerCss(rotated ? 'br' : 'tr', compact ? 10 : 14);
+    const botCss = computeSafeEdgeCss(rotated ? 'left' : 'bottom', compact ? 6 : 10);
+    const leftCss = computeSafeCornerCss(rotated ? 'bl' : 'tl', compact ? 10 : 14);
+    this.root.style.padding = `${topCss} ${rightCss} ${botCss} ${leftCss}`;
     const cs = getComputedStyle(this.root);
     const pt = parseFloat(cs.paddingTop) || 0;
     this.pr = parseFloat(cs.paddingRight) || 0;
     // Gọn hơn trên điện thoại/màn hình thấp, giữ nguyên kích thước máy tính.
-    const compact = w < 960 || h < 520;
     this.size = compact
       ? Math.round(Math.max(48, Math.min(80, Math.min(w * 0.082, h * 0.145))))
       : Math.round(Math.max(68, Math.min(108, Math.min(w, h) * 0.19)));
-    this.margin = Math.round(Math.max(6, this.size * 0.09));
+    this.margin = compact ? 6 : 8;
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
     const px = Math.round(this.size * this.dpr);
     if (this.cv.width !== px || this.cv.height !== px) {
@@ -96,7 +97,7 @@ export class Minimap {
     }
     Object.assign(this.cv.style, {
       width: `${this.size}px`, height: `${this.size}px`,
-      left: `${w - this.pr - this.margin - this.size}px`, top: `${pt + this.margin}px`,
+      left: `${w - this.pr - this.size}px`, top: `${pt}px`,
     });
     if (this.terrain.width !== 48) {
       this.paintTerrain();

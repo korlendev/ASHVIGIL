@@ -110,10 +110,10 @@ export function LoadingOverlay({
         isRevealing ? 'loading-reveal-exit' : ''
       }`}
       style={{
-        paddingTop: computeSafeEdgeCss('top', isCompact ? 12 : 20),
-        paddingBottom: computeSafeEdgeCss('bottom', isCompact ? 12 : 20),
-        paddingLeft: computeSafeEdgeCss('left', isCompact ? 12 : 28),
-        paddingRight: computeSafeEdgeCss('right', isCompact ? 12 : 28),
+        paddingTop: computeSafeEdgeCss('top', isCompact ? 8 : 18),
+        paddingBottom: computeSafeEdgeCss('bottom', isCompact ? 8 : 18),
+        paddingLeft: computeSafeEdgeCss('left', isCompact ? 10 : 24),
+        paddingRight: computeSafeEdgeCss('right', isCompact ? 10 : 24),
       }}
       role="status"
       aria-live="polite"

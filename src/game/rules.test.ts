@@ -36,6 +36,7 @@ import {
   classifyDevice,
   computeCameraZoom,
   computeResponsiveLayout,
+  computeSafeCornerCss,
   computeSafeEdgeCss,
   computeUiScale,
   isNativeAppPlatform,
@@ -494,6 +495,14 @@ test('safe-area edge helpers enforce >= 12px floor and combine native CSS vars w
   assert.equal(
     computeSafeEdgeCss('top', 20),
     'max(20px, var(--safe-top, 0px), env(safe-area-inset-top, 0px))'
+  );
+  assert.equal(
+    computeSafeCornerCss('tl', 10),
+    'max(10px, var(--safe-corner-tl, var(--safe-left, 0px)), env(safe-area-inset-left, 0px))'
+  );
+  assert.equal(
+    computeSafeCornerCss('br', 10),
+    'max(10px, var(--safe-corner-br, var(--safe-right, 0px)), env(safe-area-inset-right, 0px))'
   );
   assert.equal(isNativeAppPlatform(), false);
 });
