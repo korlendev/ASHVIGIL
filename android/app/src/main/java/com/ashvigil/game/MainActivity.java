@@ -34,11 +34,18 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        setTheme(R.style.AppTheme_NoActionBar);
+        supportRequestWindowFeature(Window.FEATURE_NO_TITLE);
         enforceSensorLandscape();
-        applyPreCreateWindowDefaults();
         super.onCreate(savedInstanceState);
         // BridgeActivity.onCreate applies com.getcapacitor.android.R.style.AppTheme_NoActionBar; restore app theme
         setTheme(R.style.AppTheme_NoActionBar);
+        if (getSupportActionBar() != null) {
+            getSupportActionBar().hide();
+        }
+        if (getActionBar() != null) {
+            getActionBar().hide();
+        }
         applyImmersive();
         setupDisplayCutoutListener();
         registerWebViewInsetSync();
@@ -96,23 +103,6 @@ public class MainActivity extends BridgeActivity {
         if (getRequestedOrientation() != ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE) {
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         }
-    }
-
-    @SuppressWarnings("deprecation")
-    private void applyPreCreateWindowDefaults() {
-        Window window = getWindow();
-        if (window == null) {
-            return;
-        }
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-            window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
-        }
-        WindowCompat.setDecorFitsSystemWindows(window, false);
-        window.setStatusBarColor(Color.TRANSPARENT);
-        window.setNavigationBarColor(Color.TRANSPARENT);
-        applyCutoutAttributes(window);
     }
 
     @SuppressWarnings("deprecation")
