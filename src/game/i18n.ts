@@ -221,6 +221,23 @@ export interface TranslationDict {
   };
   heroSkills: Record<HeroSkillId, { name: string; desc: string }>;
   heroCombos: Record<HeroId, string>;
+  continueBtn: string;
+  continueMeta: string;
+  newRunConfirmTitle: string;
+  newRunConfirmBody: string;
+  newRunConfirmConfirm: string;
+  newRunConfirmCancel: string;
+  saveMissing: string;
+  loadingSave: string;
+  saving: string;
+  savingProgress: string;
+  saved: string;
+  saveFailed: string;
+  settingSaveIndicator: string;
+  crashRecoverTitle: string;
+  crashRecoverBody: string;
+  crashRecoverButton: string;
+  crashRecoverMenu: string;
 }
 
 export const TRANSLATIONS: Record<Language, TranslationDict> = {
@@ -576,6 +593,24 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
       pyro: 'Bật Giáp Nham Hỏa kích nổ toàn bộ quái đang Cháy xung quanh.',
       reaper: 'Đoạt Hồn / Khúc Ai Hồn trúng mục tiêu Huyết Ấn gây 1.5x ST & lây ấn.',
     },
+    continueBtn: 'TIẾP TỤC',
+    continueMeta: '{map} • Lv {level} • {time}',
+    newRunConfirmTitle: 'BẮT ĐẦU VÁN MỚI?',
+    newRunConfirmBody: 'Bắt đầu ván mới sẽ xóa tiến độ đã lưu. Tiếp tục?',
+    newRunConfirmConfirm: 'VÁN MỚI',
+    newRunConfirmCancel: 'HỦY',
+    saveMissing: 'Không tìm thấy hoặc không thể khôi phục tiến độ ván đã lưu.',
+    loadingSave: 'Đang tải ván đã lưu…',
+    saving: 'Đang lưu…',
+    savingProgress: 'Đang lưu tiến độ…',
+    saved: 'Đã lưu',
+    saveFailed: 'Không thể lưu',
+    settingSaveIndicator: 'Hiện thông báo đang lưu',
+    crashRecoverTitle: 'TRÒ CHƠI GẶP SỰ CỐ',
+    crashRecoverBody:
+      'Đã xảy ra lỗi ngoài ý muốn. Bạn có thể tiếp tục từ bản lưu gần nhất hoặc quay về menu chính.',
+    crashRecoverButton: 'TIẾP TỤC TỪ LẦN LƯU CUỐI',
+    crashRecoverMenu: 'VỀ MENU',
   },
   en: {
     gameTitle: 'ASHVIGIL',
@@ -929,5 +964,23 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
       pyro: 'Molten Aegis detonates all Burning foes nearby.',
       reaper: 'Soul Rend / Requiem hits on Blood Sigil foes deal 1.5x damage & spread sigils.',
     },
+    continueBtn: 'CONTINUE',
+    continueMeta: '{map} • Lv {level} • {time}',
+    newRunConfirmTitle: 'START NEW RUN?',
+    newRunConfirmBody: 'Starting a new run will erase your saved progress. Continue?',
+    newRunConfirmConfirm: 'NEW RUN',
+    newRunConfirmCancel: 'CANCEL',
+    saveMissing: 'Saved run data is missing or could not be restored.',
+    loadingSave: 'Loading saved run…',
+    saving: 'Saving…',
+    savingProgress: 'Saving progress…',
+    saved: 'Saved',
+    saveFailed: 'Could not save',
+    settingSaveIndicator: 'Show saving indicator',
+    crashRecoverTitle: 'SOMETHING WENT WRONG',
+    crashRecoverBody:
+      'An unexpected error occurred. You can continue from your last save or return to the main menu.',
+    crashRecoverButton: 'CONTINUE FROM LAST SAVE',
+    crashRecoverMenu: 'RETURN TO MENU',
   },
 };

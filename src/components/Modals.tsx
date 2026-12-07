@@ -1601,6 +1601,7 @@ interface SettingsModalProps {
   sfxVolume: number;
   screenShake: boolean;
   touchMode: TouchControlMode;
+  showSaveIndicator: boolean;
   onChangeLanguage: (lang: Language) => void;
   onToggleMute: () => void;
   onToggleMusic: () => void;
@@ -1609,6 +1610,7 @@ interface SettingsModalProps {
   onChangeSfxVolume: (volume: number) => void;
   onToggleScreenShake: () => void;
   onChangeTouchMode: (mode: TouchControlMode) => void;
+  onToggleShowSaveIndicator: () => void;
   onClose: () => void;
 }
 
@@ -1621,6 +1623,7 @@ export function SettingsModal({
   sfxVolume,
   screenShake,
   touchMode,
+  showSaveIndicator,
   onChangeLanguage,
   onToggleMute,
   onToggleMusic,
@@ -1629,6 +1632,7 @@ export function SettingsModal({
   onChangeSfxVolume,
   onToggleScreenShake,
   onChangeTouchMode,
+  onToggleShowSaveIndicator,
   onClose,
 }: SettingsModalProps) {
   const t = TRANSLATIONS[language];
@@ -1925,6 +1929,33 @@ export function SettingsModal({
                 );
               })}
             </div>
+          </div>
+
+          <div
+            className={`forge-socket-card flex items-center justify-between gap-2 ${
+              isCompact ? 'col-span-2 px-2.5 py-1.5' : 'p-3'
+            }`}
+          >
+            <span className={`font-semibold text-white ${isCompact ? 'text-[11px]' : 'text-sm'}`}>
+              {t.settingSaveIndicator}
+            </span>
+            <button
+              type="button"
+              data-testid="toggle-save-indicator-btn"
+              onClick={() => {
+                retroAudio.playUiClick();
+                onToggleShowSaveIndicator();
+              }}
+              className={`deploy-btn-sm glass-hover font-pixel cursor-pointer border-2 shrink-0 ${
+                isCompact ? 'min-w-[48px] min-h-[44px] -my-2 px-2.5 text-[11px]' : 'px-4 py-1 text-xs'
+              } ${
+                showSaveIndicator
+                  ? 'bg-[#2a3f28] border-[#56a847] text-[#dcfce7]'
+                  : 'bg-[#1a1d23] border-[#383f4d] text-[#94a3b8]'
+              }`}
+            >
+              {showSaveIndicator ? t.onLabel : t.offLabel}
+            </button>
           </div>
         </div>
 

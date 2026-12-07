@@ -16,6 +16,7 @@ interface LoadingOverlayProps {
   language: Language;
   heroId: HeroId;
   mapId: MapId;
+  isResuming?: boolean;
   onStartScene: () => void;
   onComplete: () => void;
 }
@@ -24,6 +25,7 @@ export function LoadingOverlay({
   language,
   heroId,
   mapId,
+  isResuming = false,
   onStartScene,
   onComplete,
 }: LoadingOverlayProps) {
@@ -218,8 +220,8 @@ export function LoadingOverlay({
         <div className="flex items-end justify-between gap-3">
           {/* Left / Main Space: Survival Tip */}
           <div
-            className={`ornate-frame flex-1 min-w-0 flex items-center ${
-              isCompact ? 'px-3 py-2 min-h-[40px]' : 'px-4 py-3 min-h-[54px]'
+            className={`ornate-frame flex-1 min-w-0 flex flex-col justify-center ${
+              isCompact ? 'px-3 py-1.5 min-h-[40px]' : 'px-4 py-2.5 min-h-[54px]'
             }`}
           >
             <p
@@ -230,6 +232,16 @@ export function LoadingOverlay({
             >
               {t.loadingTips[tipIndex % t.loadingTips.length]}
             </p>
+            {isResuming && (
+              <p
+                data-testid="loading-resuming-note"
+                className={`text-[#94a3b8] leading-tight mt-0.5 ${
+                  isCompact ? 'text-[10px]' : 'text-[11px]'
+                }`}
+              >
+                {t.loadingSave}
+              </p>
+            )}
           </div>
 
           {/* Bottom-Right Corner: Running Hero Sprite */}

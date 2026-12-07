@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { PluginListenerHandle } from '@capacitor/core';
 import { GameHud } from './components/GameHud';
 import { LoadingOverlay } from './components/LoadingOverlay';
 import {
@@ -10,11 +11,31 @@ import {
   SettingsModal,
   StageClearModal,
 } from './components/Modals';
+import { PixelSprite } from './components/PixelSprite';
+import { SaveIndicator } from './components/SaveIndicator';
 import { TitleScreen, type TitleMenuStep } from './components/TitleScreen';
 import { retroAudio } from './game/audio';
 import { PixelSwarmEngine, type LiveFrameTelemetry } from './game/engine';
 import { createInitialHeroSkillState, toHeroSkillHudSnapshot } from './game/heroSkills';
 import { TRANSLATIONS } from './game/i18n';
+import {
+  clearRunSave,
+  isRunSaveEnabledState,
+  isRunSnapshotValidForSave,
+  readRunSave,
+  readRunSaveSummary,
+  writeRunSave,
+  type RunSaveSummary,
+  type RunSnapshot,
+} from './game/runSave';
+import {
+  createInitialSaveIndicatorState,
+  enqueueSaveIndicator,
+  getNextSaveIndicatorDelayMs,
+  stepSaveIndicator,
+  type SaveIndicatorState,
+  type SaveRequestKind,
+} from './game/saveIndicatorState';
 import { prewarmSceneArt } from './game/sceneArt';
 import {
   ALL_META_UPGRADE_IDS,
@@ -45,7 +66,11 @@ import type {
   TouchControlMode,
   UpgradeOption,
 } from './game/types';
-import { requestImmersiveLandscape, useViewportProfile } from './game/viewport';
+import {
+  isNativeAppPlatform,
+  requestImmersiveLandscape,
+  useViewportProfile,
+} from './game/viewport';
 
 const LANG_STORAGE_KEY = 'pixel_swarm_language';
 const META_STORAGE_KEY = 'pixel_swarm_meta_v1';
@@ -54,6 +79,32 @@ const SFX_STORAGE_KEY = 'ashvigil_sfx_enabled';
 const MUSIC_VOL_STORAGE_KEY = 'ashvigil_music_volume';
 const SFX_VOL_STORAGE_KEY = 'ashvigil_sfx_volume';
 const TOUCH_MODE_STORAGE_KEY = 'ashvigil_touch_mode';
+const RESTORE_PENDING_KEY = 'ashvigil_restore_pending';
+const SHOW_SAVE_INDICATOR_KEY = 'ashvigil_show_save_indicator';
+
+function setRestorePendingFlag(ts: number): void {
+  try {
+    localStorage.setItem(RESTORE_PENDING_KEY, String(ts));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function hasRestorePendingFlag(): boolean {
+  try {
+    return Boolean(localStorage.getItem(RESTORE_PENDING_KEY));
+  } catch {
+    return false;
+  }
+}
+
+function clearRestorePendingFlag(): void {
+  try {
+    localStorage.removeItem(RESTORE_PENDING_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 const INITIAL_HUD: HudSnapshot = {
   hp: 100,
@@ -218,15 +269,76 @@ export default function App() {
       return 'auto';
     }
   });
+  const [showSaveIndicator, setShowSaveIndicator] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(SHOW_SAVE_INDICATOR_KEY) !== '0';
+    } catch {
+      return true;
+    }
+  });
+  const [saveIndicatorState, setSaveIndicatorState] = useState<SaveIndicatorState>(() =>
+    createInitialSaveIndicatorState()
+  );
+  const [exitingToTitle, setExitingToTitle] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [armoryOpen, setArmoryOpen] = useState(false);
   const [handbookOpen, setHandbookOpen] = useState(false);
+  const [newRunConfirmOpen, setNewRunConfirmOpen] = useState(false);
+  const [saveNotice, setSaveNotice] = useState<string | null>(() => {
+    if (hasRestorePendingFlag()) {
+      try {
+        clearRunSave();
+        clearRestorePendingFlag();
+      } catch {
+        // Ignore storage errors
+      }
+      try {
+        const savedLang = localStorage.getItem(LANG_STORAGE_KEY) === 'en' ? 'en' : 'vi';
+        return TRANSLATIONS[savedLang].saveMissing;
+      } catch {
+        return TRANSLATIONS.vi.saveMissing;
+      }
+    }
+    return null;
+  });
+  const [runSaveSummary, setRunSaveSummary] = useState<RunSaveSummary | null>(() => {
+    try {
+      return readRunSaveSummary();
+    } catch {
+      return null;
+    }
+  });
+  const [runResetKey, setRunResetKey] = useState(0);
   const [loadingTarget, setLoadingTarget] = useState<{
     heroId: HeroId;
     mapId: MapId;
     mode: GameMode;
     difficulty: DifficultyId;
+    isResume?: boolean;
   } | null>(null);
+  const pendingResumeSnapshotRef = useRef<RunSnapshot | null>(null);
+  const wasPlayingSinceRestoreRef = useRef(false);
+  const exitToTitleTimerRef = useRef<number | null>(null);
+  const gameStateRef = useRef<GameState>(gameState);
+  gameStateRef.current = gameState;
+  const menuStepRef = useRef<TitleMenuStep>(menuStep);
+  menuStepRef.current = menuStep;
+  const showSaveIndicatorRef = useRef(showSaveIndicator);
+  showSaveIndicatorRef.current = showSaveIndicator;
+  const settingsOpenRef = useRef(settingsOpen);
+  settingsOpenRef.current = settingsOpen;
+  const armoryOpenRef = useRef(armoryOpen);
+  armoryOpenRef.current = armoryOpen;
+  const handbookOpenRef = useRef(handbookOpen);
+  handbookOpenRef.current = handbookOpen;
+  const newRunConfirmOpenRef = useRef(newRunConfirmOpen);
+  newRunConfirmOpenRef.current = newRunConfirmOpen;
+  const saveNoticeRef = useRef(saveNotice);
+  saveNoticeRef.current = saveNotice;
+  const loadingTargetRef = useRef(loadingTarget);
+  loadingTargetRef.current = loadingTarget;
+  const exitingToTitleRef = useRef(exitingToTitle);
+  exitingToTitleRef.current = exitingToTitle;
 
   const showTouchControls =
     touchMode === 'on' ? true : touchMode === 'off' ? false : viewport.isMobile;
@@ -321,9 +433,17 @@ export default function App() {
     const engine = new PixelSwarmEngine(mountEl, {
       onStateChange: (next) => {
         setGameState(next);
+        if (next === 'playing' && hasRestorePendingFlag()) {
+          wasPlayingSinceRestoreRef.current = true;
+        }
         if (next === 'title') {
           prewarmSceneArt();
           setMenuStep('home');
+          try {
+            setRunSaveSummary(readRunSaveSummary());
+          } catch {
+            setRunSaveSummary(null);
+          }
         }
       },
       onHudUpdate: (snapshot) => setHud(snapshot),
@@ -342,6 +462,14 @@ export default function App() {
         setStageClearSummary({ ...summary, totalGold: nextTotalGold });
       },
       onRunEnd: (summary) => {
+        try {
+          clearRunSave();
+          clearRestorePendingFlag();
+        } catch {
+          // Ignore storage errors
+        }
+        wasPlayingSinceRestoreRef.current = false;
+        setRunSaveSummary(null);
         const deltaGold = Math.max(0, summary.goldEarned - bankedRunGoldRef.current);
         bankedRunGoldRef.current = summary.goldEarned;
         const cur = metaSaveRef.current;
@@ -356,6 +484,9 @@ export default function App() {
         setMetaSave(updated);
         setStageClearSummary(null);
         setRunSummary({ ...summary, totalGold: nextTotalGold });
+      },
+      onAutosaveRequest: () => {
+        saveCurrentRunRef.current('auto', false);
       },
     });
     engine.setMetaUpgrades(initialMeta.upgrades, initialMeta.bestScore);
@@ -405,6 +536,7 @@ export default function App() {
         metaUpgrades: initialMeta.upgrades,
         fromAutostart: true,
         previewBoss,
+        skillCheat: import.meta.env.DEV && params.get('skillcheat') === '1',
       });
 
       const paramGameover = params.get('gameover');
@@ -442,6 +574,243 @@ export default function App() {
     return () => {
       engine.destroy();
       engineRef.current = null;
+    };
+  }, []);
+
+  const saveCurrentRun = useCallback((kind: SaveRequestKind, silent = false): boolean => {
+    try {
+      const engine = engineRef.current;
+      if (!engine) return false;
+      const snap = engine.exportSnapshot(bankedRunGoldRef.current);
+      if (!snap || !isRunSnapshotValidForSave(snap)) return false;
+      const ok = writeRunSave(snap);
+      if (ok) {
+        const summary = readRunSaveSummary();
+        if (summary) setRunSaveSummary(summary);
+      }
+      if (!silent) {
+        setSaveIndicatorState((prev) =>
+          enqueueSaveIndicator(prev, {
+            kind,
+            success: ok,
+            nowMs: Date.now(),
+            showAutoIndicator: showSaveIndicatorRef.current,
+          })
+        );
+      }
+      return ok;
+    } catch {
+      if (!silent) {
+        setSaveIndicatorState((prev) =>
+          enqueueSaveIndicator(prev, {
+            kind,
+            success: false,
+            nowMs: Date.now(),
+            showAutoIndicator: showSaveIndicatorRef.current,
+          })
+        );
+      }
+      return false;
+    }
+  }, []);
+
+  const saveCurrentRunRef = useRef(saveCurrentRun);
+  saveCurrentRunRef.current = saveCurrentRun;
+
+  useEffect(() => {
+    const delay = getNextSaveIndicatorDelayMs(saveIndicatorState, Date.now());
+    if (delay === null) return;
+    const timerId = window.setTimeout(() => {
+      setSaveIndicatorState((prev) => stepSaveIndicator(prev, Date.now()));
+    }, delay);
+    return () => window.clearTimeout(timerId);
+  }, [saveIndicatorState]);
+
+  useEffect(() => {
+    return () => {
+      if (exitToTitleTimerRef.current !== null) {
+        window.clearTimeout(exitToTitleTimerRef.current);
+        exitToTitleTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (gameState === 'paused') {
+      saveCurrentRun('pause', false);
+      if (wasPlayingSinceRestoreRef.current) {
+        clearRestorePendingFlag();
+        wasPlayingSinceRestoreRef.current = false;
+      }
+    }
+  }, [gameState, saveCurrentRun]);
+
+  useEffect(() => {
+    if (gameState !== 'playing' || !hasRestorePendingFlag()) return;
+    const timerId = window.setTimeout(() => {
+      clearRestorePendingFlag();
+      wasPlayingSinceRestoreRef.current = false;
+    }, 5000);
+    return () => window.clearTimeout(timerId);
+  }, [gameState]);
+
+  useEffect(() => {
+    const handleLifecycleSave = () => {
+      try {
+        const st = gameStateRef.current;
+        if (st === 'playing') {
+          engineRef.current?.cancelAllSkillAims();
+          engineRef.current?.pauseGame();
+          saveCurrentRunRef.current('pause', true);
+        } else if (st === 'paused' || st === 'levelup' || st === 'stage_clear') {
+          saveCurrentRunRef.current('pause', true);
+        }
+      } catch {
+        // Ignore lifecycle save errors
+      }
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        handleLifecycleSave();
+      }
+    };
+    const onPageHide = () => {
+      handleLifecycleSave();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pagehide', onPageHide);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isNativeAppPlatform()) return;
+    let disposed = false;
+    const handles: PluginListenerHandle[] = [];
+
+    const setupNativeAppListeners = async () => {
+      try {
+        const { App: CapacitorApp } = await import('@capacitor/app');
+        if (disposed) return;
+
+        const pauseAndSaveSilently = () => {
+          try {
+            const st = gameStateRef.current;
+            if (st === 'playing') {
+              engineRef.current?.cancelAllSkillAims();
+              engineRef.current?.pauseGame();
+            }
+            if (isRunSaveEnabledState(st)) {
+              saveCurrentRunRef.current('pause', true);
+            }
+          } catch {
+            // Ignore native lifecycle save errors
+          }
+        };
+
+        const stateHandle = await CapacitorApp.addListener('appStateChange', ({ isActive }) => {
+          if (!isActive) {
+            pauseAndSaveSilently();
+          }
+        });
+        if (disposed) {
+          await stateHandle.remove();
+          return;
+        }
+        handles.push(stateHandle);
+
+        const pauseHandle = await CapacitorApp.addListener('pause', () => {
+          pauseAndSaveSilently();
+        });
+        if (disposed) {
+          await pauseHandle.remove();
+          return;
+        }
+        handles.push(pauseHandle);
+
+        const backHandle = await CapacitorApp.addListener('backButton', () => {
+          if (loadingTargetRef.current || exitingToTitleRef.current) return;
+
+          if (saveNoticeRef.current) {
+            setSaveNotice(null);
+            return;
+          }
+          if (newRunConfirmOpenRef.current) {
+            setNewRunConfirmOpen(false);
+            return;
+          }
+          if (settingsOpenRef.current) {
+            setSettingsOpen(false);
+            return;
+          }
+          if (armoryOpenRef.current) {
+            setArmoryOpen(false);
+            return;
+          }
+          if (handbookOpenRef.current) {
+            setHandbookOpen(false);
+            return;
+          }
+
+          const st = gameStateRef.current;
+          if (st === 'playing') {
+            engineRef.current?.cancelAllSkillAims();
+            engineRef.current?.pauseGame();
+            saveCurrentRunRef.current('pause', true);
+            return;
+          }
+          if (st === 'paused') {
+            return;
+          }
+          if (st === 'title') {
+            if (menuStepRef.current !== 'home') {
+              setMenuStep('home');
+            } else {
+              void CapacitorApp.exitApp();
+            }
+          }
+        });
+        if (disposed) {
+          await backHandle.remove();
+          return;
+        }
+        handles.push(backHandle);
+      } catch {
+        // Ignore unavailable native App plugin outside Capacitor Android/iOS builds
+      }
+    };
+
+    void setupNativeAppListeners();
+    return () => {
+      disposed = true;
+      for (const h of handles) {
+        void h.remove();
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    const emergencySilentSave = () => {
+      try {
+        const st = gameStateRef.current;
+        if (!isRunSaveEnabledState(st)) return;
+        const engine = engineRef.current;
+        if (!engine) return;
+        const snap = engine.exportSnapshot(bankedRunGoldRef.current);
+        if (!snap || !isRunSnapshotValidForSave(snap)) return;
+        writeRunSave(snap);
+      } catch {
+        // Silent emergency save must never throw
+      }
+    };
+
+    window.addEventListener('error', emergencySilentSave);
+    window.addEventListener('unhandledrejection', emergencySilentSave);
+    return () => {
+      window.removeEventListener('error', emergencySilentSave);
+      window.removeEventListener('unhandledrejection', emergencySilentSave);
     };
   }, []);
 
@@ -530,13 +899,36 @@ export default function App() {
     }
   }, []);
 
+  const handleToggleShowSaveIndicator = useCallback(() => {
+    setShowSaveIndicator((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(SHOW_SAVE_INDICATOR_KEY, next ? '1' : '0');
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+
   const launchImmediateRun = useCallback(
     (heroId: HeroId, mapId: MapId, mode: GameMode, difficulty: DifficultyId) => {
       setSettingsOpen(false);
       setArmoryOpen(false);
       setHandbookOpen(false);
+      setNewRunConfirmOpen(false);
       setStageClearSummary(null);
+      pendingResumeSnapshotRef.current = null;
+      wasPlayingSinceRestoreRef.current = false;
+      try {
+        clearRunSave();
+        clearRestorePendingFlag();
+      } catch {
+        // Ignore storage errors
+      }
+      setRunSaveSummary(null);
       bankedRunGoldRef.current = 0;
+      setRunResetKey((k) => k + 1);
       engineRef.current?.startRun({
         heroId,
         mapId,
@@ -548,10 +940,12 @@ export default function App() {
     []
   );
 
-  const startWithLoadingFromTitle = useCallback(() => {
+  const proceedStartWithLoadingFromTitle = useCallback(() => {
     setSettingsOpen(false);
     setArmoryOpen(false);
     setHandbookOpen(false);
+    setNewRunConfirmOpen(false);
+    setSaveNotice(null);
     if (!viewport.isNativeApp && viewport.isMobile) {
       void requestImmersiveLandscape(true);
     }
@@ -560,18 +954,125 @@ export default function App() {
       mapId: selectedMap,
       mode: selectedMode,
       difficulty: selectedDifficulty,
+      isResume: false,
     });
   }, [selectedHero, selectedMap, selectedMode, selectedDifficulty, viewport.isMobile, viewport.isNativeApp]);
 
+  const startWithLoadingFromTitle = useCallback(() => {
+    try {
+      if (readRunSaveSummary() !== null) {
+        setNewRunConfirmOpen(true);
+        return;
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    proceedStartWithLoadingFromTitle();
+  }, [proceedStartWithLoadingFromTitle]);
+
+  const confirmNewRunFromTitle = useCallback(() => {
+    setNewRunConfirmOpen(false);
+    try {
+      clearRunSave();
+      clearRestorePendingFlag();
+    } catch {
+      // Ignore storage errors
+    }
+    setRunSaveSummary(null);
+    proceedStartWithLoadingFromTitle();
+  }, [proceedStartWithLoadingFromTitle]);
+
+  const handleContinue = useCallback(() => {
+    try {
+      const snap = readRunSave();
+      if (!snap) {
+        clearRunSave();
+        clearRestorePendingFlag();
+        setRunSaveSummary(null);
+        setSaveNotice(TRANSLATIONS[language].saveMissing);
+        return;
+      }
+      pendingResumeSnapshotRef.current = snap;
+      setSettingsOpen(false);
+      setArmoryOpen(false);
+      setHandbookOpen(false);
+      setNewRunConfirmOpen(false);
+      setSaveNotice(null);
+      if (!viewport.isNativeApp && viewport.isMobile) {
+        void requestImmersiveLandscape(true);
+      }
+      setLoadingTarget({
+        heroId: snap.heroId,
+        mapId: snap.mapId,
+        mode: snap.mode,
+        difficulty: snap.difficulty,
+        isResume: true,
+      });
+    } catch {
+      try {
+        clearRunSave();
+        clearRestorePendingFlag();
+      } catch {
+        // Ignore storage errors
+      }
+      setRunSaveSummary(null);
+      setSaveNotice(TRANSLATIONS[language].saveMissing);
+    }
+  }, [language, viewport.isMobile, viewport.isNativeApp]);
+
   const handleLoadingStartScene = useCallback(() => {
     if (!loadingTarget) return;
+    if (loadingTarget.isResume) {
+      const snap = pendingResumeSnapshotRef.current;
+      pendingResumeSnapshotRef.current = null;
+      if (!snap) {
+        try {
+          clearRunSave();
+          clearRestorePendingFlag();
+        } catch {
+          // Ignore storage errors
+        }
+        setRunSaveSummary(null);
+        setLoadingTarget(null);
+        setSaveNotice(TRANSLATIONS[language].saveMissing);
+        return;
+      }
+      setSettingsOpen(false);
+      setArmoryOpen(false);
+      setHandbookOpen(false);
+      setRunResetKey((k) => k + 1);
+      setRestorePendingFlag(snap.savedAt || Date.now());
+      wasPlayingSinceRestoreRef.current = false;
+      bankedRunGoldRef.current = snap.bankedRunGold;
+      setSelectedHero(snap.heroId);
+      setSelectedMap(snap.mapId);
+      setSelectedMode(snap.mode);
+      setSelectedDifficulty(snap.difficulty);
+      setStageClearSummary(
+        snap.state === 'stage_clear' ? snap.stageClearSummary ?? null : null
+      );
+      const ok = engineRef.current?.restoreSnapshot(snap) ?? false;
+      if (!ok) {
+        clearRestorePendingFlag();
+        try {
+          clearRunSave();
+        } catch {
+          // Ignore storage errors
+        }
+        setRunSaveSummary(null);
+        setLoadingTarget(null);
+        setSaveNotice(TRANSLATIONS[language].saveMissing);
+      }
+      return;
+    }
+
     launchImmediateRun(
       loadingTarget.heroId,
       loadingTarget.mapId,
       loadingTarget.mode,
       loadingTarget.difficulty
     );
-  }, [launchImmediateRun, loadingTarget]);
+  }, [language, launchImmediateRun, loadingTarget]);
 
   const handleLoadingComplete = useCallback(() => {
     setLoadingTarget(null);
@@ -629,6 +1130,14 @@ export default function App() {
       if (loadingTarget) return;
 
       if (e.code === 'Escape') {
+        if (saveNotice) {
+          setSaveNotice(null);
+          return;
+        }
+        if (newRunConfirmOpen) {
+          setNewRunConfirmOpen(false);
+          return;
+        }
         if (settingsOpen) {
           setSettingsOpen(false);
           return;
@@ -647,8 +1156,21 @@ export default function App() {
         }
       }
 
-      if (gameState === 'title' && !settingsOpen && !armoryOpen && !handbookOpen) {
+      if (
+        gameState === 'title' &&
+        !settingsOpen &&
+        !armoryOpen &&
+        !handbookOpen &&
+        !newRunConfirmOpen &&
+        !saveNotice
+      ) {
         if (menuStep === 'home') {
+          if (e.code === 'Enter' && runSaveSummary) {
+            e.preventDefault();
+            retroAudio.playUiClick();
+            handleContinue();
+            return;
+          }
           if (e.code === 'Enter' || e.code === 'Space') {
             e.preventDefault();
             retroAudio.playUiClick();
@@ -755,11 +1277,15 @@ export default function App() {
     armoryOpen,
     draftOptions,
     gameState,
+    handleContinue,
     handleSelectHero,
     handleToggleMute,
     handbookOpen,
     loadingTarget,
     menuStep,
+    newRunConfirmOpen,
+    runSaveSummary,
+    saveNotice,
     selectedHero,
     settingsOpen,
     startConfiguredRunDirect,
@@ -781,6 +1307,8 @@ export default function App() {
           metaUpgrades={metaSave.upgrades}
           bestScore={metaSave.bestScore}
           gold={metaSave.gold}
+          continueSummary={runSaveSummary}
+          onContinue={handleContinue}
           onEnterDeploy={() => {
             if (!viewport.isNativeApp && viewport.isMobile) {
               void requestImmersiveLandscape(true);
@@ -804,6 +1332,7 @@ export default function App() {
           language={language}
           heroId={loadingTarget.heroId}
           mapId={loadingTarget.mapId}
+          isResuming={Boolean(loadingTarget.isResume)}
           onStartScene={handleLoadingStartScene}
           onComplete={handleLoadingComplete}
         />
@@ -818,6 +1347,7 @@ export default function App() {
           language={language}
           hud={hud}
           showTouchControls={showTouchControls}
+          runResetKey={runResetKey}
           torches={engineRef.current?.getArenaTorches() ?? []}
           registerFrameListener={registerFrameListener}
           onPause={() => engineRef.current?.pauseGame()}
@@ -861,13 +1391,24 @@ export default function App() {
         />
       )}
 
-      {gameState === 'paused' && !settingsOpen && (
+      {gameState === 'paused' && !settingsOpen && !exitingToTitle && (
         <PauseModal
           language={language}
           onResume={() => engineRef.current?.resumeGame()}
           onRestart={startConfiguredRunDirect}
           onOpenSettings={() => setSettingsOpen(true)}
-          onTitle={() => engineRef.current?.returnToTitle()}
+          onTitle={() => {
+            if (exitingToTitleRef.current) return;
+            saveCurrentRun('exit', true);
+            clearRestorePendingFlag();
+            wasPlayingSinceRestoreRef.current = false;
+            setExitingToTitle(true);
+            exitToTitleTimerRef.current = window.setTimeout(() => {
+              exitToTitleTimerRef.current = null;
+              setExitingToTitle(false);
+              engineRef.current?.returnToTitle();
+            }, 700);
+          }}
         />
       )}
 
@@ -898,6 +1439,7 @@ export default function App() {
           sfxVolume={sfxVolume}
           screenShake={screenShake}
           touchMode={touchMode}
+          showSaveIndicator={showSaveIndicator}
           onChangeLanguage={handleChangeLanguage}
           onToggleMute={handleToggleMute}
           onToggleMusic={handleToggleMusic}
@@ -906,6 +1448,7 @@ export default function App() {
           onChangeSfxVolume={handleChangeSfxVolume}
           onToggleScreenShake={handleToggleScreenShake}
           onChangeTouchMode={handleChangeTouchMode}
+          onToggleShowSaveIndicator={handleToggleShowSaveIndicator}
           onClose={() => setSettingsOpen(false)}
         />
       )}
@@ -916,8 +1459,110 @@ export default function App() {
           summary={runSummary}
           onContinueEndless={() => engineRef.current?.continueEndless()}
           onPlayAgain={startConfiguredRunDirect}
-          onTitle={() => engineRef.current?.returnToTitle()}
+          onTitle={() => {
+            try {
+              clearRunSave();
+              clearRestorePendingFlag();
+            } catch {
+              // Ignore storage errors
+            }
+            wasPlayingSinceRestoreRef.current = false;
+            setRunSaveSummary(null);
+            engineRef.current?.returnToTitle();
+          }}
         />
+      )}
+
+      {gameState === 'title' && !loadingTarget && newRunConfirmOpen && (
+        <div
+          data-testid="new-run-confirm-modal"
+          className="fixed inset-0 z-50 bg-[#070a10]/85 flex items-center justify-center p-4 modal-backdrop-enter"
+          role="dialog"
+          aria-modal="true"
+          aria-label={t.newRunConfirmTitle}
+        >
+          <div className="forge-panel-gold rivets max-w-sm w-full p-5 flex flex-col gap-4 modal-panel-enter">
+            <h2 className="font-pixel text-sm sm:text-base text-[#ffcb57] tracking-wide">
+              {t.newRunConfirmTitle}
+            </h2>
+            <p className="text-xs sm:text-sm text-[#e2e8f0] leading-relaxed">
+              {t.newRunConfirmBody}
+            </p>
+            <div className="flex items-center justify-end gap-2.5 pt-1">
+              <button
+                type="button"
+                data-testid="new-run-cancel-btn"
+                onClick={() => {
+                  retroAudio.playUiClick();
+                  setNewRunConfirmOpen(false);
+                }}
+                className="btn-iron-nav glass-hover min-h-[44px] px-4 py-2 font-pixel text-xs cursor-pointer"
+              >
+                {t.newRunConfirmCancel}
+              </button>
+              <button
+                type="button"
+                data-testid="new-run-confirm-btn"
+                onClick={() => {
+                  retroAudio.playUiClick();
+                  confirmNewRunFromTitle();
+                }}
+                className="btn-forge-start glass-hover min-h-[44px] px-4 py-2 font-pixel text-xs cursor-pointer"
+              >
+                {t.newRunConfirmConfirm}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {gameState === 'title' && !loadingTarget && saveNotice && !newRunConfirmOpen && (
+        <div
+          data-testid="save-missing-modal"
+          className="fixed inset-0 z-50 bg-[#070a10]/85 flex items-center justify-center p-4 modal-backdrop-enter"
+          role="dialog"
+          aria-modal="true"
+          aria-label={saveNotice}
+        >
+          <div className="forge-panel-gold rivets max-w-sm w-full p-5 flex flex-col gap-4 modal-panel-enter">
+            <p className="text-xs sm:text-sm text-[#e2e8f0] leading-relaxed">
+              {saveNotice}
+            </p>
+            <div className="flex justify-end">
+              <button
+                type="button"
+                data-testid="save-missing-close-btn"
+                onClick={() => {
+                  retroAudio.playUiClick();
+                  setSaveNotice(null);
+                }}
+                className="btn-forge-start glass-hover min-h-[44px] px-4 py-2 font-pixel text-xs cursor-pointer"
+              >
+                {t.close}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <SaveIndicator
+        language={language}
+        state={saveIndicatorState}
+        showTouchControls={showTouchControls}
+      />
+
+      {exitingToTitle && (
+        <div
+          data-testid="exit-saving-overlay"
+          className="fixed inset-0 z-[55] bg-[#070a10]/65 flex items-center justify-center p-4 modal-backdrop-enter"
+          role="status"
+          aria-live="polite"
+        >
+          <div className="flex items-center gap-2 font-pixel text-xs sm:text-sm text-[#f2cf7e] hud-text-stroke">
+            <PixelSprite name="gear" scale={1} className="save-gear-spin" />
+            <span>{t.savingProgress}</span>
+          </div>
+        </div>
       )}
 
       {!viewport.isNativeApp && viewport.isMobile && viewport.isPortrait && (

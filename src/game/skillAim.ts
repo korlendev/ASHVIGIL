@@ -77,10 +77,16 @@ export function clampNumber(v: number, min: number, max: number): number {
 }
 
 export function computeDragRadius(viewW: number, viewH: number): number {
-  return clampNumber(Math.min(viewW, viewH) * 0.17, 56, 88);
+  const safeW = Number.isFinite(viewW) && viewW > 0 ? viewW : 0;
+  const safeH = Number.isFinite(viewH) && viewH > 0 ? viewH : 0;
+  if (safeW === 0 || safeH === 0) return 56;
+  return clampNumber(Math.min(safeW, safeH) * 0.17, 56, 88);
 }
 
 export function computeCancelRadius(dragRadius: number): number {
+  if (!Number.isFinite(dragRadius) || dragRadius <= 0) {
+    return 56 * SKILL_AIM_CANCEL_RADIUS_MULT;
+  }
   return dragRadius * SKILL_AIM_CANCEL_RADIUS_MULT;
 }
 
@@ -92,13 +98,30 @@ export function computeAimFromDrag(
   cancelRadius: number = computeCancelRadius(dragRadius),
   isRotated: boolean = false
 ): DragAimResult {
+  if (
+    !Number.isFinite(dx) ||
+    !Number.isFinite(dy) ||
+    !Number.isFinite(dragRadius) ||
+    dragRadius <= 0
+  ) {
+    return { dx: 0, dy: 0, dist: 0, dirX: 0, dirY: 0, mag: 0, zone: 'deadzone' };
+  }
   const rx = isRotated ? dy : dx;
   const ry = isRotated ? -dx : dy;
   const dist = Math.hypot(rx, ry);
-  const safeRadius = Math.max(1, dragRadius);
-  const mag = clampNumber(dist / safeRadius, 0, 1);
+  if (!Number.isFinite(dist)) {
+    return { dx: 0, dy: 0, dist: 0, dirX: 0, dirY: 0, mag: 0, zone: 'deadzone' };
+  }
+  const safeDeadZone = Number.isFinite(deadZone)
+    ? clampNumber(deadZone, 0, 1)
+    : SKILL_AIM_DEAD_ZONE;
+  const safeCancelRadius =
+    Number.isFinite(cancelRadius) && cancelRadius > 0
+      ? cancelRadius
+      : computeCancelRadius(dragRadius);
+  const mag = clampNumber(dist / dragRadius, 0, 1);
   const zone: SkillAimZone =
-    dist > cancelRadius ? 'cancel' : mag < deadZone ? 'deadzone' : 'manual';
+    dist > safeCancelRadius ? 'cancel' : mag < safeDeadZone ? 'deadzone' : 'manual';
   const dirX = dist > 0.0001 ? rx / dist : 0;
   const dirY = dist > 0.0001 ? ry / dist : 0;
   return {
@@ -241,7 +264,7 @@ export function getSkillAimSpec(
       const count = cfg.skill1.arrowCount[idx];
       const step = count >= 7 ? 0.13 : count >= 5 ? 0.15 : 0.18;
       const totalRad = (count - 1) * step;
-      const travelRange = cfg.skill1.aim.arrowTravelRange ?? 648;
+      const travelRange = cfg.skill1.arrowSpeed * cfg.skill1.arrowLife;
       return {
         heroId,
         slot,
@@ -443,6 +466,8 @@ export function resolveSkillCastAim(
     };
   }
 
+  const reachRange = getAimReachRadius(effectiveSpec);
+
   // Auto-aim path
   if (!input || !input.manual) {
     let dirX = fx;
@@ -458,17 +483,17 @@ export function resolveSkillCastAim(
         usedAutoTarget = true;
       }
     }
-    let targetX = playerX + dirX * effectiveSpec.range;
-    let targetY = playerY + dirY * effectiveSpec.range;
+    let targetX = playerX + dirX * reachRange;
+    let targetY = playerY + dirY * reachRange;
     if (effectiveSpec.shape === 'point') {
       if (autoTarget) {
         targetX = autoTarget.x;
         targetY = autoTarget.y;
       } else {
         const defaultDist = clampNumber(
-          effectiveSpec.range * 0.45,
+          reachRange * 0.45,
           effectiveSpec.minRange,
-          effectiveSpec.range
+          reachRange
         );
         targetX = playerX + dirX * defaultDist;
         targetY = playerY + dirY * defaultDist;
@@ -502,7 +527,7 @@ export function resolveSkillCastAim(
       const wy = (input.worldY as number) - playerY;
       const wd = Math.hypot(wx, wy);
       if (wd < SKILL_AIM_ZERO_LEN_PX) {
-        const minD = Math.min(effectiveSpec.range, Math.max(effectiveSpec.minRange, 70));
+        const minD = Math.min(reachRange, Math.max(effectiveSpec.minRange, 70));
         return {
           manual: true,
           isSelf: false,
@@ -516,7 +541,7 @@ export function resolveSkillCastAim(
       }
       const dirX = wx / wd;
       const dirY = wy / wd;
-      const dist = clampNumber(wd, effectiveSpec.minRange, effectiveSpec.range);
+      const dist = clampNumber(wd, effectiveSpec.minRange, reachRange);
       return {
         manual: true,
         isSelf: false,
@@ -538,7 +563,7 @@ export function resolveSkillCastAim(
       1
     );
     const dist =
-      effectiveSpec.minRange + (effectiveSpec.range - effectiveSpec.minRange) * t;
+      effectiveSpec.minRange + (reachRange - effectiveSpec.minRange) * t;
     return {
       manual: true,
       isSelf: false,

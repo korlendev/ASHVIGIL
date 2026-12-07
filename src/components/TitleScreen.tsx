@@ -18,6 +18,11 @@ import {
   computeHeroStartingDamage,
 } from '../game/rules';
 import {
+  formatContinueCompactLabel,
+  formatContinueDetail,
+  type RunSaveSummary,
+} from '../game/runSave';
+import {
   MENU_PLACEHOLDER_SVG_URI,
   ensureImageDecoded,
   getUniqueMenuSlides,
@@ -50,6 +55,8 @@ interface TitleScreenProps {
   metaUpgrades: MetaUpgrades;
   bestScore: number;
   gold: number;
+  continueSummary?: RunSaveSummary | null;
+  onContinue?: () => void;
   onEnterDeploy: () => void;
   onBackHome: () => void;
   onSelectHero: (heroId: HeroId) => void;
@@ -107,6 +114,8 @@ export function TitleScreen({
   metaUpgrades,
   bestScore,
   gold,
+  continueSummary = null,
+  onContinue,
   onEnterDeploy,
   onBackHome,
   onSelectHero,
@@ -347,78 +356,140 @@ export function TitleScreen({
         /* =========================================================================
            STEP 1: CINEMATIC LEFT-COLUMN TITLE SCREEN
            ========================================================================= */
-        <div
-          key="step-home"
-          className="screen-step-enter relative w-full h-full flex flex-col justify-between box-border"
-          style={{
-            paddingTop: computeSafeEdgeCss('top', isCompact ? 10 : 20),
-            paddingBottom: computeSafeEdgeCss('bottom', isCompact ? 10 : 20),
-            paddingLeft: computeSafeEdgeCss('left', isCompact ? 12 : 28),
-            paddingRight: computeSafeEdgeCss('right', isCompact ? 10 : 24),
-          }}
-        >
-          {/* Top Row: Clean Top-Left Logo & Top-Right Gold/Record Badges */}
-          <div className="flex items-start justify-between gap-3">
-            <AnimatedLogoBanner
-              subtitle={t.titleSubtitle}
-              compact={isCompact}
-              align="left"
-              widthPx={layout.logoWidth}
-              heightPx={layout.logoHeight}
-            />
-
-            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 flex-wrap justify-end">
-              <div
-                className={`ornate-frame font-mono-num flex items-center gap-1.5 ${
-                  isCompact ? 'px-2.5 py-1 text-[11px]' : 'px-3 py-1.5 text-xs'
-                }`}
-              >
-                <PixelSprite name="coin" scale={isCompact ? 1 : 2} />
-                <span className="text-[#94a3b8] uppercase">{t.goldLabel}</span>
-                <span className="text-[#ffcb57] font-bold">{gold.toLocaleString()}</span>
-              </div>
-              <div
-                className={`ornate-frame font-mono-num flex items-center gap-1.5 ${
-                  isCompact ? 'px-2.5 py-1 text-[11px]' : 'px-3 py-1.5 text-xs'
-                }`}
-              >
-                <PixelSprite name="trophy" scale={isCompact ? 1 : 2} />
-                <span className="text-[#94a3b8] uppercase">{t.bestScore}</span>
-                <span className="text-[#f8fafc] font-bold">{bestScore.toLocaleString()}</span>
-              </div>
-            </div>
-          </div>
-
-          {/* Left Navigation Stack */}
-          <nav
-            aria-label="Main menu"
-            className={`flex flex-col my-auto ${isCompact ? 'gap-1.5' : 'gap-2.5'}`}
-            style={{ width: `${layout.navWidth}px`, maxWidth: '100%' }}
-          >
-            <button
-              type="button"
-              data-testid="menu-open-deploy"
-              onMouseEnter={() => retroAudio.playUiHover()}
-              onClick={() => {
-                retroAudio.playUiClick();
-                onEnterDeploy();
+        (() => {
+          const hasContinue = Boolean(continueSummary && onContinue);
+          const homeNavWidth =
+            isCompact && hasContinue ? Math.max(layout.navWidth, 240) : layout.navWidth;
+          return (
+            <div
+              key="step-home"
+              className="screen-step-enter relative w-full h-full flex flex-col justify-between box-border"
+              style={{
+                paddingTop: computeSafeEdgeCss('top', isCompact ? (hasContinue ? 6 : 10) : 20),
+                paddingBottom: computeSafeEdgeCss('bottom', isCompact ? (hasContinue ? 6 : 10) : 20),
+                paddingLeft: computeSafeEdgeCss('left', isCompact ? 12 : 28),
+                paddingRight: computeSafeEdgeCss('right', isCompact ? 10 : 24),
               }}
-              className={`btn-forge-start glass-hover w-full font-pixel tracking-wider cursor-pointer flex items-center justify-between whitespace-nowrap ${
-                isCompact
-                  ? 'min-h-[44px] h-11 px-4 text-sm'
-                  : 'h-[58px] sm:h-[64px] px-5 text-lg sm:text-xl'
-              }`}
             >
-              <span className="inline-flex items-center gap-2.5">
-                <span aria-hidden="true">▶</span>
-                <span>{t.startRun}</span>
-              </span>
-              {!isCompact && (
-                <kbd className="font-mono-num text-[11px] bg-black/20 px-1.5 py-0.5 text-[#140e06] border border-black/45">
-                  ENTER
-                </kbd>
-              )}
-            </button>
+              {/* Top Row: Clean Top-Left Logo & Top-Right Gold/Record Badges */}
+              <div className="flex items-start justify-between gap-3">
+                <AnimatedLogoBanner
+                  subtitle={t.titleSubtitle}
+                  compact={isCompact}
+                  align="left"
+                  widthPx={layout.logoWidth}
+                  heightPx={layout.logoHeight}
+                />
+
+                <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 flex-wrap justify-end">
+                  <div
+                    className={`ornate-frame font-mono-num flex items-center gap-1.5 ${
+                      isCompact ? 'px-2.5 py-1 text-[11px]' : 'px-3 py-1.5 text-xs'
+                    }`}
+                  >
+                    <PixelSprite name="coin" scale={isCompact ? 1 : 2} />
+                    <span className="text-[#94a3b8] uppercase">{t.goldLabel}</span>
+                    <span className="text-[#ffcb57] font-bold">{gold.toLocaleString()}</span>
+                  </div>
+                  <div
+                    className={`ornate-frame font-mono-num flex items-center gap-1.5 ${
+                      isCompact ? 'px-2.5 py-1 text-[11px]' : 'px-3 py-1.5 text-xs'
+                    }`}
+                  >
+                    <PixelSprite name="trophy" scale={isCompact ? 1 : 2} />
+                    <span className="text-[#94a3b8] uppercase">{t.bestScore}</span>
+                    <span className="text-[#f8fafc] font-bold">{bestScore.toLocaleString()}</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Left Navigation Stack */}
+              <nav
+                aria-label="Main menu"
+                className={`flex flex-col my-auto ${
+                  isCompact ? (hasContinue ? 'gap-1' : 'gap-1.5') : 'gap-2.5'
+                }`}
+                style={{ width: `${homeNavWidth}px`, maxWidth: '100%' }}
+              >
+                {hasContinue && continueSummary && onContinue && (
+                  <button
+                    type="button"
+                    data-testid="menu-continue-btn"
+                    onMouseEnter={() => retroAudio.playUiHover()}
+                    onClick={() => {
+                      retroAudio.playUiClick();
+                      onContinue();
+                    }}
+                    className={`btn-forge-start glass-hover w-full font-pixel tracking-wider cursor-pointer flex items-center justify-between whitespace-nowrap ${
+                      isCompact
+                        ? 'min-h-[44px] h-11 px-3 text-[11px]'
+                        : 'min-h-[64px] py-2 px-5 text-lg sm:text-xl'
+                    }`}
+                  >
+                    {isCompact ? (
+                      <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                        <span aria-hidden="true">▶</span>
+                        <span className="truncate">
+                          {formatContinueCompactLabel(
+                            t.continueBtn,
+                            continueSummary.level,
+                            continueSummary.elapsedSeconds
+                          )}
+                        </span>
+                      </span>
+                    ) : (
+                      <>
+                        <span className="flex flex-col items-start gap-1 min-w-0">
+                          <span className="inline-flex items-center gap-2.5 leading-none">
+                            <span aria-hidden="true">▶</span>
+                            <span>{t.continueBtn}</span>
+                          </span>
+                          <span className="font-mono-num text-[11px] font-semibold tracking-normal text-[#ffcb57] bg-[#101218]/90 border border-black/60 px-2 py-0.5 leading-tight shadow-[inset_0_1px_0_rgba(255,203,87,0.2)] truncate max-w-full">
+                            {formatContinueDetail(
+                              t.maps[continueSummary.mapId].name,
+                              continueSummary.level,
+                              continueSummary.elapsedSeconds
+                            )}
+                          </span>
+                        </span>
+                        <kbd className="font-mono-num text-[11px] bg-black/20 px-1.5 py-0.5 text-[#140e06] border border-black/45 shrink-0">
+                          ENTER
+                        </kbd>
+                      </>
+                    )}
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  data-testid="menu-open-deploy"
+                  onMouseEnter={() => retroAudio.playUiHover()}
+                  onClick={() => {
+                    retroAudio.playUiClick();
+                    onEnterDeploy();
+                  }}
+                  className={`${
+                    hasContinue ? 'btn-iron-nav' : 'btn-forge-start'
+                  } glass-hover w-full font-pixel tracking-wider cursor-pointer flex items-center justify-between whitespace-nowrap ${
+                    hasContinue
+                      ? isCompact
+                        ? 'min-h-[44px] h-11 px-3.5 text-xs'
+                        : 'h-11 sm:h-12 px-4 text-xs sm:text-sm'
+                      : isCompact
+                        ? 'min-h-[44px] h-11 px-4 text-sm'
+                        : 'h-[58px] sm:h-[64px] px-5 text-lg sm:text-xl'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-2.5">
+                    <span aria-hidden="true">▶</span>
+                    <span>{t.startRun}</span>
+                  </span>
+                  {!isCompact && !hasContinue && (
+                    <kbd className="font-mono-num text-[11px] bg-black/20 px-1.5 py-0.5 text-[#140e06] border border-black/45">
+                      ENTER
+                    </kbd>
+                  )}
+                </button>
 
             <button
               type="button"
@@ -495,6 +566,8 @@ export function TitleScreen({
             </span>
           </div>
         </div>
+          );
+        })()
       ) : (
         /* =========================================================================
            STEP 2: PIXEL SWARM PREPARE SCREEN (CHARACTER & IN-GAME ARENA CAROUSELS)

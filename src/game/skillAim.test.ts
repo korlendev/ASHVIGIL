@@ -283,3 +283,91 @@ test('simulateVoltDashPath clamps to arena walls and deflects around obstacle pi
     assert.ok(d >= 36.9, `Point (${pt.x}, ${pt.y}) penetrated pillar radius+13 (d=${d})`);
   }
 });
+
+test('getAimReachRadius stays finite, positive, and non-decreasing across all 15 skills and ranks', () => {
+  const heroes: HeroId[] = ['volt', 'paladin', 'ranger', 'pyro', 'reaper'];
+  const slotMaxRanks: Record<HeroSkillSlot, number> = {
+    skill1: 3,
+    skill2: 2,
+    ultimate: 2,
+  };
+
+  for (const hero of heroes) {
+    for (const slot of ['skill1', 'skill2', 'ultimate'] as HeroSkillSlot[]) {
+      let prevReach = 0;
+      for (let rank = 1; rank <= slotMaxRanks[slot]; rank++) {
+        const spec = getSkillAimSpec(hero, slot, rank);
+        const reach = getAimReachRadius(spec);
+        assert.ok(Number.isFinite(reach) && reach > 0, `${hero}.${slot} r${rank} reach=${reach}`);
+        assert.ok(
+          reach >= prevReach,
+          `${hero}.${slot} reach decreased from r${rank - 1} (${prevReach}) to r${rank} (${reach})`
+        );
+        prevReach = reach;
+      }
+    }
+  }
+});
+
+test('computeDragRadius and computeAimFromDrag guard NaN, Infinity, and dragRadius <= 0 safely', () => {
+  for (const [vw, vh] of [
+    [NaN, 360],
+    [640, NaN],
+    [Infinity, 360],
+    [-100, 360],
+    [0, 0],
+  ]) {
+    const r = computeDragRadius(vw, vh);
+    assert.ok(Number.isFinite(r) && r >= 56 && r <= 88, `computeDragRadius(${vw}, ${vh}) = ${r}`);
+  }
+
+  const badCases = [
+    computeAimFromDrag(NaN, 10, 70),
+    computeAimFromDrag(10, NaN, 70),
+    computeAimFromDrag(Infinity, 0, 70),
+    computeAimFromDrag(20, -Infinity, 70),
+    computeAimFromDrag(30, 40, 0),
+    computeAimFromDrag(30, 40, -15),
+    computeAimFromDrag(30, 40, NaN),
+    computeAimFromDrag(30, 40, Infinity),
+  ];
+
+  for (const res of badCases) {
+    assert.equal(res.zone, 'deadzone');
+    assert.equal(res.mag, 0);
+    assert.ok(Number.isFinite(res.dx));
+    assert.ok(Number.isFinite(res.dy));
+    assert.ok(Number.isFinite(res.dist));
+    assert.ok(Number.isFinite(res.dirX));
+    assert.ok(Number.isFinite(res.dirY));
+  }
+});
+
+test('Reaper Ult, Reaper C2, and Ranger C1 indicators share exact geometry with real hitboxes and projectile flight', () => {
+  const reaperUltCfg = HERO_SKILLS_CONFIG.reaper.ultimate;
+  for (let rank = 1; rank <= 2; rank++) {
+    const ultSpec = getSkillAimSpec('reaper', 'ultimate', rank);
+    assert.equal(ultSpec.width, reaperUltCfg.sweepHalfWidth * 2);
+    assert.equal(ultSpec.forwardSpan, reaperUltCfg.aim.forwardSpan);
+    assert.equal(ultSpec.backSpan, reaperUltCfg.aim.backSpan);
+    assert.equal(ultSpec.laneSpacing, reaperUltCfg.aim.laneSpacing);
+  }
+
+  const reaperC2Cfg = HERO_SKILLS_CONFIG.reaper.skill2;
+  for (let rank = 1; rank <= 2; rank++) {
+    const c2Spec = getSkillAimSpec('reaper', 'skill2', rank);
+    const expectedReach = Math.max(
+      reaperC2Cfg.pullRadius[rank - 1],
+      (reaperC2Cfg.aim.frontOffset ?? 110) + reaperC2Cfg.slashRadius
+    );
+    assert.equal(getAimReachRadius(c2Spec), expectedReach);
+    assert.equal(expectedReach, 260);
+  }
+
+  const rangerC1Cfg = HERO_SKILLS_CONFIG.ranger.skill1;
+  for (let rank = 1; rank <= 3; rank++) {
+    const c1Spec = getSkillAimSpec('ranger', 'skill1', rank);
+    assert.equal(c1Spec.range, rangerC1Cfg.arrowSpeed * rangerC1Cfg.arrowLife);
+  }
+});
+

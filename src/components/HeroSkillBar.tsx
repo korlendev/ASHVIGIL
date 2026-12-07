@@ -25,6 +25,8 @@ interface HeroSkillBarProps {
   language: Language;
   heroSkills: HeroSkillHudSnapshot;
   showTouchControls: boolean;
+  aimDisabled?: boolean;
+  runResetKey?: number;
   viewport: ViewportProfile;
   topHeightPx?: number;
   rightReservePx?: number;
@@ -662,6 +664,8 @@ export function HeroSkillBar({
   language,
   heroSkills,
   showTouchControls,
+  aimDisabled = false,
+  runResetKey = 0,
   viewport,
   rightReservePx = 112,
   bottomReservePx,
@@ -698,9 +702,11 @@ export function HeroSkillBar({
   const onTriggerSkillRef = useRef(onTriggerSkill);
   const onTriggerSkillFromButtonRef = useRef(onTriggerSkillFromButton);
   const onSetSkillAimPreviewRef = useRef(onSetSkillAimPreview);
+  const aimDisabledRef = useRef(aimDisabled);
   onTriggerSkillRef.current = onTriggerSkill;
   onTriggerSkillFromButtonRef.current = onTriggerSkillFromButton;
   onSetSkillAimPreviewRef.current = onSetSkillAimPreview;
+  aimDisabledRef.current = aimDisabled;
 
   const resetDomAimTransforms = useCallback((slot: HeroSkillSlot | null) => {
     if (slot) {
@@ -754,10 +760,14 @@ export function HeroSkillBar({
   }, [heroSkills.banner, showTouchControls]);
 
   useEffect(() => {
-    if (!visible || !heroSkills.enabled || !showTouchControls) {
+    if (!visible || !heroSkills.enabled || !showTouchControls || aimDisabled) {
       abortTouchAimSession();
     }
-  }, [visible, heroSkills.enabled, showTouchControls, abortTouchAimSession]);
+  }, [visible, heroSkills.enabled, showTouchControls, aimDisabled, abortTouchAimSession]);
+
+  useEffect(() => {
+    abortTouchAimSession();
+  }, [runResetKey, abortTouchAimSession]);
 
   // Global pointer tracking for active mini-joystick drag (zero React setState on pointermove)
   useEffect(() => {
@@ -891,7 +901,7 @@ export function HeroSkillBar({
       setCancelBtnPos(null);
       onSetSkillAimPreviewRef.current?.(null, null, false);
 
-      if (isCancel) {
+      if (isCancel || aimDisabledRef.current) {
         return;
       }
 
@@ -934,7 +944,7 @@ export function HeroSkillBar({
     window.addEventListener('pointercancel', handleCancel);
     window.addEventListener('blur', handleBlurOrHide);
     const onVisibility = () => {
-      if (document.hidden) handleBlurOrHide();
+      if (document.hidden || document.visibilityState === 'hidden') handleBlurOrHide();
     };
     document.addEventListener('visibilitychange', onVisibility);
 
@@ -1134,8 +1144,13 @@ export function HeroSkillBar({
     e.preventDefault();
     e.stopPropagation();
 
-    // PC / mouse / pen clicks cast immediately toward pre-button battlefield cursor
-    if (!showTouchControls || e.pointerType === 'mouse' || e.pointerType === 'pen') {
+    if (aimDisabledRef.current) {
+      abortTouchAimSession();
+      return;
+    }
+
+    // PC mode (showTouchControls === false) casts immediately toward pre-button battlefield cursor
+    if (!showTouchControls) {
       if (onTriggerSkillFromButtonRef.current) {
         onTriggerSkillFromButtonRef.current(item.slot);
       } else {
@@ -1144,7 +1159,7 @@ export function HeroSkillBar({
       return;
     }
 
-    // Touch path
+    // Mobile mini-joystick path (touch, mouse, pen when showTouchControls === true)
     if (item.rank <= 0 || item.cooldownLeft > SKILL_INPUT_BUFFER_SECONDS) {
       onTriggerSkillRef.current(item.slot);
       return;

@@ -80,12 +80,28 @@ import {
   type HeroSkillRuntimeState,
 } from './heroSkills';
 import {
+  HERO_SKILL_SLOTS,
+} from './heroSkills';
+import {
+  RUN_SAVE_VERSION,
+  trimEnemiesForSave,
+  type RunSaveState,
+  type RunSnapshot,
+  type SavedEnemy,
+  type SavedHeroSkills,
+  type SavedLandmarkState,
+  type SavedMine,
+  type SavedPickup,
+  type SavedTrapState,
+} from './runSave';
+import {
   SKILL_AIM_PC_QUICK_MS,
   SKILL_AIM_QUICK_LINGER_SEC,
   applyMobileConeAimAssist,
   clampNumber,
   computeRangerVolleyAngles,
   computeReaperUltLanes,
+  getAimReachRadius,
   getSkillAimSpec,
   resolveSkillCastAim,
   simulateVoltDashPath,
@@ -366,6 +382,7 @@ export interface EngineCallbacks {
   onLevelUpDraft: (options: UpgradeOption[]) => void;
   onStageClear?: (summary: StageClearSummary) => void;
   onRunEnd: (summary: RunSummary) => void;
+  onAutosaveRequest?: (reason: 'timer' | 'milestone') => void;
 }
 
 export class PixelSwarmEngine {
@@ -687,6 +704,10 @@ export class PixelSwarmEngine {
   private trauma = 0;
   private hitstopTimer = 0;
   private hudSyncTimer = 0;
+  private autosaveTimer = 0;
+  private suppressRestoreCallbacks = false;
+  private lastDraftOptions: UpgradeOption[] = [];
+  private lastStageClearSummary: StageClearSummary | null = null;
 
   // Zero-GC Pools & Spatial Hash Grid (72px cells)
   private particles: ParticleSlot[] = [];
@@ -774,6 +795,26 @@ export class PixelSwarmEngine {
     { x: 0, y: 0, r: 16, tier: -1, d2: Infinity },
     { x: 0, y: 0, r: 16, tier: -1, d2: Infinity },
   ];
+  private readonly aimPreviewInputScratch: SkillAimInput & { assist?: boolean } = {
+    manual: false,
+    dirX: 1,
+    dirY: 0,
+    mag: 0,
+    worldX: undefined,
+    worldY: undefined,
+    assist: false,
+  };
+  private readonly aimPreviewResolvedScratch: ResolvedSkillAim = {
+    manual: false,
+    isSelf: false,
+    dirX: 1,
+    dirY: 0,
+    angle: 0,
+    targetX: 0,
+    targetY: 0,
+    usedAutoTarget: false,
+  };
+  private devSkillCheat = false;
 
   private onKeyDownBound: (e: KeyboardEvent) => void;
   private onKeyUpBound: (e: KeyboardEvent) => void;
@@ -1620,7 +1661,7 @@ export class PixelSwarmEngine {
     cancelling = false
   ): void {
     const p = this.skillAimPreview;
-    if (!slot || this.state !== 'playing') {
+    if (!slot || this.state !== 'playing' || this.defeatBeatTimer > 0 || this.hp <= 0) {
       if (p.active) {
         p.active = false;
         p.fadeMode = 'out';
@@ -1659,7 +1700,14 @@ export class PixelSwarmEngine {
   }
 
   public beginSkillKeyHold(slot: HeroSkillSlot): void {
-    if (this.state !== 'playing' || !this.heroSkillState.enabled) return;
+    if (
+      this.state !== 'playing' ||
+      this.defeatBeatTimer > 0 ||
+      this.hp <= 0 ||
+      !this.heroSkillState.enabled
+    ) {
+      return;
+    }
     retroAudio.unlock();
     const s = this.heroSkillState.slots[slot];
     if (s.rank <= 0) return;
@@ -1681,7 +1729,13 @@ export class PixelSwarmEngine {
     const idx = this.pcHeldSkillOrder.indexOf(slot);
     if (idx !== -1) this.pcHeldSkillOrder.splice(idx, 1);
 
-    if (!held || held.cancelled || this.state !== 'playing') {
+    if (
+      !held ||
+      held.cancelled ||
+      this.state !== 'playing' ||
+      this.defeatBeatTimer > 0 ||
+      this.hp <= 0
+    ) {
       this.syncPcAimPreviewFromCursor();
       return 'cancelled';
     }
@@ -1704,12 +1758,16 @@ export class PixelSwarmEngine {
     aim?: (SkillAimInput & { assist?: boolean }) | null,
     options?: { quickLinger?: boolean }
   ): 'cast' | 'buffered' | 'denied' | 'locked' {
-    if (this.state !== 'playing') return 'locked';
+    if (this.state !== 'playing' || this.defeatBeatTimer > 0 || this.hp <= 0) return 'locked';
     retroAudio.unlock();
     const res = attemptTriggerHeroSkill(this.heroSkillState, slot);
     if (res === 'cast') {
       const resolved = this.executeHeroSkill(slot, aim);
       commitHeroSkillCast(this.heroSkillState, slot);
+      if (import.meta.env.DEV && this.devSkillCheat) {
+        const st = this.heroSkillState.slots[slot];
+        st.cooldownLeft = Math.min(st.cooldownLeft, 0.2);
+      }
       if (options?.quickLinger && resolved) {
         const p = this.skillAimPreview;
         p.lingerTimer = SKILL_AIM_QUICK_LINGER_SEC;
@@ -1777,12 +1835,14 @@ export class PixelSwarmEngine {
     metaUpgrades?: MetaUpgrades;
     fromAutostart?: boolean;
     previewBoss?: BossVariant;
+    skillCheat?: boolean;
   }): void {
     if (params?.heroId) this.heroId = params.heroId;
     if (params?.mapId) this.mapId = params.mapId;
     if (params?.mode) this.mode = params.mode;
     if (params?.difficulty) this.difficulty = params.difficulty;
     if (params?.metaUpgrades) this.metaUpgrades = { ...params.metaUpgrades };
+    this.devSkillCheat = import.meta.env.DEV && Boolean(params?.skillCheat);
     if (!params?.fromAutostart) {
       retroAudio.unlock();
     }
@@ -1821,7 +1881,8 @@ export class PixelSwarmEngine {
     this.playerDmgReduceTimer = 0;
     this.playerDmgReduceFactor = 0;
     this.skillDamageDealt = 0;
-    this.heroSkillState = createInitialHeroSkillState(this.heroId, 1);
+    const cheatLevel = import.meta.env.DEV && this.devSkillCheat ? 7 : 1;
+    this.heroSkillState = createInitialHeroSkillState(this.heroId, cheatLevel);
     this.skillCastAnimTimer = 0;
     this.skillSlashArcs = [];
     this.thunderStepAfterimages = [];
@@ -1855,9 +1916,9 @@ export class PixelSwarmEngine {
     this.playerSlowTimer = 0;
     this.playerSlowFactor = 1;
 
-    this.level = 1;
+    this.level = cheatLevel;
     this.xp = 0;
-    this.xpToNext = xpRequiredForLevel(1);
+    this.xpToNext = xpRequiredForLevel(cheatLevel);
     this.elapsedSeconds = 0;
     this.totalElapsedSeconds = 0;
     this.kills = 0;
@@ -1913,6 +1974,9 @@ export class PixelSwarmEngine {
     this.defeatBeatTimer = 0;
     this.trauma = 0;
     this.hitstopTimer = 0;
+    this.autosaveTimer = 0;
+    this.lastDraftOptions = [];
+    this.lastStageClearSummary = null;
 
     for (const p of this.particles) p.active = false;
     for (const dt of this.damageTexts) dt.active = false;
@@ -1954,6 +2018,7 @@ export class PixelSwarmEngine {
     if (chosenOption) {
       this.applyUpgradeOption(chosenOption);
     }
+    this.lastStageClearSummary = null;
     this.advanceCampaignStage();
     this.clearInputs();
     this.setState('playing');
@@ -1962,6 +2027,9 @@ export class PixelSwarmEngine {
   }
 
   private advanceCampaignStage(): void {
+    this.lastDraftOptions = [];
+    this.lastStageClearSummary = null;
+    this.autosaveTimer = 0;
     this.campaignStage += 1;
     const nextMap = this.campaignQueue[(this.campaignStage - 1) % this.campaignQueue.length];
     this.mapId = nextMap;
@@ -2082,11 +2150,13 @@ export class PixelSwarmEngine {
     if (this.state !== 'levelup') return;
     retroAudio.unlock();
     this.applyUpgradeOption(option);
+    this.lastDraftOptions = [];
     this.clearInputs();
     this.syncBossBar(0);
     this.setState('playing');
     this.emitHudSnapshot();
     this.emitFrameTelemetry();
+    this.callbacks.onAutosaveRequest?.('milestone');
     this.canvas.focus();
   }
 
@@ -2128,6 +2198,9 @@ export class PixelSwarmEngine {
       this.cancelAllSkillAims();
     }
     document.body.dataset.state = next === 'levelup' ? 'playing' : next;
+    if (this.suppressRestoreCallbacks) {
+      return;
+    }
     if (next === 'title') {
       retroAudio.setMusicScene('title');
     } else if (next === 'playing') {
@@ -2137,6 +2210,434 @@ export class PixelSwarmEngine {
       retroAudio.setMusicScene('silent');
     }
     this.callbacks.onStateChange(next);
+  }
+
+  public exportSnapshot(bankedRunGold: number): RunSnapshot | null {
+    try {
+      if (
+        this.state === 'title' ||
+        this.state === 'gameover' ||
+        this.hp <= 0 ||
+        this.defeatBeatTimer > 0
+      ) {
+        return null;
+      }
+
+      const saveState: RunSaveState =
+        this.state === 'paused' ? 'playing' : this.state;
+
+      const rawEnemies: SavedEnemy[] = [];
+      for (const e of this.enemies) {
+        if (e.koTimer > 0 || e.hp <= 0) continue;
+        rawEnemies.push({
+          id: e.id,
+          kind: e.kind,
+          isElite: e.isElite,
+          x: e.x,
+          y: e.y,
+          vx: e.vx,
+          vy: e.vy,
+          hp: e.hp,
+          maxHp: e.maxHp,
+          shield: e.shield,
+          maxShield: e.maxShield,
+          frostTimer: e.frostTimer,
+          burnTimer: e.burnTimer,
+          burnTickTimer: e.burnTickTimer,
+          knockVx: e.knockVx,
+          knockVy: e.knockVy,
+          aiState: e.aiState,
+          aiTimer: e.aiTimer,
+          aimX: e.aimX,
+          aimY: e.aimY,
+          skillDamageMult: e.skillDamageMult,
+          bossAttack: e.bossAttack,
+          shockMarkTimer: e.shockMarkTimer,
+          judgeMarkTimer: e.judgeMarkTimer,
+          rootMarkTimer: e.rootMarkTimer,
+          bloodMarkTimer: e.bloodMarkTimer,
+          bloodMarkRank: e.bloodMarkRank,
+          bloodMarkTickTimer: e.bloodMarkTickTimer,
+          pullTimer: e.pullTimer,
+          pullTargetX: e.pullTargetX,
+          pullTargetY: e.pullTargetY,
+          skillSlowTimer: e.skillSlowTimer,
+          skillSlowFactor: e.skillSlowFactor,
+        });
+      }
+
+      const enemies = trimEnemiesForSave(rawEnemies, this.px, this.py);
+
+      const pickups: SavedPickup[] = this.pickups.map((p) => ({
+        kind: p.kind,
+        x: p.x,
+        y: p.y,
+        value: p.value,
+        magnetized: p.magnetized,
+      }));
+
+      const mines: SavedMine[] = this.mines.map((m) => ({
+        x: m.x,
+        y: m.y,
+        radius: m.radius,
+        damage: m.damage,
+        evolved: m.evolved,
+        life: m.life,
+        armTimer: m.armTimer,
+      }));
+
+      const landmarks: SavedLandmarkState[] = this.landmarks.map((lm) => ({
+        timer: lm.timer,
+        phase: lm.phase,
+        activeFlash: lm.activeFlash,
+      }));
+
+      const traps: SavedTrapState[] = this.traps.map((tr) => ({
+        phase: tr.phase,
+        timer: tr.timer,
+        hitThisEruption: tr.hitThisEruption,
+      }));
+
+      const heroSkills: SavedHeroSkills = {
+        heroId: this.heroSkillState.heroId,
+        enabled: this.heroSkillState.enabled,
+        ultiKillCdrAccum: this.heroSkillState.ultiKillCdrAccum,
+        slots: {
+          skill1: {
+            rank: this.heroSkillState.slots.skill1.rank,
+            cooldownLeft: this.heroSkillState.slots.skill1.cooldownLeft,
+            cooldownTotal: this.heroSkillState.slots.skill1.cooldownTotal,
+          },
+          skill2: {
+            rank: this.heroSkillState.slots.skill2.rank,
+            cooldownLeft: this.heroSkillState.slots.skill2.cooldownLeft,
+            cooldownTotal: this.heroSkillState.slots.skill2.cooldownTotal,
+          },
+          ultimate: {
+            rank: this.heroSkillState.slots.ultimate.rank,
+            cooldownLeft: this.heroSkillState.slots.ultimate.cooldownLeft,
+            cooldownTotal: this.heroSkillState.slots.ultimate.cooldownTotal,
+          },
+        },
+      };
+
+      const snapshot: RunSnapshot = {
+        version: RUN_SAVE_VERSION,
+        savedAt: Date.now(),
+        state: saveState,
+
+        heroId: this.heroId,
+        mapId: this.mapId,
+        mode: this.mode,
+        difficulty: this.difficulty,
+        campaignStage: this.campaignStage,
+        campaignQueue: [...this.campaignQueue],
+        stageTransitionTimer: this.stageTransitionTimer,
+        stageTransitionLabel: this.stageTransitionLabel,
+
+        px: this.px,
+        py: this.py,
+        camX: this.camX,
+        camY: this.camY,
+        facingX: this.facingX,
+        facingY: this.facingY,
+        hp: this.hp,
+        maxHp: this.maxHp,
+        stamina: this.stamina,
+        sprintExhausted: this.sprintExhausted,
+        dashCooldownTimer: this.dashCooldownTimer,
+        invulnTimer: this.invulnTimer,
+        playerSlowTimer: this.playerSlowTimer,
+        playerSlowFactor: this.playerSlowFactor,
+        playerDmgReduceTimer: this.playerDmgReduceTimer,
+        playerDmgReduceFactor: this.playerDmgReduceFactor,
+        playerShield: this.playerShield,
+        playerShieldTimer: this.playerShieldTimer,
+        regenAccum: this.regenAccum,
+        fangKillCounter: this.fangKillCounter,
+        skillDamageDealt: this.skillDamageDealt,
+
+        level: this.level,
+        xp: this.xp,
+        xpToNext: this.xpToNext,
+        elapsedSeconds: this.elapsedSeconds,
+        totalElapsedSeconds: this.totalElapsedSeconds,
+        kills: this.kills,
+        score: this.score,
+        goldEarned: this.goldEarned,
+        bankedRunGold: Math.max(0, Math.round(bankedRunGold || 0)),
+        gemCombo: this.gemCombo,
+        gemComboTimer: this.gemComboTimer,
+        killStreak: this.killStreak,
+        killStreakTimer: this.killStreakTimer,
+        bladeAngle: this.bladeAngle,
+        bladeTickTimer: this.bladeTickTimer,
+        lampAngle: this.lampAngle,
+        lampTickTimer: this.lampTickTimer,
+
+        heroSkills,
+
+        weapons: this.weapons.map((w) => ({ ...w })),
+        passives: { ...this.passives },
+        metaUpgrades: { ...this.metaUpgrades },
+
+        spawnTimer: this.spawnTimer,
+        eliteTimer: this.eliteTimer,
+        relicSpawnTimer: this.relicSpawnTimer,
+        chestCooldownTimer: this.chestCooldownTimer,
+        miniBoss1Spawned: this.miniBoss1Spawned,
+        miniBoss2Spawned: this.miniBoss2Spawned,
+        overlordSpawned: this.overlordSpawned,
+        bossSpawned: this.bossSpawned,
+        stageFinalBossSpawned: this.stageFinalBossSpawned,
+        bossDefeated: this.bossDefeated,
+        campaignBossIndex: this.campaignBossIndex,
+        endlessBossCycle: this.endlessBossCycle,
+        nextEndlessBossAt: this.nextEndlessBossAt,
+        nextEnemyId: this.nextEnemyId,
+
+        enemies,
+        pickups,
+        mines,
+        landmarks,
+        traps,
+      };
+
+      if (saveState === 'levelup' && this.lastDraftOptions.length > 0) {
+        snapshot.pendingDraft = this.lastDraftOptions.map((o) => ({ ...o }));
+      }
+      if (saveState === 'stage_clear' && this.lastStageClearSummary) {
+        snapshot.stageClearSummary = {
+          ...this.lastStageClearSummary,
+          draftOptions: this.lastStageClearSummary.draftOptions.map((o) => ({ ...o })),
+        };
+        snapshot.goldAlreadyBanked = true;
+      }
+
+      return snapshot;
+    } catch {
+      return null;
+    }
+  }
+
+  public restoreSnapshot(snapshot: RunSnapshot): boolean {
+    try {
+      if (!snapshot || snapshot.version !== RUN_SAVE_VERSION) {
+        return false;
+      }
+
+      this.suppressRestoreCallbacks = true;
+      this.startRun({
+        heroId: snapshot.heroId,
+        mapId: snapshot.mapId,
+        mode: snapshot.mode,
+        difficulty: snapshot.difficulty,
+        metaUpgrades: snapshot.metaUpgrades,
+        fromAutostart: true,
+      });
+
+      for (const e of this.enemies) {
+        e.bossSkill?.reset();
+      }
+      this.enemies = [];
+      this.bossBar = null;
+      this.bossBarEntityId = null;
+
+      this.campaignStage = snapshot.campaignStage;
+      this.campaignQueue =
+        snapshot.campaignQueue.length > 0
+          ? [...snapshot.campaignQueue]
+          : [snapshot.mapId, ...CAMPAIGN_STAGE_ORDER.filter((m) => m !== snapshot.mapId)];
+      this.stageTransitionTimer = snapshot.stageTransitionTimer;
+      this.stageTransitionLabel = snapshot.stageTransitionLabel;
+      this.mapId = snapshot.mapId;
+      this.buildArenaLayout();
+
+      if (snapshot.landmarks.length === this.landmarks.length) {
+        for (let i = 0; i < this.landmarks.length; i++) {
+          this.landmarks[i].timer = snapshot.landmarks[i].timer;
+          this.landmarks[i].phase = snapshot.landmarks[i].phase;
+          this.landmarks[i].activeFlash = snapshot.landmarks[i].activeFlash;
+        }
+      }
+      if (snapshot.traps.length === this.traps.length) {
+        for (let i = 0; i < this.traps.length; i++) {
+          this.traps[i].phase = snapshot.traps[i].phase;
+          this.traps[i].timer = snapshot.traps[i].timer;
+          this.traps[i].hitThisEruption = snapshot.traps[i].hitThisEruption;
+        }
+      }
+
+      this.px = snapshot.px;
+      this.py = snapshot.py;
+      this.facingX = snapshot.facingX;
+      this.facingY = snapshot.facingY;
+      this.maxHp = snapshot.maxHp;
+      this.hp = Math.min(this.maxHp, Math.max(1, snapshot.hp));
+      this.stamina = snapshot.stamina;
+      this.sprintExhausted = snapshot.sprintExhausted;
+      this.dashCooldownTimer = snapshot.dashCooldownTimer;
+      this.invulnTimer = Math.max(snapshot.invulnTimer, 1.5);
+      this.playerSlowTimer = snapshot.playerSlowTimer;
+      this.playerSlowFactor = snapshot.playerSlowFactor;
+      this.playerDmgReduceTimer = snapshot.playerDmgReduceTimer;
+      this.playerDmgReduceFactor = snapshot.playerDmgReduceFactor;
+      this.playerShield = snapshot.playerShield;
+      this.playerShieldTimer = snapshot.playerShieldTimer;
+      this.regenAccum = snapshot.regenAccum;
+      this.fangKillCounter = snapshot.fangKillCounter;
+      this.skillDamageDealt = snapshot.skillDamageDealt;
+
+      this.level = snapshot.level;
+      this.xp = snapshot.xp;
+      this.xpToNext = snapshot.xpToNext;
+      this.elapsedSeconds = snapshot.elapsedSeconds;
+      this.totalElapsedSeconds = snapshot.totalElapsedSeconds;
+      this.kills = snapshot.kills;
+      this.score = snapshot.score;
+      this.goldEarned = snapshot.goldEarned;
+      this.gemCombo = snapshot.gemCombo;
+      this.gemComboTimer = snapshot.gemComboTimer;
+      this.killStreak = snapshot.killStreak;
+      this.killStreakTimer = snapshot.killStreakTimer;
+      this.bladeAngle = snapshot.bladeAngle;
+      this.bladeTickTimer = snapshot.bladeTickTimer;
+      this.lampAngle = snapshot.lampAngle;
+      this.lampTickTimer = snapshot.lampTickTimer;
+
+      this.weapons = snapshot.weapons.map((w) => ({ ...w }));
+      this.passives = { ...snapshot.passives };
+      this.metaUpgrades = { ...snapshot.metaUpgrades };
+
+      this.spawnTimer = snapshot.spawnTimer;
+      this.eliteTimer = snapshot.eliteTimer;
+      this.relicSpawnTimer = snapshot.relicSpawnTimer;
+      this.chestCooldownTimer = snapshot.chestCooldownTimer;
+      this.miniBoss1Spawned = snapshot.miniBoss1Spawned;
+      this.miniBoss2Spawned = snapshot.miniBoss2Spawned;
+      this.overlordSpawned = snapshot.overlordSpawned;
+      this.bossSpawned = snapshot.bossSpawned;
+      this.stageFinalBossSpawned = snapshot.stageFinalBossSpawned;
+      this.bossDefeated = snapshot.bossDefeated;
+      this.campaignBossIndex = snapshot.campaignBossIndex;
+      this.endlessBossCycle = snapshot.endlessBossCycle;
+      this.nextEndlessBossAt = snapshot.nextEndlessBossAt;
+
+      this.heroSkillState = createInitialHeroSkillState(snapshot.heroId, snapshot.level);
+      syncHeroSkillRanksForLevel(this.heroSkillState, snapshot.level);
+      this.heroSkillState.banner = null;
+      this.heroSkillState.bannerSeq = 0;
+      this.heroSkillState.enabled = snapshot.heroSkills.enabled;
+      this.heroSkillState.ultiKillCdrAccum = snapshot.heroSkills.ultiKillCdrAccum;
+      for (const slot of HERO_SKILL_SLOTS) {
+        const savedSlot = snapshot.heroSkills.slots[slot];
+        this.heroSkillState.slots[slot].rank = savedSlot.rank;
+        this.heroSkillState.slots[slot].cooldownTotal = savedSlot.cooldownTotal;
+        this.heroSkillState.slots[slot].cooldownLeft = savedSlot.cooldownLeft;
+      }
+
+      let maxEnemyId = 0;
+      for (const se of snapshot.enemies) {
+        this.spawnEnemy(se.kind, se.x, se.y, se.isElite);
+        const enemy = this.enemies[this.enemies.length - 1];
+        if (!enemy) continue;
+        enemy.id = se.id;
+        if (se.id > maxEnemyId) maxEnemyId = se.id;
+        enemy.x = se.x;
+        enemy.y = se.y;
+        enemy.vx = se.vx;
+        enemy.vy = se.vy;
+        enemy.hp = se.hp;
+        enemy.maxHp = se.maxHp;
+        enemy.shield = se.shield;
+        enemy.maxShield = se.maxShield;
+        enemy.hitFlashTimer = 0;
+        enemy.koTimer = 0;
+        enemy.frostTimer = se.frostTimer;
+        enemy.burnTimer = se.burnTimer;
+        enemy.burnTickTimer = se.burnTickTimer;
+        enemy.knockVx = se.knockVx;
+        enemy.knockVy = se.knockVy;
+        enemy.aiState = se.aiState;
+        enemy.aiTimer = se.aiTimer;
+        enemy.aimX = se.aimX;
+        enemy.aimY = se.aimY;
+        if (typeof se.skillDamageMult === 'number') {
+          enemy.skillDamageMult = se.skillDamageMult;
+        }
+        if (se.bossAttack === 0 || se.bossAttack === 1) {
+          enemy.bossAttack = se.bossAttack;
+        }
+        enemy.shockMarkTimer = se.shockMarkTimer;
+        enemy.judgeMarkTimer = se.judgeMarkTimer;
+        enemy.rootMarkTimer = se.rootMarkTimer;
+        enemy.bloodMarkTimer = se.bloodMarkTimer;
+        enemy.bloodMarkRank = se.bloodMarkRank;
+        enemy.bloodMarkTickTimer = se.bloodMarkTickTimer;
+        enemy.bloodMarkHealBudget = undefined;
+        enemy.bloodMarkCastTracker = undefined;
+        enemy.pullTimer = se.pullTimer;
+        enemy.pullTargetX = se.pullTargetX;
+        enemy.pullTargetY = se.pullTargetY;
+        enemy.skillSlowTimer = se.skillSlowTimer;
+        enemy.skillSlowFactor = se.skillSlowFactor;
+      }
+      this.nextEnemyId = Math.max(snapshot.nextEnemyId, maxEnemyId + 1);
+
+      this.pickups = snapshot.pickups.map((p) => ({
+        kind: p.kind,
+        x: p.x,
+        y: p.y,
+        value: p.value,
+        magnetized: p.magnetized,
+        bobSeed: Math.random() * 6,
+      }));
+      this.mines = snapshot.mines.map((m) => ({
+        x: m.x,
+        y: m.y,
+        radius: m.radius,
+        damage: m.damage,
+        evolved: m.evolved,
+        life: m.life,
+        armTimer: m.armTimer,
+      }));
+
+      this.autosaveTimer = 0;
+      this.lastDraftOptions = [];
+      this.lastStageClearSummary = null;
+      this.suppressRestoreCallbacks = false;
+
+      this.clearInputs();
+      this.camX = this.px;
+      this.camY = this.py;
+      this.syncBossBar(0);
+
+      if (snapshot.state === 'levelup') {
+        const opts =
+          snapshot.pendingDraft && snapshot.pendingDraft.length > 0
+            ? snapshot.pendingDraft.map((o) => ({ ...o }))
+            : generateUpgradeDraft(this.weapons, this.passives);
+        this.lastDraftOptions = opts.map((o) => ({ ...o }));
+        this.setState('levelup');
+        this.callbacks.onLevelUpDraft(opts);
+      } else if (snapshot.state === 'stage_clear' && snapshot.stageClearSummary) {
+        this.lastStageClearSummary = {
+          ...snapshot.stageClearSummary,
+          draftOptions: snapshot.stageClearSummary.draftOptions.map((o) => ({ ...o })),
+        };
+        this.setState('stage_clear');
+      } else {
+        this.setState('paused');
+      }
+
+      this.emitHudSnapshot();
+      this.emitFrameTelemetry();
+      return true;
+    } catch {
+      this.suppressRestoreCallbacks = false;
+      this.returnToTitle();
+      return false;
+    }
   }
 
   public destroy(): void {
@@ -2351,11 +2852,7 @@ export class PixelSwarmEngine {
           (45 + this.campaignStage * 22) * diffCfg.goldMult * (1 + this.metaUpgrades.greed * 0.15)
         );
         const draftOptions = generateUpgradeDraft(this.weapons, this.passives);
-        this.clearInputs();
-        retroAudio.playVictory();
-        this.setState('stage_clear');
-        this.emitHudSnapshot();
-        this.callbacks.onStageClear({
+        const summary: StageClearSummary = {
           clearedStage: this.campaignStage,
           maxStages: this.campaignQueue.length,
           clearedMapId: this.mapId,
@@ -2367,7 +2864,17 @@ export class PixelSwarmEngine {
           totalGold: stageGoldBonus,
           difficulty: this.difficulty,
           draftOptions,
-        });
+        };
+        this.lastStageClearSummary = {
+          ...summary,
+          draftOptions: draftOptions.map((o) => ({ ...o })),
+        };
+        this.clearInputs();
+        retroAudio.playVictory();
+        this.setState('stage_clear');
+        this.emitHudSnapshot();
+        this.callbacks.onStageClear(summary);
+        this.callbacks.onAutosaveRequest?.('milestone');
       } else {
         this.advanceCampaignStage();
       }
@@ -2383,6 +2890,14 @@ export class PixelSwarmEngine {
             : 'survived_swarm'
       );
       return;
+    }
+
+    if (this.state === 'playing' && this.hp > 0 && this.defeatBeatTimer === 0) {
+      this.autosaveTimer += dt;
+      if (this.autosaveTimer >= 10) {
+        this.autosaveTimer = 0;
+        this.callbacks.onAutosaveRequest?.('timer');
+      }
     }
 
     this.emitFrameTelemetry();
@@ -2833,6 +3348,7 @@ export class PixelSwarmEngine {
         retroAudio.playBossSiren();
         retroAudio.setMusicScene('boss');
         this.trauma = Math.min(1, this.trauma + 0.55);
+        this.callbacks.onAutosaveRequest?.('milestone');
       }
     }
   }
@@ -4167,6 +4683,9 @@ export class PixelSwarmEngine {
         this.hitstopTimer = 0.035;
         this.trauma = Math.min(1, this.trauma + 0.25);
       }
+      if (bossUnit && this.state === 'playing' && this.hp > 0 && this.defeatBeatTimer === 0) {
+        this.callbacks.onAutosaveRequest?.('milestone');
+      }
 
       retroAudio.playImpact({
         material,
@@ -4466,11 +4985,13 @@ export class PixelSwarmEngine {
           this.goldEarned += gained;
           this.spawnDamageText(this.px, this.py - 26, `+${gained}G`, '#f2cf7e');
           const options = generateUpgradeDraft(this.weapons, this.passives);
+          this.lastDraftOptions = options.map((o) => ({ ...o }));
           retroAudio.playChestOpen();
           this.clearInputs();
           this.setState('levelup');
           this.emitHudSnapshot();
           this.callbacks.onLevelUpDraft(options);
+          this.callbacks.onAutosaveRequest?.('milestone');
           return;
         } else {
           const xpGain = Math.round(
@@ -4495,11 +5016,13 @@ export class PixelSwarmEngine {
               }
             }
             const options = generateUpgradeDraft(this.weapons, this.passives);
+            this.lastDraftOptions = options.map((o) => ({ ...o }));
             retroAudio.playLevelUp();
             this.clearInputs();
             this.setState('levelup');
             this.emitHudSnapshot();
             this.callbacks.onLevelUpDraft(options);
+            this.callbacks.onAutosaveRequest?.('milestone');
             return;
           }
         }
@@ -5732,31 +6255,32 @@ export class PixelSwarmEngine {
     let originY = this.py;
 
     if (drawActive) {
-      const input: (SkillAimInput & { assist?: boolean }) | null = p.manual
-        ? {
-            manual: true,
-            dirX: p.dirX,
-            dirY: p.dirY,
-            mag: p.mag,
-            worldX: p.hasWorld ? p.worldX : undefined,
-            worldY: p.hasWorld ? p.worldY : undefined,
-            assist: p.assist,
-          }
-        : null;
+      let input: (SkillAimInput & { assist?: boolean }) | null = null;
+      if (p.manual) {
+        const scratch = this.aimPreviewInputScratch;
+        scratch.manual = true;
+        scratch.dirX = p.dirX;
+        scratch.dirY = p.dirY;
+        scratch.mag = p.mag;
+        scratch.worldX = p.hasWorld ? p.worldX : undefined;
+        scratch.worldY = p.hasWorld ? p.worldY : undefined;
+        scratch.assist = p.assist;
+        input = scratch;
+      }
       resolved = this.resolveEngineSkillAim(slot, input);
     } else {
       originX = p.lingerOriginX;
       originY = p.lingerOriginY;
-      resolved = {
-        manual: p.lingerManual,
-        isSelf: spec.shape === 'self',
-        dirX: p.lingerDirX,
-        dirY: p.lingerDirY,
-        angle: Math.atan2(p.lingerDirY, p.lingerDirX),
-        targetX: p.lingerTargetX,
-        targetY: p.lingerTargetY,
-        usedAutoTarget: false,
-      };
+      const scratch = this.aimPreviewResolvedScratch;
+      scratch.manual = p.lingerManual;
+      scratch.isSelf = spec.shape === 'self';
+      scratch.dirX = p.lingerDirX;
+      scratch.dirY = p.lingerDirY;
+      scratch.angle = Math.atan2(p.lingerDirY, p.lingerDirX);
+      scratch.targetX = p.lingerTargetX;
+      scratch.targetY = p.lingerTargetY;
+      scratch.usedAutoTarget = false;
+      resolved = scratch;
     }
 
     const baseAlpha = drawActive
@@ -5770,8 +6294,8 @@ export class PixelSwarmEngine {
 
     ctx.save();
 
-    // 1) Outer Range / Cast Reach Ring centered on origin
-    const reachR = spec.range;
+    // 1) Outer Range / Cast Reach Ring centered on origin (shared getAimReachRadius)
+    const reachR = getAimReachRadius(spec);
     if (spec.shape === 'point' || spec.shape === 'line' || spec.shape === 'pullFront') {
       ctx.globalAlpha = 0.18 * baseAlpha;
       ctx.strokeStyle = '#080a08';
@@ -5794,7 +6318,7 @@ export class PixelSwarmEngine {
     if (spec.shape === 'cone') {
       const halfCone = ((spec.coneDeg * Math.PI) / 180) * 0.5;
       if (this.heroId === 'ranger' && slot === 'skill1' && spec.arrowCount) {
-        const envelopeR = Math.min(spec.range, 360);
+        const envelopeR = spec.range;
         ctx.globalAlpha = 0.14 * baseAlpha;
         ctx.fillStyle = fillColor;
         ctx.beginPath();
@@ -5808,8 +6332,8 @@ export class PixelSwarmEngine {
           const a = angles[i];
           const tipX = originX + Math.cos(a) * spec.range;
           const tipY = originY + Math.sin(a) * spec.range;
-          const midX = originX + Math.cos(a) * 260;
-          const midY = originY + Math.sin(a) * 260;
+          const midX = originX + Math.cos(a) * (spec.range * 0.45);
+          const midY = originY + Math.sin(a) * (spec.range * 0.45);
 
           ctx.globalAlpha = 0.42 * baseAlpha;
           ctx.strokeStyle = '#080a08';
@@ -6170,13 +6694,13 @@ export class PixelSwarmEngine {
         spec.backSpan,
         spec.laneSpacing
       );
-      const laneBandW = 54;
+      const laneBandW = spec.width > 0 ? spec.width : spec.aoeRadius * 2;
       const nx = -resolved.dirY * (laneBandW * 0.5);
       const ny = resolved.dirX * (laneBandW * 0.5);
 
       for (let i = 0; i < lanes.length; i++) {
         const l = lanes[i];
-        ctx.globalAlpha = (i === 0 ? 0.22 : 0.16) * baseAlpha;
+        ctx.globalAlpha = (i === 0 ? 0.13 : 0.08) * baseAlpha;
         ctx.strokeStyle = fillColor;
         ctx.lineWidth = laneBandW;
         ctx.lineCap = 'round';
@@ -7472,7 +7996,7 @@ export class PixelSwarmEngine {
             radius: 10,
             damage: rawDmg,
             pierce,
-            life: 0.9,
+            life: cfg.skill1.arrowLife,
             isSecondarySpike: false,
             castTracker,
             hitIds: new Set<number>(),

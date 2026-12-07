@@ -168,6 +168,7 @@ export interface RangerSkillSpec {
     arrowCount: readonly [number, number, number];
     pierce: readonly [number, number, number];
     arrowSpeed: number;
+    arrowLife: number;
     comboBonusMult: number;
     comboSpikeCount: number;
     comboSpikeRadius: number;
@@ -336,11 +337,12 @@ export const HERO_SKILLS_CONFIG: {
       arrowCount: [3, 5, 7],
       pierce: [2, 3, 4],
       arrowSpeed: 720,
+      arrowLife: 0.9,
       comboBonusMult: 0.5,
       comboSpikeCount: 2,
       comboSpikeRadius: 90,
       comboSpikeRatio: 0.6,
-      aim: { shape: 'cone', arrowTravelRange: 648 },
+      aim: { shape: 'cone', arrowTravelRange: 720 * 0.9 },
     },
     skill2: {
       baseDamagePerTick: [22, 32],

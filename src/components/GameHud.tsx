@@ -22,6 +22,7 @@ interface GameHudProps {
   language: Language;
   hud: HudSnapshot;
   showTouchControls: boolean;
+  runResetKey?: number;
   torches: MapPoint[];
   registerFrameListener: (listener: ((frame: LiveFrameTelemetry) => void) | null) => void;
   onPause: () => void;
@@ -52,6 +53,7 @@ export function GameHud({
   language,
   hud,
   showTouchControls,
+  runResetKey = 0,
   torches,
   registerFrameListener,
   onPause,
@@ -513,6 +515,8 @@ export function GameHud({
         language={language}
         heroSkills={hud.heroSkills}
         showTouchControls={showTouchControls}
+        aimDisabled={hud.hp <= 0}
+        runResetKey={runResetKey}
         viewport={viewport}
         topHeightPx={topHeightPx}
         rightReservePx={rightReservePx}
