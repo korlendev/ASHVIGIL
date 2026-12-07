@@ -32,6 +32,7 @@ import type {
   GameMode,
   GameState,
   HeroId,
+  HeroSkillSlot,
   HudSnapshot,
   Language,
   MapId,
@@ -39,6 +40,7 @@ import type {
   MetaUpgradeId,
   MetaUpgrades,
   RunSummary,
+  SkillAimInput,
   StageClearSummary,
   TouchControlMode,
   UpgradeOption,
@@ -242,6 +244,7 @@ export default function App() {
 
   useEffect(() => {
     if (!viewport.isNativeApp && viewport.isMobile && viewport.isPortrait && gameState === 'playing') {
+      engineRef.current?.cancelAllSkillAims();
       engineRef.current?.pauseGame();
     }
     if (wasPortraitRef.current && !viewport.isPortrait) {
@@ -252,6 +255,12 @@ export default function App() {
     }
     wasPortraitRef.current = viewport.isPortrait;
   }, [viewport.isNativeApp, viewport.isMobile, viewport.isPortrait, gameState]);
+
+  useEffect(() => {
+    if (gameState !== 'playing' || settingsOpen || armoryOpen || handbookOpen) {
+      engineRef.current?.cancelAllSkillAims();
+    }
+  }, [gameState, settingsOpen, armoryOpen, handbookOpen]);
 
   useEffect(() => {
     if (!viewport.isNativeApp) return;
@@ -424,6 +433,7 @@ export default function App() {
             { id: 'blades', level: 4, evolved: false, damageDealt: 9250, color: '#d99b38' },
             { id: 'arc', level: 3, evolved: false, damageDealt: 6180, color: '#7bb5d4' },
           ],
+          skillDamageDealt: isVictory ? 7420 : 2190,
           bossHpRemainingRatio: isVictory ? 0 : 0.38,
         });
       }
@@ -683,17 +693,17 @@ export default function App() {
       ) {
         if (e.code === 'KeyQ') {
           e.preventDefault();
-          engineRef.current?.triggerHeroSkill('skill1');
+          engineRef.current?.beginSkillKeyHold('skill1');
           return;
         }
         if (e.code === 'KeyE') {
           e.preventDefault();
-          engineRef.current?.triggerHeroSkill('skill2');
+          engineRef.current?.beginSkillKeyHold('skill2');
           return;
         }
         if (e.code === 'KeyF') {
           e.preventDefault();
-          engineRef.current?.triggerHeroSkill('ultimate');
+          engineRef.current?.beginSkillKeyHold('ultimate');
           return;
         }
       }
@@ -724,8 +734,23 @@ export default function App() {
       }
     };
 
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (loadingTarget) return;
+      if (e.code === 'KeyQ') {
+        engineRef.current?.releaseSkillKeyHold('skill1');
+      } else if (e.code === 'KeyE') {
+        engineRef.current?.releaseSkillKeyHold('skill2');
+      } else if (e.code === 'KeyF') {
+        engineRef.current?.releaseSkillKeyHold('ultimate');
+      }
+    };
+
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
   }, [
     armoryOpen,
     draftOptions,
@@ -799,7 +824,17 @@ export default function App() {
           onTouchMove={(dx, dy) => engineRef.current?.setTouchMove(dx, dy)}
           onTouchDash={() => engineRef.current?.triggerDash() ?? false}
           onTouchSprint={(held) => engineRef.current?.setTouchSprint(held)}
-          onTriggerSkill={(slot) => engineRef.current?.triggerHeroSkill(slot)}
+          onTriggerSkill={(slot: HeroSkillSlot, aim?: (SkillAimInput & { assist?: boolean }) | null, options?: { quickLinger?: boolean }) =>
+            engineRef.current?.triggerHeroSkill(slot, aim, options)
+          }
+          onTriggerSkillFromButton={(slot: HeroSkillSlot) =>
+            engineRef.current?.triggerHeroSkillFromButton(slot)
+          }
+          onSetSkillAimPreview={(
+            slot: HeroSkillSlot | null,
+            aim: (SkillAimInput & { assist?: boolean }) | null,
+            cancelling?: boolean
+          ) => engineRef.current?.setSkillAimPreview(slot, aim, cancelling)}
         />
       )}
 

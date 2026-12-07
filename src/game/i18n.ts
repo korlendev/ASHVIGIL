@@ -208,6 +208,16 @@ export interface TranslationDict {
     slotLabels: Record<HeroSkillSlot, string>;
     heroSkillsSection: string;
     skillDamageLabel: string;
+    pauseSkillHint: string;
+    unlockScheduleLabel: string;
+    comboLabel: string;
+    allTabLabel: string;
+    enemiesTabLabel: string;
+    weaponsTabLabel: string;
+    cancelBtn: string;
+    dragToAimHint: string;
+    aimControlHintPc: string;
+    aimControlHintMobile: string;
   };
   heroSkills: Record<HeroSkillId, { name: string; desc: string }>;
   heroCombos: Record<HeroId, string>;
@@ -529,8 +539,18 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
       unlockAtPrefix: 'Lv.',
       keys: { skill1: 'Q', skill2: 'E', ultimate: 'F' },
       slotLabels: { skill1: 'Chiêu 1', skill2: 'Chiêu 2', ultimate: 'Ultimate' },
-      heroSkillsSection: 'KỸ NĂNG CHỦ ĐỘNG',
+      heroSkillsSection: 'Kỹ năng Anh hùng',
       skillDamageLabel: 'Kỹ năng Anh hùng',
+      pauseSkillHint: 'Kỹ năng: Q Chiêu 1 · E Chiêu 2 · F Ultimate',
+      unlockScheduleLabel: 'Mở khóa: Q (Lv.1/3/5) · E (Lv.5/6) · F (Lv.7/9)',
+      comboLabel: 'COMBO',
+      allTabLabel: 'Tất cả',
+      enemiesTabLabel: 'Quái & 8 Boss',
+      weaponsTabLabel: 'Vũ khí & Bùa',
+      cancelBtn: 'HỦY',
+      dragToAimHint: 'Kéo nút để ngắm',
+      aimControlHintPc: 'Ngắm tay: Giữ Q / E / F + chuột để ngắm, nhả để tung · Chuột phải hủy',
+      aimControlHintMobile: 'Cảm ứng: Chạm giữ & kéo nút chiêu để ngắm · Kéo lên HỦY để hủy',
     },
     heroSkills: {
       volt_c1: { name: 'Trảm Lôi', desc: 'Chém cung sét trước mặt, gắn dấu Tích Điện 4.5s.' },
@@ -872,8 +892,18 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
       unlockAtPrefix: 'Lv.',
       keys: { skill1: 'Q', skill2: 'E', ultimate: 'F' },
       slotLabels: { skill1: 'Skill 1', skill2: 'Skill 2', ultimate: 'Ultimate' },
-      heroSkillsSection: 'ACTIVE SKILLS',
+      heroSkillsSection: 'Hero Skills',
       skillDamageLabel: 'Hero Skills',
+      pauseSkillHint: 'Skills: Q Skill 1 · E Skill 2 · F Ultimate',
+      unlockScheduleLabel: 'Unlocks: Q (Lv.1/3/5) · E (Lv.5/6) · F (Lv.7/9)',
+      comboLabel: 'COMBO',
+      allTabLabel: 'All',
+      enemiesTabLabel: 'Enemies & 8 Bosses',
+      weaponsTabLabel: 'Weapons & Relics',
+      cancelBtn: 'CANCEL',
+      dragToAimHint: 'Drag button to aim',
+      aimControlHintPc: 'Manual Aim: Hold Q / E / F + cursor to aim, release to cast · Right-click cancels',
+      aimControlHintMobile: 'Touch: Hold & drag skill button to aim · Drag to CANCEL to abort',
     },
     heroSkills: {
       volt_c1: { name: 'Volt Crescent', desc: 'Electric crescent slash marking foes with Shock for 4.5s.' },

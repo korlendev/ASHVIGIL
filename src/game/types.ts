@@ -210,6 +210,25 @@ export interface HeroSkillHudSnapshot {
   banner: HeroSkillBannerEvent | null;
 }
 
+export type SkillAimShape = 'cone' | 'line' | 'point' | 'self' | 'pullFront' | 'lanes';
+
+export type SkillAimZone = 'deadzone' | 'manual' | 'cancel';
+
+export interface SkillAimInput {
+  manual: boolean;
+  dirX: number;
+  dirY: number;
+  mag: number;
+  worldX?: number;
+  worldY?: number;
+}
+
+export interface SkillAimPreviewState {
+  slot: HeroSkillSlot | null;
+  aim: SkillAimInput | null;
+  cancelling?: boolean;
+}
+
 export interface HudSnapshot {
   hp: number;
   maxHp: number;

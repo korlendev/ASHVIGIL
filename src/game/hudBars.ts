@@ -333,15 +333,16 @@ export class HudBars {
     if (hpTarget > this.hpFill) { g.fillStyle = 'rgba(143,224,138,0.55)'; g.fillRect(a.x, a.y, a.w * hpTarget, a.h); }
     this.fillBar(g, a.x, a.y, a.w * this.hpFill, a.h, H.hp, 45);
     if (hasShield) {
-      const sw = a.w * lim(this.shieldFill, 0, 1);
-      if (sw > 0.5) {
+      const sw = Math.round(a.w * lim(this.shieldFill, 0, 1));
+      if (sw >= 1) {
         g.save();
-        g.globalAlpha = 0.78;
+        g.globalAlpha = 0.82;
         g.fillStyle = H.shield[1];
-        g.fillRect(a.x, a.y, sw, Math.max(3, a.h * 0.42));
-        g.globalAlpha = 0.95;
+        g.fillRect(a.x, a.y, sw, Math.max(3, Math.round(a.h * 0.42)));
+        g.globalAlpha = 0.96;
         g.fillStyle = H.shield[0];
-        g.fillRect(a.x, a.y, sw, Math.max(1.5, 2 * s));
+        g.fillRect(a.x, a.y, sw, Math.max(1.5, Math.round(2 * s)));
+        g.fillRect(a.x + sw - Math.min(2, sw), a.y, Math.min(2, sw), a.h);
         g.globalAlpha = 0.32;
         g.fillStyle = H.shield[2];
         g.fillRect(a.x, a.y, sw, a.h);

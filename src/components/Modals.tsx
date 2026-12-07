@@ -3,8 +3,18 @@ import { retroAudio } from '../game/audio';
 import { createBossSprite, type BossSpriteKey } from '../game/bossMoi';
 import '../game/bossCu';
 import { getModalBannerUrl } from '../game/deployBackdrops';
+import {
+  HERO_SKILL_IDS,
+  HERO_SKILL_SLOTS,
+  SKILL_UNLOCK_MILESTONES,
+} from '../game/heroSkills';
 import { TRANSLATIONS } from '../game/i18n';
-import { ALL_META_UPGRADE_IDS, MAX_META_RANK, getMetaUpgradeCost } from '../game/rules';
+import {
+  ALL_META_UPGRADE_IDS,
+  HEROES,
+  MAX_META_RANK,
+  getMetaUpgradeCost,
+} from '../game/rules';
 import {
   EVOLVED_WEAPON_SPRITES,
   HERO_SPRITES,
@@ -28,6 +38,7 @@ import type {
   WeaponId,
 } from '../game/types';
 import { useViewportProfile } from '../game/viewport';
+import { SkillPixelIcon } from './HeroSkillBar';
 import { PixelSprite } from './PixelSprite';
 
 const BOSS_HANDBOOK_KEY_MAP: Record<BossVariant, BossSpriteKey> = {
@@ -964,11 +975,14 @@ interface HandbookModalProps {
   onClose: () => void;
 }
 
+type HandbookTabId = 'all' | 'skills' | 'enemies' | 'weapons';
+
 export function HandbookModal({ language, onClose }: HandbookModalProps) {
   const t = TRANSLATIONS[language];
   const { isCompact } = useViewportProfile();
   const { closing, trigger } = useAnimatedClose(onClose);
   const bannerUrl = useMemo(() => getModalBannerUrl('handbook'), []);
+  const [activeTab, setActiveTab] = useState<HandbookTabId>('all');
   const heroIds: HeroId[] = ['ranger', 'pyro', 'volt', 'reaper', 'paladin'];
   const enemyIds: Array<keyof typeof t.handbookEnemies> = [
     'slime',
@@ -1091,6 +1105,48 @@ export function HandbookModal({ language, onClose }: HandbookModalProps) {
           </div>
         </div>
 
+        {/* Quick Filter Bar (All / Hero Skills / Enemies / Weapons) */}
+        <div
+          className={`flex items-center gap-1.5 shrink-0 flex-wrap ${
+            isCompact ? 'mb-1.5' : 'mb-2.5'
+          }`}
+          role="tablist"
+          aria-label={t.handbookTitle}
+        >
+          {(
+            [
+              { id: 'all', label: t.skillsUi.allTabLabel },
+              { id: 'skills', label: t.skillsUi.heroSkillsSection },
+              { id: 'enemies', label: t.skillsUi.enemiesTabLabel },
+              { id: 'weapons', label: t.skillsUi.weaponsTabLabel },
+            ] as const
+          ).map((tab) => {
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                data-testid={`handbook-tab-${tab.id}`}
+                onClick={() => {
+                  retroAudio.playUiClick();
+                  setActiveTab(tab.id);
+                }}
+                className={`border font-pixel cursor-pointer whitespace-nowrap transition-colors ${
+                  isCompact ? 'px-2 py-1 text-[10.5px] min-h-[30px]' : 'px-2.5 py-1 text-[11px]'
+                } ${
+                  active
+                    ? 'bg-[#2b210e] border-[#f2cf7e] text-[#ffcb57]'
+                    : 'bg-[#141713] border-[#595241] text-[#cbd5e1] hover:border-[#d99b38]'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+
         <div className={`overflow-y-auto flex-1 min-h-0 pr-1 text-left ${isCompact ? 'space-y-2.5' : 'space-y-4'}`}>
           <div
             className={`forge-panel-shell text-[#e2e8f0] leading-relaxed border-l-4 border-l-[#d99b26] ${
@@ -1100,38 +1156,130 @@ export function HandbookModal({ language, onClose }: HandbookModalProps) {
             {t.handbookTip}
           </div>
 
-          <section>
-            <h3 className={`font-pixel text-[#ffcb57] mb-1.5 ${isCompact ? 'text-xs' : 'text-xs'}`}>
-              {t.handbookSections.heroes}
-            </h3>
-            <div className="grid grid-cols-5 gap-1.5 sm:gap-2">
-              {heroIds.map((id) => (
-                <div
-                  key={id}
-                  className={`forge-socket-card flex flex-col items-center text-center gap-1 ${
-                    isCompact ? 'p-1.5' : 'p-2'
-                  }`}
-                >
+          {activeTab === 'all' && (
+            <section>
+              <h3 className={`font-pixel text-[#ffcb57] mb-1.5 ${isCompact ? 'text-xs' : 'text-xs'}`}>
+                {t.handbookSections.heroes}
+              </h3>
+              <div className="grid grid-cols-5 gap-1.5 sm:gap-2">
+                {heroIds.map((id) => (
                   <div
-                    className={`icon-recess w-full flex items-center justify-center gap-1 ${
-                      isCompact ? 'h-9' : 'h-14'
+                    key={id}
+                    className={`forge-socket-card flex flex-col items-center text-center gap-1 ${
+                      isCompact ? 'p-1.5' : 'p-2'
                     }`}
                   >
-                    <PixelSprite name={HERO_SPRITES[id]} scale={isCompact ? 2 : 3} frame={0} />
-                    {!isCompact && <PixelSprite name={HERO_SPRITES[id]} scale={3} frame={1} />}
+                    <div
+                      className={`icon-recess w-full flex items-center justify-center gap-1 ${
+                        isCompact ? 'h-9' : 'h-14'
+                      }`}
+                    >
+                      <PixelSprite name={HERO_SPRITES[id]} scale={isCompact ? 2 : 3} frame={0} />
+                      {!isCompact && <PixelSprite name={HERO_SPRITES[id]} scale={3} frame={1} />}
+                    </div>
+                    <div className={`font-pixel text-white leading-tight ${isCompact ? 'text-[11px]' : 'text-[11px]'}`}>
+                      {t.heroes[id].name}
+                    </div>
+                    <div className={`text-[#94a3b8] ${isCompact ? 'text-[11px]' : 'text-[10px]'}`}>
+                      {t.heroes[id].weaponLine}
+                    </div>
                   </div>
-                  <div className={`font-pixel text-white leading-tight ${isCompact ? 'text-[11px]' : 'text-[11px]'}`}>
-                    {t.heroes[id].name}
-                  </div>
-                  <div className={`text-[#94a3b8] ${isCompact ? 'text-[11px]' : 'text-[10px]'}`}>
-                    {t.heroes[id].weaponLine}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </section>
+                ))}
+              </div>
+            </section>
+          )}
 
-          <section>
+          {(activeTab === 'all' || activeTab === 'skills') && (
+            <section data-testid="handbook-hero-skills">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                <h3 className={`font-pixel text-[#ffcb57] ${isCompact ? 'text-xs' : 'text-xs'}`}>
+                  {t.skillsUi.heroSkillsSection}
+                </h3>
+                <span
+                  className={`font-mono-num text-[#f2cf7e] bg-[#141713] border border-[#595241] px-2 py-0.5 ${
+                    isCompact ? 'text-[11px]' : 'text-[11px]'
+                  }`}
+                >
+                  {t.skillsUi.unlockScheduleLabel}
+                </span>
+              </div>
+              <div
+                data-testid="handbook-aim-hint"
+                className="mb-2 bg-[#0e110e] border border-[#595241]/80 px-2.5 py-1.5 text-[11px] text-[#cbd5e1] leading-snug space-y-0.5"
+              >
+                <div>{t.skillsUi.aimControlHintPc}</div>
+                <div className="text-[#f2cf7e]">{t.skillsUi.aimControlHintMobile}</div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {heroIds.map((id) => (
+                  <div
+                    key={id}
+                    className={`forge-socket-card flex flex-col gap-1.5 ${
+                      isCompact ? 'p-2' : 'p-2.5'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 border-b border-[#2a3346] pb-1.5">
+                      <div className="icon-recess w-9 h-9 flex items-center justify-center shrink-0">
+                        <PixelSprite name={HERO_SPRITES[id]} scale={2} frame={0} />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="font-pixel text-xs text-white truncate">
+                          {t.heroes[id].name}
+                        </div>
+                        <div className="text-[10.5px] text-[#94a3b8] truncate">
+                          {t.heroes[id].role}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col gap-1.5">
+                      {HERO_SKILL_SLOTS.map((slot) => {
+                        const skillId = HERO_SKILL_IDS[id][slot];
+                        const skillMeta = t.heroSkills[skillId];
+                        const keyLabel = t.skillsUi.keys[slot];
+                        const rankText = SKILL_UNLOCK_MILESTONES[slot].rankLevels
+                          .map((lv) => `${t.skillsUi.unlockAtPrefix}${lv}`)
+                          .join('/');
+                        return (
+                          <div key={slot} className="flex items-start gap-2">
+                            <div className="icon-recess relative w-7 h-7 p-1 flex items-center justify-center shrink-0">
+                              <SkillPixelIcon skillId={skillId} />
+                              <span className="absolute -top-[1px] -left-[1px] px-[2px] bg-[#080a08]/95 font-mono-num text-[8px] font-bold text-[#f2cf7e] leading-none">
+                                {keyLabel}
+                              </span>
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center justify-between gap-1.5">
+                                <span className="font-pixel text-[11px] text-[#f2cf7e] truncate">
+                                  {skillMeta.name}
+                                </span>
+                                <span className="font-mono-num text-[10px] text-[#94a3b8] shrink-0">
+                                  {rankText}
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-[#cbd5e1] leading-snug">
+                                {skillMeta.desc}
+                              </p>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <div className="bg-[#0b0e0b] border border-[#595241]/70 px-2 py-1 text-[11px] leading-snug">
+                      <span className="font-pixel text-[#ffd35a] mr-1.5">
+                        ★ {t.skillsUi.comboLabel}:
+                      </span>
+                      <span className="text-[#e2e8f0]">{t.heroCombos[id]}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {(activeTab === 'all' || activeTab === 'enemies') && (
+            <section>
             <h3 className={`font-pixel text-[#ffcb57] mb-1.5 ${isCompact ? 'text-xs' : 'text-xs'}`}>
               {t.handbookSections.enemies}
             </h3>
@@ -1168,8 +1316,10 @@ export function HandbookModal({ language, onClose }: HandbookModalProps) {
               ))}
             </div>
           </section>
+          )}
 
-          <section>
+          {activeTab === 'all' && (
+            <section>
             <h3 className={`font-pixel text-[#ffcb57] mb-1.5 ${isCompact ? 'text-xs' : 'text-xs'}`}>
               {t.handbookSections.pickups}
             </h3>
@@ -1213,8 +1363,10 @@ export function HandbookModal({ language, onClose }: HandbookModalProps) {
               ))}
             </div>
           </section>
+          )}
 
-          <section>
+          {(activeTab === 'all' || activeTab === 'weapons') && (
+            <section>
             <h3 className={`font-pixel text-[#ffcb57] mb-1.5 ${isCompact ? 'text-xs' : 'text-xs'}`}>
               {t.handbookSections.weapons}
             </h3>
@@ -1244,8 +1396,10 @@ export function HandbookModal({ language, onClose }: HandbookModalProps) {
               ))}
             </div>
           </section>
+          )}
 
-          <section>
+          {(activeTab === 'all' || activeTab === 'weapons') && (
+            <section>
             <h3 className={`font-pixel text-[#ffcb57] mb-1.5 ${isCompact ? 'text-xs' : 'text-xs'}`}>
               {t.handbookSections.passivesAndArmory}
             </h3>
@@ -1282,6 +1436,7 @@ export function HandbookModal({ language, onClose }: HandbookModalProps) {
               ))}
             </div>
           </section>
+          )}
         </div>
 
         {!isCompact && (
@@ -1317,7 +1472,7 @@ export function PauseModal({
   onTitle,
 }: PauseModalProps) {
   const t = TRANSLATIONS[language];
-  const { isCompact } = useViewportProfile();
+  const { isCompact, isMobile } = useViewportProfile();
   const { closing, trigger } = useAnimatedClose();
   const bannerUrl = useMemo(() => getModalBannerUrl('pause'), []);
 
@@ -1335,7 +1490,7 @@ export function PauseModal({
           closing ? 'modal-panel-exit' : 'modal-panel-enter'
         } ${
           isCompact
-            ? 'max-w-[340px] max-h-[92dvh] p-3'
+            ? 'max-w-[360px] max-h-[92dvh] p-3'
             : 'max-w-sm max-h-[90dvh] p-5 sm:p-6'
         }`}
       >
@@ -1364,6 +1519,17 @@ export function PauseModal({
             <p className={`text-[#cbd5e1] hud-text-stroke ${isCompact ? 'text-[11px]' : 'text-xs'}`}>
               {t.pausedHint}
             </p>
+            <div
+              data-testid="pause-skill-hint"
+              className={`mt-1 px-2 py-0.5 bg-[#080a08]/80 border border-[#595241] font-mono-num text-[#f2cf7e] hud-text-stroke leading-snug ${
+                isCompact ? 'text-[11px]' : 'text-[11px]'
+              }`}
+            >
+              <div>{t.skillsUi.pauseSkillHint}</div>
+              <div className="text-[#cbd5e1] font-sans">
+                {isMobile ? t.skillsUi.aimControlHintMobile : t.skillsUi.aimControlHintPc}
+              </div>
+            </div>
           </div>
         </div>
 
@@ -1808,7 +1974,12 @@ export function GameOverModal({
   const isVictory = summary.outcome === 'victory';
   const isNewRecord = summary.score > 0 && summary.score >= summary.bestScore;
   const sortedWeapons = [...summary.weapons].sort((a, b) => b.damageDealt - a.damageDealt);
-  const maxWeaponDmg = Math.max(1, ...sortedWeapons.map((w) => w.damageDealt));
+  const skillDamageTotal = Math.max(0, Math.round(summary.skillDamageDealt ?? 0));
+  const maxWeaponDmg = Math.max(
+    1,
+    skillDamageTotal,
+    ...sortedWeapons.map((w) => w.damageDealt)
+  );
   const bannerUrl = useMemo(
     () => getModalBannerUrl(isVictory ? 'victory' : 'defeat'),
     [isVictory]
@@ -1962,8 +2133,8 @@ export function GameOverModal({
             </div>
           </div>
 
-          {/* Pixel Weapon Damage Breakdown */}
-          {sortedWeapons.length > 0 && (
+          {/* Pixel Weapon & Hero Skill Damage Breakdown */}
+          {(sortedWeapons.length > 0 || summary.skillDamageDealt !== undefined) && (
             <div className={`forge-socket-card text-left ${isCompact ? 'p-1.5' : 'p-3 mb-2'}`}>
               <div className={`font-pixel text-[#ffcb57] ${isCompact ? 'text-[11px] mb-1' : 'text-[11px] mb-2'}`}>
                 {t.damageBreakdownTitle}
@@ -2021,6 +2192,51 @@ export function GameOverModal({
                   );
                 })}
               </div>
+
+              {summary.skillDamageDealt !== undefined && (
+                <div
+                  data-testid="gameover-skill-damage"
+                  className={`grid items-center border-t border-[#2a3346] ${
+                    isCompact
+                      ? 'grid-cols-[26px_1fr_56px] gap-1.5 pt-1 mt-1'
+                      : 'grid-cols-[34px_1fr_64px] gap-2.5 pt-2 mt-2'
+                  }`}
+                >
+                  <div
+                    className={`icon-recess flex items-center justify-center p-1 ${
+                      isCompact ? 'w-6 h-6' : 'w-8 h-8'
+                    }`}
+                  >
+                    <SkillPixelIcon skillId={HERO_SKILL_IDS[summary.heroId].ultimate} />
+                  </div>
+                  <div className="min-w-0">
+                    <div className={`flex items-center gap-1.5 mb-0.5 ${isCompact ? 'text-[11px]' : 'text-xs mb-1'}`}>
+                      <span className="text-[#f2cf7e] font-semibold truncate">
+                        {t.skillsUi.skillDamageLabel}
+                      </span>
+                      <span className="font-mono-num text-[9px] text-[#94a3b8]">
+                        Q/E/F
+                      </span>
+                    </div>
+                    <div className="h-2 w-full bg-[#090a0d] border border-[#272b35] p-[1px]">
+                      <div
+                        className="h-full transition-[width] duration-300"
+                        style={{
+                          width: `${
+                            skillDamageTotal > 0
+                              ? Math.max(4, Math.round((skillDamageTotal / maxWeaponDmg) * 100))
+                              : 0
+                          }%`,
+                          backgroundColor: HEROES[summary.heroId].accentColor,
+                        }}
+                      />
+                    </div>
+                  </div>
+                  <span className={`text-right font-mono-num text-[#f2cf7e] font-bold ${isCompact ? 'text-[11px]' : 'text-xs'}`}>
+                    {skillDamageTotal.toLocaleString()}
+                  </span>
+                </div>
+              )}
             </div>
           )}
 

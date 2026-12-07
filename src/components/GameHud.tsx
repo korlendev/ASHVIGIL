@@ -7,7 +7,7 @@ import { Minimap, type MapPoint } from '../game/minimap';
 import { DASH_STAMINA_COST } from '../game/rules';
 import { EVOLVED_WEAPON_SPRITES, PASSIVE_SPRITES, WEAPON_SPRITES } from '../game/sprites';
 import { TouchControls } from '../game/touchControls';
-import type { HeroSkillSlot, HudSnapshot, Language } from '../game/types';
+import type { HeroSkillSlot, HudSnapshot, Language, SkillAimInput } from '../game/types';
 import {
   computeSafeCornerCss,
   computeSafeEdgeCss,
@@ -28,7 +28,17 @@ interface GameHudProps {
   onTouchMove: (dx: number, dy: number) => void;
   onTouchDash: () => boolean;
   onTouchSprint: (held: boolean) => void;
-  onTriggerSkill: (slot: HeroSkillSlot) => void;
+  onTriggerSkill: (
+    slot: HeroSkillSlot,
+    aim?: (SkillAimInput & { assist?: boolean }) | null,
+    options?: { quickLinger?: boolean }
+  ) => void;
+  onTriggerSkillFromButton?: (slot: HeroSkillSlot) => void;
+  onSetSkillAimPreview?: (
+    slot: HeroSkillSlot | null,
+    aim: (SkillAimInput & { assist?: boolean }) | null,
+    cancelling?: boolean
+  ) => void;
 }
 
 function formatTime(totalSeconds: number): string {
@@ -49,6 +59,8 @@ export function GameHud({
   onTouchDash,
   onTouchSprint,
   onTriggerSkill,
+  onTriggerSkillFromButton,
+  onSetSkillAimPreview,
 }: GameHudProps) {
   const t = TRANSLATIONS[language];
   const viewport = useViewportProfile();
@@ -502,8 +514,12 @@ export function GameHud({
         heroSkills={hud.heroSkills}
         showTouchControls={showTouchControls}
         viewport={viewport}
+        topHeightPx={topHeightPx}
+        rightReservePx={rightReservePx}
         bottomReservePx={botReservePx}
         onTriggerSkill={onTriggerSkill}
+        onTriggerSkillFromButton={onTriggerSkillFromButton}
+        onSetSkillAimPreview={onSetSkillAimPreview}
       />
     </div>
   );

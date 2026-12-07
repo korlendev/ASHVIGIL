@@ -60,6 +60,7 @@ import {
   type SpriteName,
 } from './sprites';
 import {
+  SKILL_INPUT_BUFFER_SECONDS,
   HERO_SKILLS_CONFIG,
   SKILL_CAST_ANIM_DURATION,
   applyBloodMarkDamageAmplifier,
@@ -78,6 +79,20 @@ import {
   toHeroSkillHudSnapshot,
   type HeroSkillRuntimeState,
 } from './heroSkills';
+import {
+  SKILL_AIM_PC_QUICK_MS,
+  SKILL_AIM_QUICK_LINGER_SEC,
+  applyMobileConeAimAssist,
+  clampNumber,
+  computeRangerVolleyAngles,
+  computeReaperUltLanes,
+  getSkillAimSpec,
+  resolveSkillCastAim,
+  simulateVoltDashPath,
+  type ReaperUltLaneSegment,
+  type ResolvedSkillAim,
+  type SkillAimSpec,
+} from './skillAim';
 import type {
   BossVariant,
   DifficultyId,
@@ -95,6 +110,7 @@ import type {
   PassiveLevels,
   RegularEnemyKind,
   RunSummary,
+  SkillAimInput,
   StageClearSummary,
   UpgradeOption,
   WeaponId,
@@ -122,6 +138,9 @@ const MAX_ATTACK_TOKENS = 6;
 const MAX_PICKUPS = 140;
 const MAX_PROJECTILES = 175;
 const MAX_GROUND_CHESTS = 2;
+const AIM_DASH_OUTER: number[] = [8, 6];
+const AIM_DASH_INNER: number[] = [5, 5];
+const AIM_DASH_NONE: number[] = [];
 
 interface EnemyEntity {
   id: number;
@@ -463,6 +482,8 @@ export class PixelSwarmEngine {
     interval: number;
     radius: number;
     baseDmg: number;
+    zoneCenter: { x: number; y: number } | null;
+    zoneRadius: number;
     castTracker: Map<number, number>;
     strikes: Array<{
       x: number;
@@ -590,6 +611,7 @@ export class PixelSwarmEngine {
     baseDmg: number;
     sweepIndex: number;
     healedSoFar: number;
+    lanes: ReaperUltLaneSegment[];
     castTracker: Map<number, number>;
     activeSweeps: Array<{
       x1: number;
@@ -707,16 +729,61 @@ export class PixelSwarmEngine {
   private pointerActive = false;
   private pointerClientX = 0;
   private pointerClientY = 0;
+  private mouseAimClientX = 0;
+  private mouseAimClientY = 0;
+  private mouseAimSeen = false;
+  private preBtnMouseClientX = 0;
+  private preBtnMouseClientY = 0;
+  private preBtnMouseSeen = false;
   private touchMoveX = 0;
   private touchMoveY = 0;
+  private pcHeldSkillOrder: HeroSkillSlot[] = [];
+  private pcHeldSkillState = new Map<HeroSkillSlot, { pressedAtMs: number; cancelled: boolean }>();
+  private bufferedSkillAims = new Map<HeroSkillSlot, SkillAimInput | null>();
+  private suppressNextContextMenu = false;
+  private skillAimPreview = {
+    active: false,
+    source: 'none' as 'none' | 'pc' | 'touch',
+    slot: 'skill1' as HeroSkillSlot,
+    manual: false,
+    dirX: 1,
+    dirY: 0,
+    mag: 0,
+    hasWorld: false,
+    worldX: 0,
+    worldY: 0,
+    assist: false,
+    cancelling: false,
+    alpha: 0,
+    fadeMode: 'none' as 'none' | 'in' | 'out',
+    lingerTimer: 0,
+    lingerMax: SKILL_AIM_QUICK_LINGER_SEC,
+    lingerSlot: 'skill1' as HeroSkillSlot,
+    lingerManual: false,
+    lingerDirX: 1,
+    lingerDirY: 0,
+    lingerTargetX: 0,
+    lingerTargetY: 0,
+    lingerOriginX: 0,
+    lingerOriginY: 0,
+    lingerRank: 1,
+  };
+  private aimPreviewReticles: Array<{ x: number; y: number; r: number; tier: number; d2: number }> = [
+    { x: 0, y: 0, r: 16, tier: -1, d2: Infinity },
+    { x: 0, y: 0, r: 16, tier: -1, d2: Infinity },
+    { x: 0, y: 0, r: 16, tier: -1, d2: Infinity },
+    { x: 0, y: 0, r: 16, tier: -1, d2: Infinity },
+  ];
 
   private onKeyDownBound: (e: KeyboardEvent) => void;
   private onKeyUpBound: (e: KeyboardEvent) => void;
   private onWindowBlurBound: () => void;
   private onVisibilityChangeBound: () => void;
   private onPointerDownBound: (e: PointerEvent) => void;
+  private onWindowPointerDownBound: (e: PointerEvent) => void;
+  private onWindowContextMenuBound: (e: MouseEvent) => void;
   private onPointerMoveBound: (e: PointerEvent) => void;
-  private onPointerUpBound: () => void;
+  private onPointerUpBound: (e: PointerEvent) => void;
 
   constructor(container: HTMLElement, callbacks: EngineCallbacks) {
     this.container = container;
@@ -753,9 +820,13 @@ export class PixelSwarmEngine {
       if (document.hidden) this.clearInputs();
     };
     this.onPointerDownBound = this.handlePointerDown.bind(this);
+    this.onWindowPointerDownBound = this.handleWindowPointerDown.bind(this);
+    this.onWindowContextMenuBound = this.handleWindowContextMenu.bind(this);
     this.onPointerMoveBound = this.handlePointerMove.bind(this);
-    this.onPointerUpBound = () => {
-      this.pointerActive = false;
+    this.onPointerUpBound = (e: PointerEvent) => {
+      if (e.button === 0 || e.pointerType === 'touch') {
+        this.pointerActive = false;
+      }
     };
 
     this.onResizeBound = () => this.resizeCanvas();
@@ -765,6 +836,8 @@ export class PixelSwarmEngine {
     window.addEventListener('blur', this.onWindowBlurBound);
     document.addEventListener('visibilitychange', this.onVisibilityChangeBound);
     this.canvas.addEventListener('pointerdown', this.onPointerDownBound);
+    window.addEventListener('pointerdown', this.onWindowPointerDownBound, true);
+    window.addEventListener('contextmenu', this.onWindowContextMenuBound, true);
     window.addEventListener('pointermove', this.onPointerMoveBound);
     window.addEventListener('pointerup', this.onPointerUpBound);
     window.addEventListener('resize', this.onResizeBound);
@@ -1344,18 +1417,58 @@ export class PixelSwarmEngine {
     this.touchMoveY = 0;
     this.touchSprintHeld = false;
     this.isSprinting = false;
+    this.cancelAllSkillAims();
   }
 
   private handlePointerDown(e: PointerEvent): void {
     if (this.state !== 'playing') return;
     if (e.pointerType === 'touch') return;
+    if (e.button !== 0) return;
     retroAudio.unlock();
     this.pointerActive = true;
     this.pointerClientX = e.clientX;
     this.pointerClientY = e.clientY;
+    this.mouseAimClientX = e.clientX;
+    this.mouseAimClientY = e.clientY;
+    this.mouseAimSeen = true;
+  }
+
+  private handleWindowPointerDown(e: PointerEvent): void {
+    if (e.pointerType === 'mouse' || e.pointerType === 'pen') {
+      this.mouseAimClientX = e.clientX;
+      this.mouseAimClientY = e.clientY;
+      this.mouseAimSeen = true;
+    }
+    if (e.button === 2 && this.pcHeldSkillOrder.length > 0) {
+      e.preventDefault();
+      this.suppressNextContextMenu = true;
+      this.cancelPcSkillHold();
+    }
+  }
+
+  private handleWindowContextMenu(e: MouseEvent): void {
+    if (this.pcHeldSkillOrder.length > 0 || this.suppressNextContextMenu) {
+      e.preventDefault();
+      this.suppressNextContextMenu = false;
+      this.cancelPcSkillHold();
+    }
   }
 
   private handlePointerMove(e: PointerEvent): void {
+    if (e.pointerType === 'mouse' || e.pointerType === 'pen') {
+      this.mouseAimClientX = e.clientX;
+      this.mouseAimClientY = e.clientY;
+      this.mouseAimSeen = true;
+      const targetEl = e.target as Element | null;
+      if (!targetEl || !targetEl.closest('[data-testid^="hero-skill-btn-"]')) {
+        this.preBtnMouseClientX = e.clientX;
+        this.preBtnMouseClientY = e.clientY;
+        this.preBtnMouseSeen = true;
+      }
+      if (this.skillAimPreview.active && this.skillAimPreview.source === 'pc') {
+        this.syncPcAimPreviewFromCursor();
+      }
+    }
     if (!this.pointerActive || e.pointerType === 'touch') return;
     this.pointerClientX = e.clientX;
     this.pointerClientY = e.clientY;
@@ -1412,15 +1525,210 @@ export class PixelSwarmEngine {
     return canTriggerDash(this.stamina, this.dashCooldownTimer, this.dashTimer);
   }
 
-  public triggerHeroSkill(slot: HeroSkillSlot): 'cast' | 'buffered' | 'denied' | 'locked' {
+  private buildPcAimInput(usePreButtonCoord = false): SkillAimInput | null {
+    const seen = usePreButtonCoord ? this.preBtnMouseSeen : this.mouseAimSeen;
+    if (!seen) return null;
+    const cx = usePreButtonCoord ? this.preBtnMouseClientX : this.mouseAimClientX;
+    const cy = usePreButtonCoord ? this.preBtnMouseClientY : this.mouseAimClientY;
+    const wp = this.screenToWorld(cx, cy);
+    const dx = wp.x - this.px;
+    const dy = wp.y - this.py;
+    const dist = Math.hypot(dx, dy);
+    return {
+      manual: true,
+      dirX: dist > 0.001 ? dx / dist : this.facingX,
+      dirY: dist > 0.001 ? dy / dist : this.facingY,
+      mag: 1,
+      worldX: wp.x,
+      worldY: wp.y,
+      assist: false,
+    } as SkillAimInput;
+  }
+
+  private syncPcAimPreviewFromCursor(): void {
+    if (this.state !== 'playing' || this.pcHeldSkillOrder.length === 0) {
+      if (this.skillAimPreview.active && this.skillAimPreview.source === 'pc') {
+        this.skillAimPreview.active = false;
+        this.skillAimPreview.fadeMode = 'out';
+      }
+      return;
+    }
+    const activeSlot = this.pcHeldSkillOrder[this.pcHeldSkillOrder.length - 1];
+    const p = this.skillAimPreview;
+    const wasNew = !p.active || p.source !== 'pc' || p.slot !== activeSlot;
+    p.active = true;
+    p.source = 'pc';
+    p.slot = activeSlot;
+    p.cancelling = false;
+    p.assist = false;
+    if (wasNew) {
+      p.alpha = 0;
+      p.fadeMode = 'in';
+    }
+    if (this.mouseAimSeen) {
+      const wp = this.screenToWorld(this.mouseAimClientX, this.mouseAimClientY);
+      const dx = wp.x - this.px;
+      const dy = wp.y - this.py;
+      const dist = Math.hypot(dx, dy);
+      p.manual = true;
+      p.hasWorld = true;
+      p.worldX = wp.x;
+      p.worldY = wp.y;
+      p.dirX = dist > 0.001 ? dx / dist : this.facingX;
+      p.dirY = dist > 0.001 ? dy / dist : this.facingY;
+      p.mag = 1;
+    } else {
+      p.manual = false;
+      p.hasWorld = false;
+      p.dirX = 0;
+      p.dirY = 0;
+      p.mag = 0;
+    }
+  }
+
+  private cancelPcSkillHold(): void {
+    if (this.pcHeldSkillOrder.length === 0) {
+      if (this.skillAimPreview.active && this.skillAimPreview.source === 'pc') {
+        this.skillAimPreview.active = false;
+        this.skillAimPreview.fadeMode = 'out';
+      }
+      return;
+    }
+    for (const slot of this.pcHeldSkillOrder) {
+      const st = this.pcHeldSkillState.get(slot);
+      if (st) st.cancelled = true;
+    }
+    this.pcHeldSkillOrder.length = 0;
+    if (this.skillAimPreview.active && this.skillAimPreview.source === 'pc') {
+      this.skillAimPreview.active = false;
+      this.skillAimPreview.fadeMode = 'out';
+    }
+  }
+
+  public cancelAllSkillAims(): void {
+    this.cancelPcSkillHold();
+    this.bufferedSkillAims.clear();
+    if (this.skillAimPreview.active) {
+      this.skillAimPreview.active = false;
+      this.skillAimPreview.fadeMode = 'out';
+    }
+  }
+
+  public setSkillAimPreview(
+    slot: HeroSkillSlot | null,
+    aim: (SkillAimInput & { assist?: boolean }) | null,
+    cancelling = false
+  ): void {
+    const p = this.skillAimPreview;
+    if (!slot || this.state !== 'playing') {
+      if (p.active) {
+        p.active = false;
+        p.fadeMode = 'out';
+      }
+      p.cancelling = false;
+      return;
+    }
+    const wasNew = !p.active || p.source !== 'touch' || p.slot !== slot;
+    p.active = true;
+    p.source = 'touch';
+    p.slot = slot;
+    p.cancelling = cancelling;
+    if (aim) {
+      p.manual = aim.manual;
+      p.dirX = aim.dirX;
+      p.dirY = aim.dirY;
+      p.mag = aim.mag;
+      p.hasWorld = typeof aim.worldX === 'number' && typeof aim.worldY === 'number';
+      p.worldX = aim.worldX ?? 0;
+      p.worldY = aim.worldY ?? 0;
+      p.assist = Boolean(aim.assist);
+    } else {
+      p.manual = false;
+      p.dirX = 0;
+      p.dirY = 0;
+      p.mag = 0;
+      p.hasWorld = false;
+      p.assist = false;
+    }
+    if (wasNew) {
+      p.alpha = 0;
+      p.fadeMode = 'in';
+    } else if (p.fadeMode === 'out') {
+      p.fadeMode = 'in';
+    }
+  }
+
+  public beginSkillKeyHold(slot: HeroSkillSlot): void {
+    if (this.state !== 'playing' || !this.heroSkillState.enabled) return;
+    retroAudio.unlock();
+    const s = this.heroSkillState.slots[slot];
+    if (s.rank <= 0) return;
+    if (s.cooldownLeft > SKILL_INPUT_BUFFER_SECONDS) {
+      // Do not enter aim mode when cooldown > 0.3s; preserve deny shake
+      this.triggerHeroSkill(slot);
+      return;
+    }
+    const idx = this.pcHeldSkillOrder.indexOf(slot);
+    if (idx !== -1) this.pcHeldSkillOrder.splice(idx, 1);
+    this.pcHeldSkillOrder.push(slot);
+    this.pcHeldSkillState.set(slot, { pressedAtMs: performance.now(), cancelled: false });
+    this.syncPcAimPreviewFromCursor();
+  }
+
+  public releaseSkillKeyHold(slot: HeroSkillSlot): 'cast' | 'buffered' | 'denied' | 'locked' | 'cancelled' {
+    const held = this.pcHeldSkillState.get(slot);
+    this.pcHeldSkillState.delete(slot);
+    const idx = this.pcHeldSkillOrder.indexOf(slot);
+    if (idx !== -1) this.pcHeldSkillOrder.splice(idx, 1);
+
+    if (!held || held.cancelled || this.state !== 'playing') {
+      this.syncPcAimPreviewFromCursor();
+      return 'cancelled';
+    }
+
+    const heldMs = performance.now() - held.pressedAtMs;
+    const isQuickTap = heldMs < SKILL_AIM_PC_QUICK_MS;
+    const aim = this.buildPcAimInput(false);
+    const res = this.triggerHeroSkill(slot, aim, { quickLinger: isQuickTap });
+    this.syncPcAimPreviewFromCursor();
+    return res;
+  }
+
+  public triggerHeroSkillFromButton(slot: HeroSkillSlot): 'cast' | 'buffered' | 'denied' | 'locked' {
+    const aim = this.buildPcAimInput(true);
+    return this.triggerHeroSkill(slot, aim, { quickLinger: true });
+  }
+
+  public triggerHeroSkill(
+    slot: HeroSkillSlot,
+    aim?: (SkillAimInput & { assist?: boolean }) | null,
+    options?: { quickLinger?: boolean }
+  ): 'cast' | 'buffered' | 'denied' | 'locked' {
     if (this.state !== 'playing') return 'locked';
     retroAudio.unlock();
     const res = attemptTriggerHeroSkill(this.heroSkillState, slot);
     if (res === 'cast') {
-      this.executeHeroSkill(slot);
+      const resolved = this.executeHeroSkill(slot, aim);
       commitHeroSkillCast(this.heroSkillState, slot);
+      if (options?.quickLinger && resolved) {
+        const p = this.skillAimPreview;
+        p.lingerTimer = SKILL_AIM_QUICK_LINGER_SEC;
+        p.lingerMax = SKILL_AIM_QUICK_LINGER_SEC;
+        p.lingerSlot = slot;
+        p.lingerManual = resolved.manual;
+        p.lingerDirX = resolved.dirX;
+        p.lingerDirY = resolved.dirY;
+        p.lingerTargetX = resolved.targetX;
+        p.lingerTargetY = resolved.targetY;
+        p.lingerOriginX = this.px;
+        p.lingerOriginY = this.py;
+        p.lingerRank = Math.max(1, this.heroSkillState.slots[slot].rank);
+      }
       this.emitHudSnapshot();
-    } else if (res === 'buffered' || res === 'denied') {
+    } else if (res === 'buffered') {
+      this.bufferedSkillAims.set(slot, aim ? { ...aim } : null);
+      this.emitHudSnapshot();
+    } else if (res === 'denied') {
       this.emitHudSnapshot();
     }
     return res;
@@ -1478,6 +1786,11 @@ export class PixelSwarmEngine {
     if (!params?.fromAutostart) {
       retroAudio.unlock();
     }
+    this.mouseAimSeen = false;
+    this.preBtnMouseSeen = false;
+    this.pcHeldSkillState.clear();
+    this.pcHeldSkillOrder.length = 0;
+    this.skillAimPreview.lingerTimer = 0;
     this.clearInputs();
 
     this.campaignStage = 1;
@@ -1811,6 +2124,9 @@ export class PixelSwarmEngine {
   private setState(next: GameState): void {
     this.state = next;
     this.needsStaticRender = true;
+    if (next !== 'playing') {
+      this.cancelAllSkillAims();
+    }
     document.body.dataset.state = next === 'levelup' ? 'playing' : next;
     if (next === 'title') {
       retroAudio.setMusicScene('title');
@@ -1834,6 +2150,8 @@ export class PixelSwarmEngine {
     window.removeEventListener('blur', this.onWindowBlurBound);
     document.removeEventListener('visibilitychange', this.onVisibilityChangeBound);
     this.canvas.removeEventListener('pointerdown', this.onPointerDownBound);
+    window.removeEventListener('pointerdown', this.onWindowPointerDownBound, true);
+    window.removeEventListener('contextmenu', this.onWindowContextMenuBound, true);
     window.removeEventListener('pointermove', this.onPointerMoveBound);
     window.removeEventListener('pointerup', this.onPointerUpBound);
     window.removeEventListener('resize', this.onResizeBound);
@@ -1929,13 +2247,29 @@ export class PixelSwarmEngine {
       }
     }
     this.skillCastAnimTimer = Math.max(0, this.skillCastAnimTimer - dt);
+    const aimPreview = this.skillAimPreview;
+    if (aimPreview.active && aimPreview.source === 'pc') {
+      this.syncPcAimPreviewFromCursor();
+    }
+    if (aimPreview.fadeMode === 'in') {
+      aimPreview.alpha = Math.min(1, aimPreview.alpha + dt / 0.1);
+      if (aimPreview.alpha >= 1) aimPreview.fadeMode = 'none';
+    } else if (aimPreview.fadeMode === 'out') {
+      aimPreview.alpha = Math.max(0, aimPreview.alpha - dt / 0.15);
+      if (aimPreview.alpha <= 0) aimPreview.fadeMode = 'none';
+    }
+    if (aimPreview.lingerTimer > 0) {
+      aimPreview.lingerTimer = Math.max(0, aimPreview.lingerTimer - dt);
+    }
 
     const skillStep = stepHeroSkillCooldowns(this.heroSkillState, dt, false);
     if (skillStep.readySlots.length > 0 && skillStep.bufferedCasts.length === 0) {
       retroAudio.playSkillReady();
     }
     for (const bufferedSlot of skillStep.bufferedCasts) {
-      this.executeHeroSkill(bufferedSlot);
+      const bufferedAim = this.bufferedSkillAims.get(bufferedSlot) ?? null;
+      this.bufferedSkillAims.delete(bufferedSlot);
+      this.executeHeroSkill(bufferedSlot, bufferedAim);
       commitHeroSkillCast(this.heroSkillState, bufferedSlot);
     }
     if (skillStep.readySlots.length > 0 || skillStep.bufferedCasts.length > 0) {
@@ -4874,6 +5208,7 @@ export class PixelSwarmEngine {
     this.renderMagmaArmor(ctx, nowSec);
     this.renderMines(ctx, nowSec);
     this.renderNovaRings(ctx);
+    this.renderSkillAimPreview(ctx, nowSec);
     this.renderTelegraphs(ctx);
     this.renderStormfallGround(ctx);
     this.renderWildHuntGround(ctx);
@@ -5375,6 +5710,520 @@ export class PixelSwarmEngine {
       }
       ctx.globalAlpha = 1;
     }
+  }
+
+  private renderSkillAimPreview(ctx: CanvasRenderingContext2D, nowSec: number): void {
+    const p = this.skillAimPreview;
+    const drawActive = p.active || p.alpha > 0.01;
+    const drawLinger = !drawActive && p.lingerTimer > 0.005;
+    if (!drawActive && !drawLinger) return;
+
+    const slot = drawActive ? p.slot : p.lingerSlot;
+    const runtime = this.heroSkillState.slots[slot];
+    const rank = drawActive ? Math.max(1, runtime.rank) : Math.max(1, p.lingerRank);
+    if (drawActive && runtime.rank <= 0) return;
+
+    const spec = getSkillAimSpec(this.heroId, slot, rank);
+    const heroDef = HEROES[this.heroId];
+    const cancelling = drawActive && p.cancelling;
+
+    let resolved: ResolvedSkillAim;
+    let originX = this.px;
+    let originY = this.py;
+
+    if (drawActive) {
+      const input: (SkillAimInput & { assist?: boolean }) | null = p.manual
+        ? {
+            manual: true,
+            dirX: p.dirX,
+            dirY: p.dirY,
+            mag: p.mag,
+            worldX: p.hasWorld ? p.worldX : undefined,
+            worldY: p.hasWorld ? p.worldY : undefined,
+            assist: p.assist,
+          }
+        : null;
+      resolved = this.resolveEngineSkillAim(slot, input);
+    } else {
+      originX = p.lingerOriginX;
+      originY = p.lingerOriginY;
+      resolved = {
+        manual: p.lingerManual,
+        isSelf: spec.shape === 'self',
+        dirX: p.lingerDirX,
+        dirY: p.lingerDirY,
+        angle: Math.atan2(p.lingerDirY, p.lingerDirX),
+        targetX: p.lingerTargetX,
+        targetY: p.lingerTargetY,
+        usedAutoTarget: false,
+      };
+    }
+
+    const baseAlpha = drawActive
+      ? p.alpha * (p.manual || spec.shape === 'self' || cancelling ? 1 : 0.6)
+      : Math.max(0, p.lingerTimer / Math.max(0.01, p.lingerMax)) * 0.65;
+    if (baseAlpha <= 0.01) return;
+
+    const fillColor = cancelling ? '#8a3a2a' : heroDef.accentColor;
+    const strokeColor = cancelling ? '#fca5a5' : '#f2cf7e';
+    const pulse = 0.92 + Math.sin(nowSec * 8) * 0.08;
+
+    ctx.save();
+
+    // 1) Outer Range / Cast Reach Ring centered on origin
+    const reachR = spec.range;
+    if (spec.shape === 'point' || spec.shape === 'line' || spec.shape === 'pullFront') {
+      ctx.globalAlpha = 0.18 * baseAlpha;
+      ctx.strokeStyle = '#080a08';
+      ctx.lineWidth = 3.5;
+      ctx.setLineDash(AIM_DASH_NONE);
+      ctx.beginPath();
+      ctx.arc(originX, originY, reachR, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.globalAlpha = 0.42 * baseAlpha;
+      ctx.strokeStyle = strokeColor;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash(AIM_DASH_OUTER);
+      ctx.beginPath();
+      ctx.arc(originX, originY, reachR, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // 2) Shape-Specific Aim Indicator
+    if (spec.shape === 'cone') {
+      const halfCone = ((spec.coneDeg * Math.PI) / 180) * 0.5;
+      if (this.heroId === 'ranger' && slot === 'skill1' && spec.arrowCount) {
+        const envelopeR = Math.min(spec.range, 360);
+        ctx.globalAlpha = 0.14 * baseAlpha;
+        ctx.fillStyle = fillColor;
+        ctx.beginPath();
+        ctx.moveTo(originX, originY);
+        ctx.arc(originX, originY, envelopeR, resolved.angle - halfCone - 0.05, resolved.angle + halfCone + 0.05);
+        ctx.closePath();
+        ctx.fill();
+
+        const angles = computeRangerVolleyAngles(resolved.angle, spec.arrowCount);
+        for (let i = 0; i < angles.length; i++) {
+          const a = angles[i];
+          const tipX = originX + Math.cos(a) * spec.range;
+          const tipY = originY + Math.sin(a) * spec.range;
+          const midX = originX + Math.cos(a) * 260;
+          const midY = originY + Math.sin(a) * 260;
+
+          ctx.globalAlpha = 0.42 * baseAlpha;
+          ctx.strokeStyle = '#080a08';
+          ctx.lineWidth = 3.5;
+          ctx.setLineDash(AIM_DASH_NONE);
+          ctx.beginPath();
+          ctx.moveTo(originX + Math.cos(a) * 18, originY + Math.sin(a) * 18);
+          ctx.lineTo(tipX, tipY);
+          ctx.stroke();
+
+          ctx.globalAlpha = 0.78 * baseAlpha;
+          ctx.strokeStyle = i === Math.floor(angles.length / 2) ? strokeColor : fillColor;
+          ctx.lineWidth = 1.5;
+          ctx.setLineDash(AIM_DASH_OUTER);
+          ctx.beginPath();
+          ctx.moveTo(originX + Math.cos(a) * 18, originY + Math.sin(a) * 18);
+          ctx.lineTo(tipX, tipY);
+          ctx.stroke();
+
+          // Pixel arrowhead along path
+          ctx.setLineDash(AIM_DASH_NONE);
+          ctx.fillStyle = strokeColor;
+          ctx.beginPath();
+          ctx.moveTo(midX + Math.cos(a) * 9, midY + Math.sin(a) * 9);
+          ctx.lineTo(midX + Math.cos(a + 2.4) * 7, midY + Math.sin(a + 2.4) * 7);
+          ctx.lineTo(midX + Math.cos(a - 2.4) * 7, midY + Math.sin(a - 2.4) * 7);
+          ctx.closePath();
+          ctx.fill();
+        }
+      } else {
+        ctx.globalAlpha = 0.24 * baseAlpha * pulse;
+        ctx.fillStyle = fillColor;
+        ctx.beginPath();
+        ctx.moveTo(originX, originY);
+        ctx.arc(originX, originY, spec.range, resolved.angle - halfCone, resolved.angle + halfCone);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.globalAlpha = 0.45 * baseAlpha;
+        ctx.strokeStyle = '#080a08';
+        ctx.lineWidth = 3.5;
+        ctx.setLineDash(AIM_DASH_NONE);
+        ctx.beginPath();
+        ctx.moveTo(originX, originY);
+        ctx.arc(originX, originY, spec.range, resolved.angle - halfCone, resolved.angle + halfCone);
+        ctx.closePath();
+        ctx.stroke();
+
+        ctx.globalAlpha = 0.85 * baseAlpha;
+        ctx.strokeStyle = strokeColor;
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash(AIM_DASH_OUTER);
+        ctx.beginPath();
+        ctx.moveTo(originX, originY);
+        ctx.arc(originX, originY, spec.range, resolved.angle - halfCone, resolved.angle + halfCone);
+        ctx.closePath();
+        ctx.stroke();
+      }
+    } else if (spec.shape === 'line') {
+      const dashPath = simulateVoltDashPath(
+        originX,
+        originY,
+        resolved.dirX,
+        resolved.dirY,
+        spec.range,
+        ARENA_HALF_W,
+        ARENA_HALF_H,
+        this.pillars,
+        8
+      );
+      const endX = dashPath.endX;
+      const endY = dashPath.endY;
+      const hitHalfW = spec.width;
+
+      // Hit corridor fill
+      ctx.globalAlpha = 0.22 * baseAlpha;
+      ctx.strokeStyle = fillColor;
+      ctx.lineWidth = hitHalfW * 2;
+      ctx.lineCap = 'round';
+      ctx.setLineDash(AIM_DASH_NONE);
+      ctx.beginPath();
+      ctx.moveTo(originX, originY);
+      ctx.lineTo(endX, endY);
+      ctx.stroke();
+
+      // Side boundary lines
+      const nx = -resolved.dirY * hitHalfW;
+      const ny = resolved.dirX * hitHalfW;
+      ctx.globalAlpha = 0.45 * baseAlpha;
+      ctx.strokeStyle = '#080a08';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.moveTo(originX + nx, originY + ny);
+      ctx.lineTo(endX + nx, endY + ny);
+      ctx.moveTo(originX - nx, originY - ny);
+      ctx.lineTo(endX - nx, endY - ny);
+      ctx.stroke();
+
+      ctx.globalAlpha = 0.85 * baseAlpha;
+      ctx.strokeStyle = strokeColor;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash(AIM_DASH_OUTER);
+      ctx.beginPath();
+      ctx.moveTo(originX + nx, originY + ny);
+      ctx.lineTo(endX + nx, endY + ny);
+      ctx.moveTo(originX - nx, originY - ny);
+      ctx.lineTo(endX - nx, endY - ny);
+      ctx.stroke();
+
+      // Exact clamped dash landing circle + center arrow
+      ctx.setLineDash(AIM_DASH_INNER);
+      ctx.beginPath();
+      ctx.arc(endX, endY, hitHalfW, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.setLineDash(AIM_DASH_NONE);
+      ctx.beginPath();
+      ctx.moveTo(originX, originY);
+      ctx.lineTo(endX, endY);
+      ctx.stroke();
+
+      const a = Math.atan2(endY - originY, endX - originX);
+      ctx.fillStyle = strokeColor;
+      ctx.beginPath();
+      ctx.moveTo(endX + Math.cos(a) * 8, endY + Math.sin(a) * 8);
+      ctx.lineTo(endX + Math.cos(a + 2.4) * 8, endY + Math.sin(a + 2.4) * 8);
+      ctx.lineTo(endX + Math.cos(a - 2.4) * 8, endY + Math.sin(a - 2.4) * 8);
+      ctx.closePath();
+      ctx.fill();
+    } else if (spec.shape === 'point') {
+      const tx = clampNumber(resolved.targetX, -ARENA_HALF_W + 40, ARENA_HALF_W - 40);
+      const ty = clampNumber(resolved.targetY, -ARENA_HALF_H + 64, ARENA_HALF_H - 40);
+
+      // Tether line from player to aim center
+      ctx.globalAlpha = 0.45 * baseAlpha;
+      ctx.strokeStyle = strokeColor;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash(AIM_DASH_INNER);
+      ctx.beginPath();
+      ctx.moveTo(originX, originY);
+      ctx.lineTo(tx, ty);
+      ctx.stroke();
+
+      // Aimed zone circle
+      ctx.globalAlpha = 0.22 * baseAlpha * pulse;
+      ctx.fillStyle = fillColor;
+      ctx.setLineDash(AIM_DASH_NONE);
+      ctx.beginPath();
+      ctx.arc(tx, ty, spec.aoeRadius, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.globalAlpha = 0.45 * baseAlpha;
+      ctx.strokeStyle = '#080a08';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.arc(tx, ty, spec.aoeRadius, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.globalAlpha = 0.88 * baseAlpha;
+      ctx.strokeStyle = strokeColor;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash(AIM_DASH_OUTER);
+      ctx.beginPath();
+      ctx.arc(tx, ty, spec.aoeRadius, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Volt Ult inner single-bolt radius cue
+      if (this.heroId === 'volt' && slot === 'ultimate' && spec.secondaryRadius > 0) {
+        ctx.globalAlpha = 0.65 * baseAlpha;
+        ctx.setLineDash(AIM_DASH_INNER);
+        ctx.beginPath();
+        ctx.arc(tx, ty, spec.secondaryRadius, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Crosshair at aim point
+      ctx.setLineDash(AIM_DASH_NONE);
+      ctx.globalAlpha = 0.88 * baseAlpha;
+      ctx.fillStyle = strokeColor;
+      ctx.fillRect(Math.round(tx - 6), Math.round(ty - 1), 12, 2);
+      ctx.fillRect(Math.round(tx - 1), Math.round(ty - 6), 2, 12);
+
+      // Target selection markers for Ranger Ult / Reaper C1 (zero allocation)
+      if ((spec.targetCount ?? 0) > 0 && !cancelling) {
+        const markMax = Math.min(4, spec.targetCount ?? 0);
+        for (let k = 0; k < markMax; k++) {
+          this.aimPreviewReticles[k].tier = -1;
+          this.aimPreviewReticles[k].d2 = Infinity;
+        }
+        const selR = spec.aoeRadius;
+        for (let i = 0; i < this.enemies.length; i++) {
+          const e = this.enemies[i];
+          if (e.koTimer > 0) continue;
+          const dx = e.x - tx;
+          const dy = e.y - ty;
+          const d2 = dx * dx + dy * dy;
+          const maxD = selR + (isBossKind(e.kind) ? 44 : e.radius);
+          if (d2 > maxD * maxD) continue;
+          const tier = isBossKind(e.kind)
+            ? 3
+            : e.isElite
+              ? 2
+              : e.kind === 'golem' || e.kind === 'shieldman'
+                ? 1
+                : 0;
+          // Insert into top `markMax` slots
+          for (let k = 0; k < markMax; k++) {
+            const slotR = this.aimPreviewReticles[k];
+            if (tier > slotR.tier || (tier === slotR.tier && d2 < slotR.d2)) {
+              for (let m = markMax - 1; m > k; m--) {
+                this.aimPreviewReticles[m].x = this.aimPreviewReticles[m - 1].x;
+                this.aimPreviewReticles[m].y = this.aimPreviewReticles[m - 1].y;
+                this.aimPreviewReticles[m].r = this.aimPreviewReticles[m - 1].r;
+                this.aimPreviewReticles[m].tier = this.aimPreviewReticles[m - 1].tier;
+                this.aimPreviewReticles[m].d2 = this.aimPreviewReticles[m - 1].d2;
+              }
+              slotR.x = e.x;
+              slotR.y = e.y;
+              slotR.r = spec.secondaryRadius > 0 ? spec.secondaryRadius : e.radius + 14;
+              slotR.tier = tier;
+              slotR.d2 = d2;
+              break;
+            }
+          }
+        }
+        for (let k = 0; k < markMax; k++) {
+          const mk = this.aimPreviewReticles[k];
+          if (mk.tier < 0) continue;
+          ctx.globalAlpha = 0.72 * baseAlpha;
+          ctx.strokeStyle = strokeColor;
+          ctx.lineWidth = 1.5;
+          ctx.setLineDash(AIM_DASH_INNER);
+          ctx.beginPath();
+          ctx.arc(mk.x, mk.y, mk.r, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.setLineDash(AIM_DASH_NONE);
+          ctx.fillStyle = strokeColor;
+          ctx.fillRect(Math.round(mk.x - 4), Math.round(mk.y - 4), 8, 8);
+        }
+      }
+    } else if (spec.shape === 'self') {
+      if (spec.ringRadii && spec.ringRadii.length > 0) {
+        // Pyro Ult: 3 concentric dashed rings
+        for (let i = 0; i < spec.ringRadii.length; i++) {
+          const rr = spec.ringRadii[i];
+          if (i === 0) {
+            ctx.globalAlpha = 0.16 * baseAlpha;
+            ctx.fillStyle = fillColor;
+            ctx.beginPath();
+            ctx.arc(originX, originY, rr, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.globalAlpha = (0.45 - i * 0.08) * baseAlpha;
+          ctx.strokeStyle = '#080a08';
+          ctx.lineWidth = 3.5;
+          ctx.setLineDash(AIM_DASH_NONE);
+          ctx.beginPath();
+          ctx.arc(originX, originY, rr, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.globalAlpha = (0.85 - i * 0.14) * baseAlpha;
+          ctx.strokeStyle = strokeColor;
+          ctx.lineWidth = 1.5;
+          ctx.setLineDash(AIM_DASH_OUTER);
+          ctx.beginPath();
+          ctx.arc(originX, originY, rr, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      } else if (this.heroId === 'pyro' && slot === 'skill2') {
+        // Pyro C2: Inner solid R90 aura + outer dashed R260 combo detonate
+        ctx.globalAlpha = 0.24 * baseAlpha;
+        ctx.fillStyle = fillColor;
+        ctx.setLineDash(AIM_DASH_NONE);
+        ctx.beginPath();
+        ctx.arc(originX, originY, spec.aoeRadius, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.globalAlpha = 0.85 * baseAlpha;
+        ctx.strokeStyle = strokeColor;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(originX, originY, spec.aoeRadius, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.globalAlpha = 0.65 * baseAlpha;
+        ctx.strokeStyle = strokeColor;
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash(AIM_DASH_OUTER);
+        ctx.beginPath();
+        ctx.arc(originX, originY, spec.secondaryRadius, 0, Math.PI * 2);
+        ctx.stroke();
+      } else {
+        // Paladin C2 / Paladin Ult
+        ctx.globalAlpha = 0.2 * baseAlpha * pulse;
+        ctx.fillStyle = fillColor;
+        ctx.setLineDash(AIM_DASH_NONE);
+        ctx.beginPath();
+        ctx.arc(originX, originY, spec.aoeRadius, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.globalAlpha = 0.42 * baseAlpha;
+        ctx.strokeStyle = '#080a08';
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.arc(originX, originY, spec.aoeRadius, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.globalAlpha = 0.86 * baseAlpha;
+        ctx.strokeStyle = strokeColor;
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash(AIM_DASH_OUTER);
+        ctx.beginPath();
+        ctx.arc(originX, originY, spec.aoeRadius, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    } else if (spec.shape === 'pullFront') {
+      // Reaper C2: outer pull radius around player already drawn in step 1; draw front cleave circle R150 at 110* along aim
+      const fx = clampNumber(resolved.targetX, -ARENA_HALF_W + 64, ARENA_HALF_W - 64);
+      const fy = clampNumber(resolved.targetY, -ARENA_HALF_H + 84, ARENA_HALF_H - 64);
+
+      ctx.globalAlpha = 0.24 * baseAlpha * pulse;
+      ctx.fillStyle = fillColor;
+      ctx.setLineDash(AIM_DASH_NONE);
+      ctx.beginPath();
+      ctx.arc(fx, fy, spec.aoeRadius, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.globalAlpha = 0.44 * baseAlpha;
+      ctx.strokeStyle = '#080a08';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.arc(fx, fy, spec.aoeRadius, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.globalAlpha = 0.88 * baseAlpha;
+      ctx.strokeStyle = strokeColor;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash(AIM_DASH_OUTER);
+      ctx.beginPath();
+      ctx.arc(fx, fy, spec.aoeRadius, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Directional arrow toward cleave focal point
+      ctx.setLineDash(AIM_DASH_NONE);
+      ctx.beginPath();
+      ctx.moveTo(originX, originY);
+      ctx.lineTo(fx, fy);
+      ctx.stroke();
+    } else if (spec.shape === 'lanes') {
+      // Reaper Ult: 3 parallel slash lanes using shared helper
+      const lanes = computeReaperUltLanes(
+        originX,
+        originY,
+        resolved.dirX,
+        resolved.dirY,
+        spec.forwardSpan,
+        spec.backSpan,
+        spec.laneSpacing
+      );
+      const laneBandW = 54;
+      const nx = -resolved.dirY * (laneBandW * 0.5);
+      const ny = resolved.dirX * (laneBandW * 0.5);
+
+      for (let i = 0; i < lanes.length; i++) {
+        const l = lanes[i];
+        ctx.globalAlpha = (i === 0 ? 0.22 : 0.16) * baseAlpha;
+        ctx.strokeStyle = fillColor;
+        ctx.lineWidth = laneBandW;
+        ctx.lineCap = 'round';
+        ctx.setLineDash(AIM_DASH_NONE);
+        ctx.beginPath();
+        ctx.moveTo(l.x1, l.y1);
+        ctx.lineTo(l.x2, l.y2);
+        ctx.stroke();
+
+        ctx.globalAlpha = 0.4 * baseAlpha;
+        ctx.strokeStyle = '#080a08';
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.moveTo(l.x1 + nx, l.y1 + ny);
+        ctx.lineTo(l.x2 + nx, l.y2 + ny);
+        ctx.moveTo(l.x1 - nx, l.y1 - ny);
+        ctx.lineTo(l.x2 - nx, l.y2 - ny);
+        ctx.stroke();
+
+        ctx.globalAlpha = 0.84 * baseAlpha;
+        ctx.strokeStyle = strokeColor;
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash(AIM_DASH_OUTER);
+        ctx.beginPath();
+        ctx.moveTo(l.x1 + nx, l.y1 + ny);
+        ctx.lineTo(l.x2 + nx, l.y2 + ny);
+        ctx.moveTo(l.x1 - nx, l.y1 - ny);
+        ctx.lineTo(l.x2 - nx, l.y2 - ny);
+        ctx.stroke();
+
+        // Forward arrow tip on lane center
+        ctx.setLineDash(AIM_DASH_NONE);
+        ctx.fillStyle = strokeColor;
+        const tipX = l.x2;
+        const tipY = l.y2;
+        const a = resolved.angle;
+        ctx.beginPath();
+        ctx.moveTo(tipX + Math.cos(a) * 10, tipY + Math.sin(a) * 10);
+        ctx.lineTo(tipX + Math.cos(a + 2.4) * 9, tipY + Math.sin(a + 2.4) * 9);
+        ctx.lineTo(tipX + Math.cos(a - 2.4) * 9, tipY + Math.sin(a - 2.4) * 9);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+
+    ctx.setLineDash(AIM_DASH_NONE);
+    ctx.restore();
   }
 
   private renderTelegraphs(ctx: CanvasRenderingContext2D): void {
@@ -6087,7 +6936,59 @@ export class PixelSwarmEngine {
     return Math.abs(diff) <= halfConeRad + 0.12;
   }
 
-  private pickStormfallTarget(): { x: number; y: number } {
+  private pickStormfallTarget(
+    zoneCenter: { x: number; y: number } | null = null,
+    zoneRadius = 170
+  ): { x: number; y: number } {
+    if (zoneCenter) {
+      const zRangeSq = (zoneRadius + 24) * (zoneRadius + 24);
+      const boss = this.enemies.find(
+        (e) =>
+          e.koTimer === 0 &&
+          isBossKind(e.kind) &&
+          (e.x - zoneCenter.x) ** 2 + (e.y - zoneCenter.y) ** 2 <= zRangeSq
+      );
+      if (boss && Math.random() < 0.65) {
+        return {
+          x: clampNumber(boss.x + (Math.random() - 0.5) * 28, -ARENA_HALF_W + 60, ARENA_HALF_W - 60),
+          y: clampNumber(boss.y + (Math.random() - 0.5) * 28, -ARENA_HALF_H + 80, ARENA_HALF_H - 60),
+        };
+      }
+
+      let bestAnchor: EnemyEntity | null = null;
+      let bestScore = -1;
+      for (let i = 0; i < this.enemies.length; i++) {
+        const cand = this.enemies[i];
+        if (cand.koTimer > 0) continue;
+        const d2 = (cand.x - zoneCenter.x) ** 2 + (cand.y - zoneCenter.y) ** 2;
+        if (d2 > zRangeSq) continue;
+        let neighbors = cand.isElite ? 3 : 0;
+        this.forEachEnemyNear(cand.x, cand.y, 75, () => {
+          neighbors++;
+        });
+        if (neighbors > bestScore) {
+          bestScore = neighbors;
+          bestAnchor = cand;
+        }
+      }
+
+      if (bestAnchor) {
+        const tx = bestAnchor.x + (Math.random() - 0.5) * 34;
+        const ty = bestAnchor.y + (Math.random() - 0.5) * 34;
+        return {
+          x: clampNumber(tx, -ARENA_HALF_W + 60, ARENA_HALF_W - 60),
+          y: clampNumber(ty, -ARENA_HALF_H + 80, ARENA_HALF_H - 60),
+        };
+      }
+
+      const a = Math.random() * Math.PI * 2;
+      const r = Math.sqrt(Math.random()) * Math.max(24, zoneRadius * 0.72);
+      return {
+        x: clampNumber(zoneCenter.x + Math.cos(a) * r, -ARENA_HALF_W + 60, ARENA_HALF_W - 60),
+        y: clampNumber(zoneCenter.y + Math.sin(a) * r, -ARENA_HALF_H + 80, ARENA_HALF_H - 60),
+      };
+    }
+
     const boss = this.enemies.find((e) => e.koTimer === 0 && isBossKind(e.kind));
     if (boss && Math.hypot(boss.x - this.px, boss.y - this.py) < 520 && Math.random() < 0.48) {
       return {
@@ -6129,12 +7030,129 @@ export class PixelSwarmEngine {
     };
   }
 
-  private executeHeroSkill(slot: HeroSkillSlot): void {
+  private applyMobileAimAssistForCone(
+    dirX: number,
+    dirY: number,
+    reachRadius: number
+  ): { dirX: number; dirY: number } {
+    const candidates: Array<{ x: number; y: number; isBoss: boolean; isElite: boolean }> = [];
+    this.forEachEnemyNear(this.px, this.py, reachRadius + 48, (e) => {
+      if (e.koTimer > 0) return;
+      const boss = isBossKind(e.kind);
+      if (boss || e.isElite) {
+        candidates.push({ x: e.x, y: e.y, isBoss: boss, isElite: e.isElite });
+      }
+    });
+    return applyMobileConeAimAssist(dirX, dirY, this.px, this.py, reachRadius, candidates);
+  }
+
+  private resolveEngineSkillAim(
+    slot: HeroSkillSlot,
+    aim?: (SkillAimInput & { assist?: boolean }) | null
+  ): ResolvedSkillAim {
+    const rank = Math.max(1, this.heroSkillState.slots[slot].rank);
+    const spec: SkillAimSpec = getSkillAimSpec(this.heroId, slot, rank);
+    let autoTarget: { x: number; y: number } | null = null;
+
+    if (!aim || !aim.manual) {
+      if (this.heroId === 'volt' && slot === 'skill2') {
+        const mv = this.getSkillMoveInput();
+        if (mv.active) {
+          autoTarget = {
+            x: this.px + mv.dx * spec.range,
+            y: this.py + mv.dy * spec.range,
+          };
+        } else {
+          const pri = this.findPrioritySkillTarget(spec.range + 160);
+          if (pri) autoTarget = { x: pri.x, y: pri.y };
+        }
+      } else if (this.heroId === 'ranger' && slot === 'skill2') {
+        autoTarget = this.pickClusterSkillPoint(460, spec.aoeRadius * 0.72);
+      } else if (this.heroId === 'volt' && slot === 'ultimate') {
+        autoTarget = this.pickStormfallTarget();
+      } else if (this.heroId === 'reaper' && (slot === 'skill1' || slot === 'skill2')) {
+        const searchR = slot === 'skill1' ? 600 : spec.range + 80;
+        const pri = this.findPrioritySkillTarget(searchR);
+        if (pri) autoTarget = { x: pri.x, y: pri.y };
+      } else if (this.heroId === 'ranger' && slot === 'ultimate') {
+        const pri = this.findPrioritySkillTarget(620);
+        if (pri) autoTarget = { x: pri.x, y: pri.y };
+      } else {
+        const searchR =
+          this.heroId === 'ranger' && slot === 'skill1' ? 560 : spec.range + 180;
+        const pri = this.findPrioritySkillTarget(searchR);
+        if (pri) autoTarget = { x: pri.x, y: pri.y };
+      }
+    }
+
+    let resolved = resolveSkillCastAim(
+      spec,
+      rank,
+      this.px,
+      this.py,
+      aim,
+      autoTarget,
+      this.facingX,
+      this.facingY
+    );
+
+    if (resolved.manual && !resolved.isSelf && aim?.assist && spec.shape === 'cone') {
+      const assisted = this.applyMobileAimAssistForCone(resolved.dirX, resolved.dirY, spec.range);
+      const angle = Math.atan2(assisted.dirY, assisted.dirX);
+      resolved = {
+        ...resolved,
+        dirX: assisted.dirX,
+        dirY: assisted.dirY,
+        angle,
+        targetX: this.px + assisted.dirX * spec.range,
+        targetY: this.py + assisted.dirY * spec.range,
+      };
+    }
+
+    return resolved;
+  }
+
+  private pickPrioritySkillTargetsInCircle(
+    maxCount: number,
+    centerX: number,
+    centerY: number,
+    radius: number
+  ): EnemyEntity[] {
+    const candidates: Array<{ enemy: EnemyEntity; tier: number; dist2: number }> = [];
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i];
+      if (e.koTimer > 0) continue;
+      const dx = e.x - centerX;
+      const dy = e.y - centerY;
+      const d2 = dx * dx + dy * dy;
+      const boss = isBossKind(e.kind);
+      const maxR = radius + (boss ? 44 : e.radius);
+      if (d2 > maxR * maxR) continue;
+      const tier = boss ? 3 : e.isElite ? 2 : e.kind === 'golem' || e.kind === 'shieldman' ? 1 : 0;
+      candidates.push({ enemy: e, tier, dist2: d2 });
+    }
+    candidates.sort((a, b) => {
+      if (b.tier !== a.tier) return b.tier - a.tier;
+      return a.dist2 - b.dist2;
+    });
+    return candidates.slice(0, maxCount).map((c) => c.enemy);
+  }
+
+  private executeHeroSkill(
+    slot: HeroSkillSlot,
+    aim?: (SkillAimInput & { assist?: boolean }) | null
+  ): ResolvedSkillAim {
     const runtime = this.heroSkillState.slots[slot];
     const rank = Math.max(1, runtime.rank);
     const waveMult = this.getCurrentSkillWaveMult();
     const heroDef = HEROES[this.heroId];
     this.skillCastAnimTimer = SKILL_CAST_ANIM_DURATION;
+    const resolved = this.resolveEngineSkillAim(slot, aim);
+
+    if (resolved.manual && !resolved.isSelf) {
+      this.facingX = resolved.dirX;
+      this.facingY = resolved.dirY;
+    }
 
     if (this.heroId === 'volt') {
       const cfg = HERO_SKILLS_CONFIG.volt;
@@ -6143,11 +7161,8 @@ export class PixelSwarmEngine {
         const baseDmg = cfg.skill1.baseDamage[rIdx];
         const coneRad = (cfg.skill1.coneDeg[rIdx] * Math.PI) / 180;
         const range = cfg.skill1.range[rIdx];
-        const target = this.findPrioritySkillTarget(range + 180);
-        const aimAngle = target
-          ? Math.atan2(target.y - this.py, target.x - this.px)
-          : Math.atan2(this.facingY, this.facingX);
-        if (!this.playerMoving && Math.abs(Math.cos(aimAngle)) > 0.15) {
+        const aimAngle = resolved.angle;
+        if (!resolved.manual && !this.playerMoving && Math.abs(Math.cos(aimAngle)) > 0.15) {
           this.facingX = Math.cos(aimAngle) >= 0 ? 1 : -1;
         }
         const rawDmg = computeHeroSkillDamage(baseDmg, heroDef.damageMult, this.passives, this.metaUpgrades, waveMult);
@@ -6190,53 +7205,40 @@ export class PixelSwarmEngine {
           );
         }
         retroAudio.playHeroSkillCast('volt', 'skill1');
-        return;
+        return resolved;
       }
 
       if (slot === 'skill2') {
         const rIdx = Math.min(cfg.skill2.baseDamage.length - 1, rank - 1);
         const baseDmg = cfg.skill2.baseDamage[rIdx];
         const dashDist = cfg.skill2.dashDistance[rIdx];
-        const mv = this.getSkillMoveInput();
-        let dx = mv.dx;
-        let dy = mv.dy;
-        if (!mv.active) {
-          const pri = this.findPrioritySkillTarget(dashDist + 160);
-          if (pri) {
-            const pd = Math.hypot(pri.x - this.px, pri.y - this.py) || 1;
-            dx = (pri.x - this.px) / pd;
-            dy = (pri.y - this.py) / pd;
-          }
-        }
+        const dx = resolved.dirX;
+        const dy = resolved.dirY;
         const startX = this.px;
         const startY = this.py;
         this.facingX = dx;
         this.facingY = dy;
         this.invulnTimer = Math.max(this.invulnTimer, cfg.skill2.dashDuration);
 
-        const steps = 8;
-        const samplePoints: Array<{ x: number; y: number }> = [{ x: startX, y: startY }];
-        for (let s = 1; s <= steps; s++) {
-          const stepDist = dashDist / steps;
-          let nx = Math.max(-ARENA_HALF_W + 32, Math.min(ARENA_HALF_W - 32, this.px + dx * stepDist));
-          let ny = Math.max(-ARENA_HALF_H + 56, Math.min(ARENA_HALF_H - 32, this.py + dy * stepDist));
-          for (const pillar of this.pillars) {
-            const pdx = nx - pillar.x;
-            const pdy = ny - pillar.y;
-            const minD = pillar.radius + 13;
-            const d = Math.hypot(pdx, pdy);
-            if (d > 0 && d < minD) {
-              nx = pillar.x + (pdx / d) * minD;
-              ny = pillar.y + (pdy / d) * minD;
-            }
-          }
-          this.px = nx;
-          this.py = ny;
-          samplePoints.push({ x: nx, y: ny });
+        const dashPath = simulateVoltDashPath(
+          startX,
+          startY,
+          dx,
+          dy,
+          dashDist,
+          ARENA_HALF_W,
+          ARENA_HALF_H,
+          this.pillars,
+          8
+        );
+        const samplePoints = dashPath.points;
+        this.px = dashPath.endX;
+        this.py = dashPath.endY;
+        for (let s = 1; s < samplePoints.length; s++) {
           if (s % 2 === 1) {
             this.thunderStepAfterimages.push({
-              x: nx,
-              y: ny,
+              x: samplePoints[s].x,
+              y: samplePoints[s].y,
               dir: dx >= 0 ? 1 : -1,
               life: 0.34,
               maxLife: 0.34,
@@ -6310,25 +7312,34 @@ export class PixelSwarmEngine {
         }
         retroAudio.playHeroSkillCast('volt', 'skill2');
         this.trauma = Math.min(1, this.trauma + 0.16);
-        return;
+        return resolved;
       }
 
       // Volt Ultimate: Stormfall
       const rIdx = Math.min(cfg.ultimate.baseDamage.length - 1, rank - 1);
       const baseDmg = cfg.ultimate.baseDamage[rIdx];
       const count = cfg.ultimate.strikeCount[rIdx];
+      const zoneRadius = cfg.ultimate.aim.zoneRadius ?? 170;
+      const zoneCenter = resolved.manual
+        ? {
+            x: clampNumber(resolved.targetX, -ARENA_HALF_W + 60, ARENA_HALF_W - 60),
+            y: clampNumber(resolved.targetY, -ARENA_HALF_H + 80, ARENA_HALF_H - 60),
+          }
+        : null;
       this.stormfallQueue = {
         remaining: count,
         timer: 0,
         interval: (cfg.ultimate.duration - 0.3) / Math.max(1, count - 1),
         radius: cfg.ultimate.radius,
         baseDmg,
+        zoneCenter,
+        zoneRadius,
         castTracker: new Map<number, number>(),
         strikes: [],
       };
       retroAudio.playHeroSkillCast('volt', 'ultimate');
       this.trauma = Math.min(1, this.trauma + 0.25);
-      return;
+      return resolved;
     }
 
     if (this.heroId === 'paladin') {
@@ -6338,10 +7349,7 @@ export class PixelSwarmEngine {
         const baseDmg = cfg.skill1.baseDamage[rIdx];
         const coneRad = (cfg.skill1.coneDeg * Math.PI) / 180;
         const range = cfg.skill1.range[rIdx];
-        const target = this.findPrioritySkillTarget(range + 160);
-        const aimAngle = target
-          ? Math.atan2(target.y - this.py, target.x - this.px)
-          : Math.atan2(this.facingY, this.facingX);
+        const aimAngle = resolved.angle;
         const rawDmg = computeHeroSkillDamage(baseDmg, heroDef.damageMult, this.passives, this.metaUpgrades, waveMult);
         const castTracker = new Map<number, number>();
         this.skillSlashArcs.push({
@@ -6374,7 +7382,7 @@ export class PixelSwarmEngine {
           }
         });
         retroAudio.playHeroSkillCast('paladin', 'skill1');
-        return;
+        return resolved;
       }
 
       if (slot === 'skill2') {
@@ -6405,7 +7413,7 @@ export class PixelSwarmEngine {
           this.consecratedZones.shift();
         }
         retroAudio.playHeroSkillCast('paladin', 'skill2');
-        return;
+        return resolved;
       }
 
       // Paladin Ultimate: Last Bastion
@@ -6431,7 +7439,7 @@ export class PixelSwarmEngine {
       });
       retroAudio.playHeroSkillCast('paladin', 'ultimate');
       this.trauma = Math.min(1, this.trauma + 0.25);
-      return;
+      return resolved;
     }
 
     if (this.heroId === 'ranger') {
@@ -6441,11 +7449,8 @@ export class PixelSwarmEngine {
         const arrowCount = cfg.skill1.arrowCount[rIdx];
         const pierce = cfg.skill1.pierce[rIdx];
         const baseDmg = cfg.skill1.baseDamage[rIdx];
-        const target = this.findPrioritySkillTarget(560);
-        const aimAngle = target
-          ? Math.atan2(target.y - this.py, target.x - this.px)
-          : Math.atan2(this.facingY, this.facingX);
-        if (!this.playerMoving && Math.abs(Math.cos(aimAngle)) > 0.15) {
+        const aimAngle = resolved.angle;
+        if (!resolved.manual && !this.playerMoving && Math.abs(Math.cos(aimAngle)) > 0.15) {
           this.facingX = Math.cos(aimAngle) >= 0 ? 1 : -1;
         }
         const rawDmg = computeHeroSkillDamage(
@@ -6456,10 +7461,9 @@ export class PixelSwarmEngine {
           waveMult
         );
         const castTracker = new Map<number, number>();
-        const spreadStep = arrowCount >= 7 ? 0.13 : arrowCount >= 5 ? 0.15 : 0.18;
-        const halfSpread = ((arrowCount - 1) * spreadStep) * 0.5;
-        for (let i = 0; i < arrowCount; i++) {
-          const a = aimAngle - halfSpread + i * spreadStep;
+        const angles = computeRangerVolleyAngles(aimAngle, arrowCount);
+        for (let i = 0; i < angles.length; i++) {
+          const a = angles[i];
           this.skillArrows.push({
             x: this.px + Math.cos(a) * 16,
             y: this.py + Math.sin(a) * 16,
@@ -6478,16 +7482,17 @@ export class PixelSwarmEngine {
           this.skillArrows.splice(0, this.skillArrows.length - 64);
         }
         retroAudio.playHeroSkillCast('ranger', 'skill1');
-        return;
+        return resolved;
       }
 
       if (slot === 'skill2') {
         const rIdx = Math.min(cfg.skill2.baseDamagePerTick.length - 1, rank - 1);
         const radius = cfg.skill2.radius[rIdx];
-        const anchor = this.pickClusterSkillPoint(460, radius * 0.72);
+        const anchorX = clampNumber(resolved.targetX, -ARENA_HALF_W + 64, ARENA_HALF_W - 64);
+        const anchorY = clampNumber(resolved.targetY, -ARENA_HALF_H + 84, ARENA_HALF_H - 64);
         this.rootTraps.push({
-          x: anchor.x,
-          y: anchor.y,
+          x: anchorX,
+          y: anchorY,
           radius,
           life: cfg.skill2.duration,
           maxLife: cfg.skill2.duration,
@@ -6500,19 +7505,27 @@ export class PixelSwarmEngine {
           this.rootTraps.shift();
         }
         retroAudio.playHeroSkillCast('ranger', 'skill2');
-        return;
+        return resolved;
       }
 
       // Ranger Ultimate: Wild Hunt
       const rIdx = Math.min(cfg.ultimate.baseDamagePerWave.length - 1, rank - 1);
       const count = cfg.ultimate.targetCount[rIdx];
       const baseDmg = cfg.ultimate.baseDamagePerWave[rIdx];
-      const picked = this.pickPrioritySkillTargets(count, 620);
+      const selR = cfg.ultimate.aim.selectionRadius ?? 260;
+      let picked = resolved.manual
+        ? this.pickPrioritySkillTargetsInCircle(count, resolved.targetX, resolved.targetY, selR)
+        : this.pickPrioritySkillTargets(count, 620);
+      if (resolved.manual && picked.length === 0) {
+        picked = this.pickPrioritySkillTargets(count, 620);
+      }
       const targets: Array<{ enemyId: number; lastX: number; lastY: number }> = picked.map((e) => ({
         enemyId: e.id,
         lastX: e.x,
         lastY: e.y,
       }));
+      const fallbackCenterX = resolved.manual ? resolved.targetX : this.px;
+      const fallbackCenterY = resolved.manual ? resolved.targetY : this.py;
       while (targets.length < count) {
         if (picked.length > 0) {
           const ref = picked[targets.length % picked.length];
@@ -6526,8 +7539,8 @@ export class PixelSwarmEngine {
           const a = (targets.length * Math.PI * 2) / count;
           targets.push({
             enemyId: -1,
-            lastX: this.px + Math.cos(a) * 140,
-            lastY: this.py + Math.sin(a) * 140,
+            lastX: fallbackCenterX + Math.cos(a) * 110,
+            lastY: fallbackCenterY + Math.sin(a) * 110,
           });
         }
       }
@@ -6543,7 +7556,7 @@ export class PixelSwarmEngine {
       };
       retroAudio.playHeroSkillCast('ranger', 'ultimate');
       this.trauma = Math.min(1, this.trauma + 0.22);
-      return;
+      return resolved;
     }
 
     if (this.heroId === 'pyro') {
@@ -6553,11 +7566,8 @@ export class PixelSwarmEngine {
         const baseDmg = cfg.skill1.baseDamage[rIdx];
         const coneRad = (cfg.skill1.coneDeg[rIdx] * Math.PI) / 180;
         const range = cfg.skill1.range[rIdx];
-        const target = this.findPrioritySkillTarget(range + 150);
-        const aimAngle = target
-          ? Math.atan2(target.y - this.py, target.x - this.px)
-          : Math.atan2(this.facingY, this.facingX);
-        if (!this.playerMoving && Math.abs(Math.cos(aimAngle)) > 0.15) {
+        const aimAngle = resolved.angle;
+        if (!resolved.manual && !this.playerMoving && Math.abs(Math.cos(aimAngle)) > 0.15) {
           this.facingX = Math.cos(aimAngle) >= 0 ? 1 : -1;
         }
         const rawDmg = computeHeroSkillDamage(
@@ -6605,7 +7615,7 @@ export class PixelSwarmEngine {
           );
         }
         retroAudio.playHeroSkillCast('pyro', 'skill1');
-        return;
+        return resolved;
       }
 
       if (slot === 'skill2') {
@@ -6678,7 +7688,7 @@ export class PixelSwarmEngine {
           retroAudio.playComboBurst();
         }
         retroAudio.playHeroSkillCast('pyro', 'skill2');
-        return;
+        return resolved;
       }
 
       // Pyro Ultimate: Inferno Eruption
@@ -6704,111 +7714,119 @@ export class PixelSwarmEngine {
       };
       retroAudio.playHeroSkillCast('pyro', 'ultimate');
       this.trauma = Math.min(1, this.trauma + 0.25);
-      return;
+      return resolved;
     }
 
-    if (this.heroId === 'reaper') {
-      const cfg = HERO_SKILLS_CONFIG.reaper;
-      if (slot === 'skill1') {
-        const rIdx = Math.min(cfg.skill1.targetCount.length - 1, rank - 1);
-        const count = cfg.skill1.targetCount[rIdx];
-        const targets = this.pickPrioritySkillTargets(count, 600);
-        const sharedHealBudget = { remaining: clampSkillHealAmount(this.maxHp, this.maxHp) };
-        const sharedCastTracker = new Map<number, number>();
-        for (const t of targets) {
-          t.bloodMarkTimer = cfg.skill1.markDuration;
-          t.bloodMarkRank = rank;
-          t.bloodMarkTickTimer = cfg.skill1.tickInterval;
-          t.bloodMarkHealBudget = sharedHealBudget;
-          t.bloodMarkCastTracker = sharedCastTracker;
-          this.novaRings.push({
-            x: t.x,
-            y: t.y,
-            radius: 10,
-            maxRadius: 42,
-            life: 0.22,
-            maxLife: 0.22,
-            color: '#ef4444',
-            dualRing: false,
-          });
-          for (let p = 0; p < 6; p++) {
-            const pa = (p / 6) * Math.PI * 2;
-            this.spawnParticle(t.x, t.y, Math.cos(pa) * 110, Math.sin(pa) * 110, 4, 0.25, '#f43f5e');
+    // Reaper
+    const cfg = HERO_SKILLS_CONFIG.reaper;
+    if (slot === 'skill1') {
+      const rIdx = Math.min(cfg.skill1.targetCount.length - 1, rank - 1);
+      const count = cfg.skill1.targetCount[rIdx];
+      const selR = cfg.skill1.aim.selectionRadius ?? 200;
+      let targets = resolved.manual
+        ? this.pickPrioritySkillTargetsInCircle(count, resolved.targetX, resolved.targetY, selR)
+        : this.pickPrioritySkillTargets(count, 600);
+      if (resolved.manual && targets.length === 0) {
+        targets = this.pickPrioritySkillTargets(count, 600);
+      }
+      const sharedHealBudget = { remaining: clampSkillHealAmount(this.maxHp, this.maxHp) };
+      const sharedCastTracker = new Map<number, number>();
+      for (const t of targets) {
+        t.bloodMarkTimer = cfg.skill1.markDuration;
+        t.bloodMarkRank = rank;
+        t.bloodMarkTickTimer = cfg.skill1.tickInterval;
+        t.bloodMarkHealBudget = sharedHealBudget;
+        t.bloodMarkCastTracker = sharedCastTracker;
+        this.novaRings.push({
+          x: t.x,
+          y: t.y,
+          radius: 10,
+          maxRadius: 42,
+          life: 0.22,
+          maxLife: 0.22,
+          color: '#ef4444',
+          dualRing: false,
+        });
+        for (let p = 0; p < 6; p++) {
+          const pa = (p / 6) * Math.PI * 2;
+          this.spawnParticle(t.x, t.y, Math.cos(pa) * 110, Math.sin(pa) * 110, 4, 0.25, '#f43f5e');
+        }
+      }
+      retroAudio.playHeroSkillCast('reaper', 'skill1');
+      return resolved;
+    }
+
+    if (slot === 'skill2') {
+      const rIdx = Math.min(cfg.skill2.pullRadius.length - 1, rank - 1);
+      const pullRadius = cfg.skill2.pullRadius[rIdx];
+      const aimAngle = resolved.angle;
+      if (!resolved.manual && !this.playerMoving && Math.abs(Math.cos(aimAngle)) > 0.15) {
+        this.facingX = Math.cos(aimAngle) >= 0 ? 1 : -1;
+      }
+      const focalX = clampNumber(resolved.targetX, -ARENA_HALF_W + 64, ARENA_HALF_W - 64);
+      const focalY = clampNumber(resolved.targetY, -ARENA_HALF_H + 84, ARENA_HALF_H - 64);
+
+      let pullCount = 0;
+      this.forEachEnemyNear(this.px, this.py, pullRadius + 32, (enemy) => {
+        if (isBossKind(enemy.kind) || enemy.koTimer > 0) return;
+        if (this.enemyHitsCircle(enemy, this.px, this.py, pullRadius)) {
+          const jitterA = (enemy.id % 12) * ((Math.PI * 2) / 12);
+          const jitterR = 16 + (enemy.id % 3) * 10;
+          enemy.pullTargetX = Math.max(
+            -ARENA_HALF_W + enemy.radius,
+            Math.min(ARENA_HALF_W - enemy.radius, focalX + Math.cos(jitterA) * jitterR)
+          );
+          enemy.pullTargetY = Math.max(
+            -ARENA_HALF_H + enemy.radius + 30,
+            Math.min(ARENA_HALF_H - enemy.radius, focalY + Math.sin(jitterA) * jitterR)
+          );
+          enemy.pullTimer = cfg.skill2.pullDuration;
+          if (pullCount < 10) {
+            this.spawnParticle(enemy.x, enemy.y, (focalX - enemy.x) * 4, (focalY - enemy.y) * 4, 3, 0.2, '#c084fc');
+            pullCount++;
           }
         }
-        retroAudio.playHeroSkillCast('reaper', 'skill1');
-        return;
-      }
+      });
 
-      if (slot === 'skill2') {
-        const rIdx = Math.min(cfg.skill2.pullRadius.length - 1, rank - 1);
-        const pullRadius = cfg.skill2.pullRadius[rIdx];
-        const pri = this.findPrioritySkillTarget(pullRadius + 80);
-        const aimAngle = pri
-          ? Math.atan2(pri.y - this.py, pri.x - this.px)
-          : Math.atan2(this.facingY, this.facingX);
-        if (!this.playerMoving && Math.abs(Math.cos(aimAngle)) > 0.15) {
-          this.facingX = Math.cos(aimAngle) >= 0 ? 1 : -1;
-        }
-        const focalX = Math.max(
-          -ARENA_HALF_W + 64,
-          Math.min(ARENA_HALF_W - 64, this.px + Math.cos(aimAngle) * 54)
-        );
-        const focalY = Math.max(
-          -ARENA_HALF_H + 84,
-          Math.min(ARENA_HALF_H - 64, this.py + Math.sin(aimAngle) * 54)
-        );
-
-        let pullCount = 0;
-        this.forEachEnemyNear(this.px, this.py, pullRadius + 32, (enemy) => {
-          if (isBossKind(enemy.kind) || enemy.koTimer > 0) return;
-          if (this.enemyHitsCircle(enemy, this.px, this.py, pullRadius)) {
-            const jitterA = (enemy.id % 12) * ((Math.PI * 2) / 12);
-            const jitterR = 16 + (enemy.id % 3) * 10;
-            enemy.pullTargetX = Math.max(
-              -ARENA_HALF_W + enemy.radius,
-              Math.min(ARENA_HALF_W - enemy.radius, focalX + Math.cos(jitterA) * jitterR)
-            );
-            enemy.pullTargetY = Math.max(
-              -ARENA_HALF_H + enemy.radius + 30,
-              Math.min(ARENA_HALF_H - enemy.radius, focalY + Math.sin(jitterA) * jitterR)
-            );
-            enemy.pullTimer = cfg.skill2.pullDuration;
-            if (pullCount < 10) {
-              this.spawnParticle(enemy.x, enemy.y, (focalX - enemy.x) * 4, (focalY - enemy.y) * 4, 3, 0.2, '#c084fc');
-              pullCount++;
-            }
-          }
-        });
-
-        this.soulRendPending.push({
-          delay: cfg.skill2.pullDuration,
-          x: focalX,
-          y: focalY,
-          aimAngle,
-          radius: cfg.skill2.slashRadius,
-          baseDmg: cfg.skill2.baseDamage[rIdx],
-          castTracker: new Map<number, number>(),
-        });
-        retroAudio.playHeroSkillCast('reaper', 'skill2');
-        return;
-      }
-
-      // Reaper Ultimate: Requiem of Souls
-      const rIdx = Math.min(cfg.ultimate.baseDamagePerSweep.length - 1, rank - 1);
-      this.reaperUltQueue = {
-        sweepsRemaining: cfg.ultimate.sweepCount,
-        timer: 0,
-        interval: cfg.ultimate.duration / cfg.ultimate.sweepCount,
-        baseDmg: cfg.ultimate.baseDamagePerSweep[rIdx],
-        sweepIndex: 0,
-        healedSoFar: 0,
+      this.soulRendPending.push({
+        delay: cfg.skill2.pullDuration,
+        x: focalX,
+        y: focalY,
+        aimAngle,
+        radius: cfg.skill2.slashRadius,
+        baseDmg: cfg.skill2.baseDamage[rIdx],
         castTracker: new Map<number, number>(),
-        activeSweeps: [],
-      };
-      retroAudio.playHeroSkillCast('reaper', 'ultimate');
-      this.trauma = Math.min(1, this.trauma + 0.26);
+      });
+      retroAudio.playHeroSkillCast('reaper', 'skill2');
+      return resolved;
     }
+
+    // Reaper Ultimate: Requiem of Souls
+    const rIdx = Math.min(cfg.ultimate.baseDamagePerSweep.length - 1, rank - 1);
+    const ultSpec = getSkillAimSpec('reaper', 'ultimate', rank);
+    const lanes = computeReaperUltLanes(
+      this.px,
+      this.py,
+      resolved.dirX,
+      resolved.dirY,
+      ultSpec.forwardSpan,
+      ultSpec.backSpan,
+      ultSpec.laneSpacing
+    );
+    this.reaperUltQueue = {
+      sweepsRemaining: cfg.ultimate.sweepCount,
+      timer: 0,
+      interval: cfg.ultimate.duration / cfg.ultimate.sweepCount,
+      baseDmg: cfg.ultimate.baseDamagePerSweep[rIdx],
+      sweepIndex: 0,
+      healedSoFar: 0,
+      lanes,
+      castTracker: new Map<number, number>(),
+      activeSweeps: [],
+    };
+    retroAudio.playHeroSkillCast('reaper', 'ultimate');
+    this.trauma = Math.min(1, this.trauma + 0.26);
+    return resolved;
   }
 
   private pickClusterSkillPoint(maxRange: number, sampleRadius: number): { x: number; y: number } {
@@ -6947,7 +7965,7 @@ export class PixelSwarmEngine {
         if (q.timer <= 0) {
           q.timer = q.interval;
           q.remaining -= 1;
-          const pt = this.pickStormfallTarget();
+          const pt = this.pickStormfallTarget(q.zoneCenter, q.zoneRadius);
           q.strikes.push({
             x: pt.x,
             y: pt.y,
@@ -7538,12 +8556,11 @@ export class PixelSwarmEngine {
           rq.timer = rq.interval;
           rq.sweepsRemaining -= 1;
           const idx = rq.sweepIndex++;
-          const spanX = Math.max(420, this.viewW * 0.56);
-          const spanY = Math.max(260, this.viewH * 0.56);
-          const x1 = idx % 2 === 0 ? this.camX - spanX : this.camX + spanX;
-          const y1 = idx === 1 ? this.camY + spanY : this.camY - spanY;
-          const x2 = idx % 2 === 0 ? this.camX + spanX : this.camX - spanX;
-          const y2 = idx === 1 ? this.camY - spanY : this.camY + spanY;
+          const seg = rq.lanes[idx % rq.lanes.length];
+          const x1 = seg.x1;
+          const y1 = seg.y1;
+          const x2 = seg.x2;
+          const y2 = seg.y2;
           rq.activeSweeps.push({
             x1,
             y1,

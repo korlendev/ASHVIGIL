@@ -5,6 +5,10 @@ import {
   getArenaBackdropUrl,
   getHeroSanctuaryBackdropUrl,
 } from '../game/deployBackdrops';
+import {
+  HERO_SKILL_IDS,
+  HERO_SKILL_SLOTS,
+} from '../game/heroSkills';
 import { TRANSLATIONS } from '../game/i18n';
 import {
   ALL_META_UPGRADE_IDS,
@@ -24,12 +28,14 @@ import type {
   DifficultyId,
   GameMode,
   HeroId,
+  HeroSkillSlot,
   Language,
   MapId,
   MetaUpgrades,
 } from '../game/types';
 import { computeSafeEdgeCss, useViewportProfile } from '../game/viewport';
 import { AnimatedLogoBanner } from './AnimatedLogoBanner';
+import { SkillPixelIcon } from './HeroSkillBar';
 import { PixelSprite } from './PixelSprite';
 
 export type TitleMenuStep = 'home' | 'deploy';
@@ -121,6 +127,7 @@ export function TitleScreen({
   const [displaySlideIdx, setDisplaySlideIdx] = useState(0);
   const [incomingSlideIdx, setIncomingSlideIdx] = useState<number | null>(null);
   const [walkFrame, setWalkFrame] = useState(0);
+  const [previewSkill, setPreviewSkill] = useState<HeroSkillSlot | 'combo'>('skill1');
   const heroSwipeStartX = useRef<number | null>(null);
   const mapSwipeStartX = useRef<number | null>(null);
 
@@ -776,54 +783,151 @@ export function TitleScreen({
 
               {/* Hero Bottom Info Box */}
               <div
-                className={`relative z-10 bg-[#0d0f16]/95 border-2 border-[#353a4c] box-border flex items-center justify-between gap-2 shrink-0 ${
+                className={`relative z-10 bg-[#0d0f16]/95 border-2 border-[#353a4c] box-border flex flex-col justify-center shrink-0 ${
                   isTight
-                    ? 'mx-1.5 mb-1.5 px-2.5 py-1 min-h-[42px]'
-                    : 'mx-4 mb-4 px-[18px] py-[14px] h-[84px]'
+                    ? 'mx-1.5 mb-1.5 px-2.5 py-1 gap-1'
+                    : 'mx-4 mb-4 px-[18px] py-2.5 gap-1.5 min-h-[104px]'
                 }`}
               >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={`font-bold text-white truncate ${
-                        isTight ? 'text-[11px]' : 'text-[20px]'
+                <div className="flex items-center justify-between gap-2 min-w-0">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`font-bold text-white truncate ${
+                          isTight ? 'text-[11px]' : 'text-[20px]'
+                        }`}
+                      >
+                        {focusedHeroText.name}
+                      </span>
+                      {!isTight && (
+                        <span
+                          className="uppercase font-bold px-1 border border-[#353a4c] bg-[#171a24] shrink-0 text-[10px]"
+                          style={{ color: ROLE_COLORS[selectedHero] }}
+                        >
+                          {focusedHeroText.role}
+                        </span>
+                      )}
+                    </div>
+                    <div
+                      className={`text-[#ffd35a] font-semibold truncate ${
+                        isTight ? 'text-[11px]' : 'text-[14px]'
                       }`}
                     >
-                      {focusedHeroText.name}
-                    </span>
-                    {!isTight && (
-                      <span
-                        className="uppercase font-bold px-1 border border-[#353a4c] bg-[#171a24] shrink-0 text-[10px]"
-                        style={{ color: ROLE_COLORS[selectedHero] }}
-                      >
-                        {focusedHeroText.role}
-                      </span>
-                    )}
+                      {focusedHeroText.weaponLine}
+                    </div>
                   </div>
+
                   <div
-                    className={`text-[#ffd35a] font-semibold truncate ${
-                      isTight ? 'text-[11px]' : 'text-[14px]'
+                    className={`flex items-center shrink-0 ${
+                      isTight ? 'gap-1.5 text-[11px]' : 'gap-5 text-[15px]'
                     }`}
                   >
-                    {focusedHeroText.weaponLine}
+                    <span className="text-[#9aa1b5] whitespace-nowrap">
+                      {t.hpLabel} <b className="text-white">{focusedHeroHp}</b>
+                    </span>
+                    <span className="text-[#9aa1b5] whitespace-nowrap">
+                      {isTight ? (language === 'vi' ? 'ST' : 'DMG') : t.dmgLabel}{' '}
+                      <b className="text-white">{focusedHeroDmg}</b>
+                    </span>
+                    <span className="text-[#9aa1b5] whitespace-nowrap">
+                      {t.critLabel} <b className="text-[#ffd35a]">{focusedHeroCrit}%</b>
+                    </span>
                   </div>
                 </div>
 
+                {/* Active Skills & Combo Preview Row */}
                 <div
-                  className={`flex items-center shrink-0 ${
-                    isTight ? 'gap-1.5 text-[11px]' : 'gap-5 text-[15px]'
-                  }`}
+                  data-testid="deploy-hero-skills"
+                  className="flex items-center gap-2 border-t border-[#262b3b] pt-1 min-w-0"
                 >
-                  <span className="text-[#9aa1b5] whitespace-nowrap">
-                    {t.hpLabel} <b className="text-white">{focusedHeroHp}</b>
-                  </span>
-                  <span className="text-[#9aa1b5] whitespace-nowrap">
-                    {isTight ? (language === 'vi' ? 'ST' : 'DMG') : t.dmgLabel}{' '}
-                    <b className="text-white">{focusedHeroDmg}</b>
-                  </span>
-                  <span className="text-[#9aa1b5] whitespace-nowrap">
-                    {t.critLabel} <b className="text-[#ffd35a]">{focusedHeroCrit}%</b>
-                  </span>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {HERO_SKILL_SLOTS.map((slot) => {
+                      const skillId = HERO_SKILL_IDS[selectedHero][slot];
+                      const active = previewSkill === slot;
+                      const skillMeta = t.heroSkills[skillId];
+                      const keyLabel = t.skillsUi.keys[slot];
+                      return (
+                        <button
+                          key={slot}
+                          type="button"
+                          data-testid={`deploy-skill-${slot}`}
+                          aria-pressed={active}
+                          aria-label={`[${keyLabel}] ${skillMeta.name}: ${skillMeta.desc}`}
+                          title={`[${keyLabel}] ${skillMeta.name} — ${skillMeta.desc}`}
+                          onMouseEnter={() => setPreviewSkill(slot)}
+                          onFocus={() => setPreviewSkill(slot)}
+                          onClick={() => {
+                            retroAudio.playUiClick();
+                            setPreviewSkill(slot);
+                          }}
+                          className={`relative w-[28px] h-[28px] p-[3px] border cursor-pointer flex items-center justify-center shrink-0 transition-colors ${
+                            active
+                              ? 'bg-[#221d12] border-[#f2cf7e]'
+                              : 'bg-[#141713] border-[#595241] hover:border-[#d99b38]'
+                          }`}
+                        >
+                          <SkillPixelIcon skillId={skillId} />
+                          <span className="absolute -top-[1px] -left-[1px] px-[2px] bg-[#080a08]/95 font-mono-num text-[8px] font-bold text-[#f2cf7e] leading-none pointer-events-none">
+                            {keyLabel}
+                          </span>
+                        </button>
+                      );
+                    })}
+                    <button
+                      type="button"
+                      data-testid="deploy-skill-combo"
+                      aria-pressed={previewSkill === 'combo'}
+                      aria-label={`${t.skillsUi.comboLabel}: ${t.heroCombos[selectedHero]}`}
+                      title={`${t.skillsUi.comboLabel} — ${t.heroCombos[selectedHero]}`}
+                      onMouseEnter={() => setPreviewSkill('combo')}
+                      onFocus={() => setPreviewSkill('combo')}
+                      onClick={() => {
+                        retroAudio.playUiClick();
+                        setPreviewSkill('combo');
+                      }}
+                      className={`h-[28px] px-1.5 border font-pixel text-[9px] font-bold cursor-pointer flex items-center justify-center shrink-0 transition-colors ${
+                        previewSkill === 'combo'
+                          ? 'bg-[#2b210e] border-[#f2cf7e] text-[#ffd35a]'
+                          : 'bg-[#141713] border-[#595241] text-[#d99b38] hover:border-[#d99b38]'
+                      }`}
+                    >
+                      ★
+                    </button>
+                  </div>
+
+                  {(() => {
+                    const isCombo = previewSkill === 'combo';
+                    const activeTitle = isCombo
+                      ? t.skillsUi.comboLabel
+                      : `[${t.skillsUi.keys[previewSkill]}] ${
+                          t.heroSkills[HERO_SKILL_IDS[selectedHero][previewSkill]].name
+                        }`;
+                    const activeDesc = isCombo
+                      ? t.heroCombos[selectedHero]
+                      : t.heroSkills[HERO_SKILL_IDS[selectedHero][previewSkill]].desc;
+                    return (
+                      <div
+                        data-testid="deploy-skill-summary"
+                        title={`${activeTitle}: ${activeDesc}`}
+                        className="min-w-0 flex-1 flex flex-col justify-center text-left leading-tight"
+                      >
+                        <div
+                          className={`font-bold text-[#f2cf7e] truncate ${
+                            isTight ? 'text-[10.5px]' : 'text-[12.5px]'
+                          }`}
+                        >
+                          {activeTitle}
+                        </div>
+                        <div
+                          className={`text-[#cbd5e1] truncate ${
+                            isTight ? 'text-[10px]' : 'text-[11.5px]'
+                          }`}
+                        >
+                          {activeDesc}
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
             </section>

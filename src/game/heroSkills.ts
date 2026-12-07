@@ -7,7 +7,21 @@ import type {
   HeroSkillSnapshotItem,
   MetaUpgrades,
   PassiveLevels,
+  SkillAimShape,
 } from './types';
+
+export interface SkillAimMetadata {
+  shape: SkillAimShape;
+  minRange?: number;
+  maxRange?: number;
+  zoneRadius?: number;
+  selectionRadius?: number;
+  arrowTravelRange?: number;
+  frontOffset?: number;
+  forwardSpan?: number;
+  backSpan?: number;
+  laneSpacing?: number;
+}
 
 export const HERO_SKILL_SLOTS: readonly HeroSkillSlot[] = ['skill1', 'skill2', 'ultimate'];
 
@@ -91,6 +105,7 @@ export interface VoltSkillSpec {
     coneDeg: readonly [number, number, number];
     range: readonly [number, number, number];
     markDuration: number;
+    aim: SkillAimMetadata;
   };
   skill2: {
     baseDamage: readonly [number, number];
@@ -100,6 +115,7 @@ export interface VoltSkillSpec {
     comboRadius: number;
     comboBonusMult: number;
     comboSkill1Refund: number;
+    aim: SkillAimMetadata;
   };
   ultimate: {
     baseDamage: readonly [number, number];
@@ -107,6 +123,7 @@ export interface VoltSkillSpec {
     duration: number;
     radius: number;
     telegraphSeconds: number;
+    aim: SkillAimMetadata;
   };
 }
 
@@ -117,6 +134,7 @@ export interface PaladinSkillSpec {
     range: readonly [number, number, number];
     knockback: number;
     markDuration: number;
+    aim: SkillAimMetadata;
   };
   skill2: {
     baseDamagePerTick: readonly [number, number];
@@ -128,6 +146,7 @@ export interface PaladinSkillSpec {
     comboDamageBonus: number;
     comboSlowNormal: number;
     comboSlowBoss: number;
+    aim: SkillAimMetadata;
   };
   ultimate: {
     baseDamagePerWave: readonly [number, number];
@@ -139,6 +158,7 @@ export interface PaladinSkillSpec {
     knockback: number;
     bossSlowRatio: number;
     bossSlowDuration: number;
+    aim: SkillAimMetadata;
   };
 }
 
@@ -152,6 +172,7 @@ export interface RangerSkillSpec {
     comboSpikeCount: number;
     comboSpikeRadius: number;
     comboSpikeRatio: number;
+    aim: SkillAimMetadata;
   };
   skill2: {
     baseDamagePerTick: readonly [number, number];
@@ -162,6 +183,7 @@ export interface RangerSkillSpec {
     slowBoss: number;
     markDuration: number;
     markGraceAfterLeave: number;
+    aim: SkillAimMetadata;
   };
   ultimate: {
     baseDamagePerWave: readonly [number, number];
@@ -171,6 +193,7 @@ export interface RangerSkillSpec {
     radius: number;
     rootedBonusMult: number;
     telegraphSeconds: number;
+    aim: SkillAimMetadata;
   };
 }
 
@@ -180,6 +203,7 @@ export interface PyroSkillSpec {
     coneDeg: readonly [number, number, number];
     range: readonly [number, number, number];
     burnDuration: number;
+    aim: SkillAimMetadata;
   };
   skill2: {
     shieldRatio: readonly [number, number];
@@ -190,6 +214,7 @@ export interface PyroSkillSpec {
     comboRadius: number;
     comboDetonateDamage: readonly [number, number];
     comboBurnRefresh: number;
+    aim: SkillAimMetadata;
   };
   ultimate: {
     baseDamagePerWave: readonly [number, number];
@@ -199,6 +224,7 @@ export interface PyroSkillSpec {
     burnDuration: number;
     damageReduction: number;
     damageReductionDuration: number;
+    aim: SkillAimMetadata;
   };
 }
 
@@ -210,6 +236,7 @@ export interface ReaperSkillSpec {
     markDuration: number;
     damageAmplify: readonly [number, number, number];
     killHealRatio: number;
+    aim: SkillAimMetadata;
   };
   skill2: {
     pullRadius: readonly [number, number];
@@ -222,6 +249,7 @@ export interface ReaperSkillSpec {
     comboDamageMult: number;
     comboSpreadCount: number;
     comboSpreadRadius: number;
+    aim: SkillAimMetadata;
   };
   ultimate: {
     sweepCount: number;
@@ -230,6 +258,7 @@ export interface ReaperSkillSpec {
     sweepHalfWidth: number;
     eliteBossHealRatio: number;
     comboDamageMult: number;
+    aim: SkillAimMetadata;
   };
 }
 
@@ -246,6 +275,7 @@ export const HERO_SKILLS_CONFIG: {
       coneDeg: [100, 120, 140],
       range: [155, 170, 185],
       markDuration: 4.5,
+      aim: { shape: 'cone' },
     },
     skill2: {
       baseDamage: [90, 130],
@@ -255,6 +285,7 @@ export const HERO_SKILLS_CONFIG: {
       comboRadius: 120,
       comboBonusMult: 0.6,
       comboSkill1Refund: 3,
+      aim: { shape: 'line' },
     },
     ultimate: {
       baseDamage: [120, 160],
@@ -262,6 +293,7 @@ export const HERO_SKILLS_CONFIG: {
       duration: 2.5,
       radius: 85,
       telegraphSeconds: 0.15,
+      aim: { shape: 'point', minRange: 70, maxRange: 380, zoneRadius: 170 },
     },
   },
   paladin: {
@@ -271,6 +303,7 @@ export const HERO_SKILLS_CONFIG: {
       range: [135, 150, 165],
       knockback: 260,
       markDuration: 4.5,
+      aim: { shape: 'cone' },
     },
     skill2: {
       baseDamagePerTick: [25, 35],
@@ -282,6 +315,7 @@ export const HERO_SKILLS_CONFIG: {
       comboDamageBonus: 0.4,
       comboSlowNormal: 0.2,
       comboSlowBoss: 0.15,
+      aim: { shape: 'self' },
     },
     ultimate: {
       baseDamagePerWave: [180, 240],
@@ -293,6 +327,7 @@ export const HERO_SKILLS_CONFIG: {
       knockback: 300,
       bossSlowRatio: 0.25,
       bossSlowDuration: 1.5,
+      aim: { shape: 'self' },
     },
   },
   ranger: {
@@ -305,6 +340,7 @@ export const HERO_SKILLS_CONFIG: {
       comboSpikeCount: 2,
       comboSpikeRadius: 90,
       comboSpikeRatio: 0.6,
+      aim: { shape: 'cone', arrowTravelRange: 648 },
     },
     skill2: {
       baseDamagePerTick: [22, 32],
@@ -315,6 +351,7 @@ export const HERO_SKILLS_CONFIG: {
       slowBoss: 0.25,
       markDuration: 5.0,
       markGraceAfterLeave: 1.5,
+      aim: { shape: 'point', minRange: 70, maxRange: 360 },
     },
     ultimate: {
       baseDamagePerWave: [85, 115],
@@ -324,6 +361,7 @@ export const HERO_SKILLS_CONFIG: {
       radius: 95,
       rootedBonusMult: 0.25,
       telegraphSeconds: 0.2,
+      aim: { shape: 'point', minRange: 70, maxRange: 440, selectionRadius: 260 },
     },
   },
   pyro: {
@@ -332,6 +370,7 @@ export const HERO_SKILLS_CONFIG: {
       coneDeg: [95, 105, 115],
       range: [145, 160, 175],
       burnDuration: 3.5,
+      aim: { shape: 'cone' },
     },
     skill2: {
       shieldRatio: [0.2, 0.25],
@@ -342,6 +381,7 @@ export const HERO_SKILLS_CONFIG: {
       comboRadius: 260,
       comboDetonateDamage: [75, 105],
       comboBurnRefresh: 3.5,
+      aim: { shape: 'self' },
     },
     ultimate: {
       baseDamagePerWave: [145, 195],
@@ -351,6 +391,7 @@ export const HERO_SKILLS_CONFIG: {
       burnDuration: 3.0,
       damageReduction: 0.2,
       damageReductionDuration: 2.5,
+      aim: { shape: 'self' },
     },
   },
   reaper: {
@@ -361,6 +402,7 @@ export const HERO_SKILLS_CONFIG: {
       markDuration: 6.0,
       damageAmplify: [0.15, 0.2, 0.25],
       killHealRatio: 0.03,
+      aim: { shape: 'point', minRange: 70, maxRange: 420, selectionRadius: 200 },
     },
     skill2: {
       pullRadius: [210, 240],
@@ -373,6 +415,7 @@ export const HERO_SKILLS_CONFIG: {
       comboDamageMult: 1.5,
       comboSpreadCount: 2,
       comboSpreadRadius: 240,
+      aim: { shape: 'pullFront', frontOffset: 110 },
     },
     ultimate: {
       sweepCount: 3,
@@ -381,6 +424,7 @@ export const HERO_SKILLS_CONFIG: {
       sweepHalfWidth: 135,
       eliteBossHealRatio: 0.02,
       comboDamageMult: 1.5,
+      aim: { shape: 'lanes', forwardSpan: 480, backSpan: 140, laneSpacing: 120 },
     },
   },
 };
