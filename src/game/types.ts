@@ -6,6 +6,8 @@ export type GameState =
   | 'paused'
   | 'levelup'
   | 'weapon_branch'
+  | 'sigil_select'
+  | 'bonfire_choice'
   | 'stage_clear'
   | 'gameover';
 
@@ -76,6 +78,15 @@ export interface WeaponBranchConfig {
 }
 
 export type BonusUpgradeId = 'bonus_damage' | 'bonus_heal' | 'bonus_gold';
+
+export type SigilId =
+  | 'emberTrail'
+  | 'ashBurst'
+  | 'vigilShield'
+  | 'bloodthirst'
+  | 'twinEcho';
+
+export type BonfireChoiceId = 'rest' | 'kindle' | 'bloodSacrifice';
 
 export type MapId = 'courtyard' | 'cathedral' | 'caverns' | 'foundry' | 'tundra';
 
@@ -302,6 +313,9 @@ export interface HudSnapshot {
   passives: Array<{ id: PassiveId; level: number; color: string }>;
   weaponBranches: WeaponBranches;
   pendingBranchWeaponId: WeaponId | null;
+  sigils: SigilId[];
+  pendingSigilOptions: SigilId[];
+  bloodSacrificeCount: number;
   bonusDamagePct: number;
   killStreak: number;
   bossActive: boolean;

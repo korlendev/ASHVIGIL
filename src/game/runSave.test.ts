@@ -816,3 +816,75 @@ test('14. weaponBranches, bonusDamagePct, weapon_branch state, bonus options, an
   assert.equal(parsedBonus.pendingDraft?.[0].targetId, 'bonus_damage');
 });
 
+test('15. Dot 3 sigils, boss chests, bonfire state, bloodSacrificeCount, and legacy compatibility roundtrip cleanly', () => {
+  assert.equal(RUN_SAVE_VERSION, 1);
+  assert.equal(isRunSaveEnabledState('sigil_select'), true);
+  assert.equal(isRunSaveEnabledState('bonfire_choice'), true);
+
+  // Legacy save missing Dot 3 fields defaults safely
+  const legacyRaw = JSON.parse(serializeSnapshot(makeSnapshot())) as Record<string, unknown>;
+  delete legacyRaw.sigils;
+  delete legacyRaw.pendingSigilOptions;
+  delete legacyRaw.bloodSacrificeCount;
+  delete legacyRaw.fieldBonfire;
+  delete legacyRaw.bonfireSpawnIndex;
+  delete legacyRaw.vigilStandTimer;
+  delete legacyRaw.vigilCooldown;
+
+  const parsedLegacy = parseSnapshot(JSON.stringify(legacyRaw));
+  assert.ok(parsedLegacy);
+  assert.deepEqual(parsedLegacy.sigils, []);
+  assert.equal(parsedLegacy.pendingSigilOptions, undefined);
+  assert.equal(parsedLegacy.bloodSacrificeCount, 0);
+  assert.equal(parsedLegacy.fieldBonfire, null);
+  assert.equal(parsedLegacy.bonfireSpawnIndex, 0);
+  assert.equal(parsedLegacy.vigilStandTimer, 0);
+  assert.equal(parsedLegacy.vigilCooldown, 0);
+
+  // Roundtrip sigil_select state + boss chest pickup + active field bonfire
+  const snapSigil = makeSnapshot({
+    state: 'sigil_select',
+    sigils: ['emberTrail', 'vigilShield'],
+    pendingSigilOptions: ['ashBurst', 'bloodthirst', 'twinEcho'],
+    bloodSacrificeCount: 1,
+    bonfireSpawnIndex: 1,
+    vigilStandTimer: 0.75,
+    vigilCooldown: 3.5,
+    fieldBonfire: {
+      x: 420.5,
+      y: -310.25,
+      remainingLife: 18.4,
+      standTimer: 1.25,
+    },
+    pickups: [
+      { kind: 'chest', x: 50, y: 60, value: 25, magnetized: false, isBossChest: true },
+      { kind: 'chest', x: 90, y: 80, value: 15, magnetized: false },
+    ],
+  });
+  const parsedSigil = parseSnapshot(serializeSnapshot(snapSigil));
+  assert.ok(parsedSigil);
+  assert.equal(parsedSigil.state, 'sigil_select');
+  assert.deepEqual(parsedSigil.sigils, ['emberTrail', 'vigilShield']);
+  assert.deepEqual(parsedSigil.pendingSigilOptions, ['ashBurst', 'bloodthirst', 'twinEcho']);
+  assert.equal(parsedSigil.bloodSacrificeCount, 1);
+  assert.equal(parsedSigil.bonfireSpawnIndex, 1);
+  assert.ok(parsedSigil.fieldBonfire);
+  assert.equal(parsedSigil.fieldBonfire.x, 420.5);
+  assert.equal(parsedSigil.fieldBonfire.remainingLife, 18.4);
+  assert.equal(parsedSigil.fieldBonfire.standTimer, 1.25);
+  assert.equal(parsedSigil.pickups[0].isBossChest, true);
+  assert.equal(parsedSigil.pickups[1].isBossChest, undefined);
+
+  // bonfire_choice state + duplicate/overflow sigil sanitization
+  const snapBonfire = makeSnapshot({
+    state: 'bonfire_choice',
+    fieldBonfire: { x: 100, y: 200, remainingLife: 10, standTimer: 3 },
+    sigils: ['emberTrail', 'emberTrail', 'ashBurst', 'vigilShield', 'twinEcho'],
+  });
+  const parsedBonfire = parseSnapshot(serializeSnapshot(snapBonfire));
+  assert.ok(parsedBonfire);
+  assert.equal(parsedBonfire.state, 'bonfire_choice');
+  assert.deepEqual(parsedBonfire.sigils, ['emberTrail', 'ashBurst', 'vigilShield']);
+});
+
+

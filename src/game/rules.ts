@@ -13,6 +13,7 @@ import type {
   MetaUpgrades,
   PassiveId,
   PassiveLevels,
+  SigilId,
   UpgradeOption,
   WaveDifficulty,
   WeaponBranchChoice,
@@ -58,6 +59,47 @@ export const FLAME_LIGHT_LERP_SEC = 0.4;
 export const BONUS_DAMAGE_PCT_PER_PICK = 3;
 export const BONUS_HEAL_AMOUNT = 35;
 export const BONUS_GOLD_AMOUNT = 25;
+
+export const ALL_SIGIL_IDS: readonly SigilId[] = [
+  'emberTrail',
+  'ashBurst',
+  'vigilShield',
+  'bloodthirst',
+  'twinEcho',
+];
+export const MAX_SIGILS = 3;
+export const ASH_TRAIL_DURATION_SEC = 2;
+export const ASH_TRAIL_TICK_SEC = 0.5;
+export const ASH_TRAIL_DAMAGE = 12;
+export const ASH_BURST_CHANCE = 0.15;
+export const ASH_BURST_RADIUS = 70;
+export const ASH_BURST_DAMAGE = 25;
+export const VIGIL_SHIELD_STAND_SEC = 1;
+export const VIGIL_SHIELD_AMOUNT = 20;
+export const VIGIL_SHIELD_COOLDOWN_SEC = 6;
+export const BLOODTHIRST_PCT_PER_MISSING_PCT = 0.5;
+export const BLOODTHIRST_MAX_BONUS_PCT = 40;
+export const TWIN_ECHO_DELAY_SEC = 0.4;
+export const TWIN_ECHO_DAMAGE_MULT = 0.4;
+
+export const SIGIL_COLORS: Record<SigilId, string> = {
+  emberTrail: '#f97316',
+  ashBurst: '#ef4444',
+  vigilShield: '#38bdf8',
+  bloodthirst: '#dc2626',
+  twinEcho: '#c084fc',
+};
+
+export const BONFIRE_STANDARD_TIMES: readonly number[] = [65, 135];
+export const BONFIRE_ENDLESS_FIRST_SEC = 65;
+export const BONFIRE_ENDLESS_INTERVAL_SEC = 150;
+export const BONFIRE_LIFETIME_SEC = 25;
+export const BONFIRE_STAND_SEC = 3;
+export const BONFIRE_RADIUS = 60;
+export const BONFIRE_MIN_SPAWN_DIST = 350;
+export const BONFIRE_MAX_SPAWN_DIST = 500;
+export const BONFIRE_REST_HEAL_RATIO = 0.3;
+export const BONFIRE_SACRIFICE_HP_LOSS_RATIO = 0.2;
 
 export const BONUS_UPGRADE_OPTIONS: readonly UpgradeOption[] = [
   {
@@ -533,6 +575,71 @@ export function getMetaUpgradeCost(id: MetaUpgradeId, currentRank: number): numb
 
 export function computeHeroMaxHp(heroId: HeroId, meta: MetaUpgrades): number {
   return HEROES[heroId].maxHp + meta.armor * 15;
+}
+
+export function computeEffectiveMaxHp(
+  heroId: HeroId,
+  meta: MetaUpgrades,
+  vitalityLevel = 0,
+  bloodSacrificeCount = 0
+): number {
+  const base = computeHeroMaxHp(heroId, meta) + Math.max(0, vitalityLevel) * 25;
+  const factor = Math.pow(
+    1 - BONFIRE_SACRIFICE_HP_LOSS_RATIO,
+    Math.max(0, Math.floor(bloodSacrificeCount))
+  );
+  return Math.max(1, Math.round(base * factor));
+}
+
+export function generateSigilChoices(
+  ownedSigils: readonly SigilId[],
+  rng: () => number = Math.random
+): SigilId[] {
+  if (ownedSigils.length >= MAX_SIGILS) return [];
+  const ownedSet = new Set(ownedSigils);
+  const pool = ALL_SIGIL_IDS.filter((id) => !ownedSet.has(id));
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  return pool.slice(0, Math.min(3, pool.length));
+}
+
+export function computeBloodthirstDamageMult(hp: number, maxHp: number): number {
+  if (!Number.isFinite(hp) || !Number.isFinite(maxHp) || maxHp <= 0) return 1;
+  const missingRatio = Math.max(0, Math.min(1, 1 - hp / maxHp));
+  const bonusPct = Math.min(
+    BLOODTHIRST_MAX_BONUS_PCT,
+    missingRatio * 100 * BLOODTHIRST_PCT_PER_MISSING_PCT
+  );
+  return 1 + bonusPct / 100;
+}
+
+export function getNextBonfireSpawnTime(
+  mode: GameMode,
+  spawnIndex: number
+): number | null {
+  if (!Number.isFinite(spawnIndex) || spawnIndex < 0) return null;
+  const idx = Math.floor(spawnIndex);
+  if (mode === 'endless') {
+    return BONFIRE_ENDLESS_FIRST_SEC + idx * BONFIRE_ENDLESS_INTERVAL_SEC;
+  }
+  return BONFIRE_STANDARD_TIMES[idx] ?? null;
+}
+
+export function getBonfireIndexAfterTransition(
+  nextMode: GameMode,
+  elapsedSeconds: number
+): number {
+  if (nextMode !== 'endless') return 0;
+  if (!Number.isFinite(elapsedSeconds) || elapsedSeconds < BONFIRE_ENDLESS_FIRST_SEC) {
+    return 0;
+  }
+  return (
+    Math.floor(
+      (elapsedSeconds - BONFIRE_ENDLESS_FIRST_SEC) / BONFIRE_ENDLESS_INTERVAL_SEC
+    ) + 1
+  );
 }
 
 export function computeHeroStartingDamage(heroId: HeroId, meta: MetaUpgrades): number {
@@ -1173,6 +1280,7 @@ export function applyUpgradeChoiceToLoadout(params: {
   score: number;
   goldEarned?: number;
   bonusDamagePct?: number;
+  bloodSacrificeCount?: number;
   forge?: boolean;
 }): {
   weapons: WeaponState[];
@@ -1231,7 +1339,11 @@ export function applyUpgradeChoiceToLoadout(params: {
       const gained = Math.min(levelGain, MAX_PASSIVE_LEVEL - nextPassives[id]);
       nextPassives[id] += gained;
       if (id === 'vitality' && gained > 0) {
-        maxHp += 25 * gained;
+        const sacFactor = Math.pow(
+          1 - BONFIRE_SACRIFICE_HP_LOSS_RATIO,
+          Math.max(0, Math.floor(params.bloodSacrificeCount ?? 0))
+        );
+        maxHp += Math.max(1, Math.round(25 * gained * sacFactor));
         hp = Math.min(maxHp, hp + 35 * gained);
       }
     } else {

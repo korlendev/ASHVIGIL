@@ -14,6 +14,7 @@ export interface MinimapState {
   player: MapPoint & { dirX: number; dirY: number };
   enemies: ArrayLike<MapEnemy>;
   hearts?: ArrayLike<MapPoint>;
+  bonfire?: MapPoint | null;
 }
 export interface MinimapOptions {
   world: { x: number; y: number; width: number; height: number };
@@ -192,6 +193,24 @@ export class Minimap {
         const r = 2.5 + Math.sin(this.time * 6 + i) * 0.8;
         g.fillStyle = M.ink; g.fillRect(p.x - r - 1, p.y - 2, r * 2 + 2, 4); g.fillRect(p.x - 2, p.y - r - 1, 4, r * 2 + 2);
         g.fillStyle = M.heart; g.fillRect(p.x - r, p.y - 1, r * 2, 2); g.fillRect(p.x - 1, p.y - r, 2, r * 2);
+      }
+
+      if (st.bonfire) {
+        const p = this.project(st.bonfire);
+        const pulse = 0.75 + Math.sin(this.time * 7) * 0.25;
+        const r = Math.max(2.6, S * 0.034);
+        g.save();
+        g.translate(p.x, p.y);
+        g.rotate(Math.PI / 4);
+        g.fillStyle = M.ink;
+        g.fillRect(-r - 1, -r - 1, (r + 1) * 2, (r + 1) * 2);
+        g.fillStyle = '#f97316';
+        g.globalAlpha = pulse;
+        g.fillRect(-r, -r, r * 2, r * 2);
+        g.fillStyle = M.gold;
+        g.globalAlpha = 1;
+        g.fillRect(-r * 0.45, -r * 0.45, r * 0.9, r * 0.9);
+        g.restore();
       }
 
       this.drawPlayer(g, st.player, dt);

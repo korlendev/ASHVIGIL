@@ -15,6 +15,8 @@ import {
   FLAME_REROLL_COST,
   HEROES,
   MAX_META_RANK,
+  MAX_SIGILS,
+  SIGIL_COLORS,
   WEAPON_BRANCH_TABLE,
   canForgeUpgradeOption,
   getForgedTargetLevel,
@@ -30,6 +32,7 @@ import {
   type SpriteName,
 } from '../game/sprites';
 import type {
+  BonfireChoiceId,
   BonusUpgradeId,
   BossVariant,
   FlameTier,
@@ -39,6 +42,7 @@ import type {
   MetaUpgrades,
   PassiveId,
   RunSummary,
+  SigilId,
   StageClearSummary,
   TouchControlMode,
   UpgradeOption,
@@ -600,6 +604,288 @@ export function WeaponBranchModal({
 
                 <div className={`font-pixel text-[#86efac] ${isCompact ? 'text-[10px]' : 'text-[11px]'}`}>
                   {t.selectAction}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const SIGIL_SPRITES: Record<SigilId, SpriteName> = {
+  emberTrail: 'burn',
+  ashBurst: 'nova',
+  vigilShield: 'relicShield',
+  bloodthirst: 'relicFang',
+  twinEcho: 'relicHourglass',
+};
+
+interface SigilSelectModalProps {
+  language: Language;
+  sigilOptions: SigilId[];
+  onPick: (sigilId: SigilId) => void;
+}
+
+export function SigilSelectModal({
+  language,
+  sigilOptions,
+  onPick,
+}: SigilSelectModalProps) {
+  const t = TRANSLATIONS[language];
+  const { isCompact } = useViewportProfile();
+  const { closing, trigger } = useAnimatedClose();
+  const bannerUrl = useMemo(() => getModalBannerUrl('levelup'), []);
+
+  if (sigilOptions.length === 0) return null;
+
+  const gridColsClass =
+    sigilOptions.length === 1
+      ? 'grid-cols-1 max-w-sm mx-auto w-full'
+      : sigilOptions.length === 2
+        ? 'grid-cols-2'
+        : 'grid-cols-3';
+
+  return (
+    <div
+      data-testid="sigil-select-modal"
+      className={`fixed inset-0 z-30 flex items-center justify-center bg-black/82 ${
+        closing ? 'modal-backdrop-exit' : 'modal-backdrop-enter'
+      } ${isCompact ? 'safe-modal-pad' : 'safe-modal-pad-lg'}`}
+      role="dialog"
+      aria-modal="true"
+      aria-label={t.sigilSelectTitle}
+    >
+      <div
+        className={`forge-panel-gold rivets relative overflow-hidden w-full flex flex-col ${
+          closing ? 'modal-panel-exit' : 'modal-panel-enter'
+        } ${
+          isCompact
+            ? 'max-w-[660px] max-h-[90dvh] p-2.5'
+            : 'max-w-3xl max-h-[90dvh] p-5 sm:p-6'
+        }`}
+      >
+        <div
+          className={`relative overflow-hidden border-b-2 border-[#2c3342] shrink-0 ${
+            isCompact ? '-mx-2.5 -mt-2.5 mb-2' : '-mx-5 -mt-5 sm:-mx-6 sm:-mt-6 mb-3 sm:mb-4'
+          }`}
+        >
+          <img
+            src={bannerUrl}
+            alt=""
+            aria-hidden="true"
+            className="absolute inset-0 w-full h-full object-cover opacity-80 pointer-events-none"
+            style={{ imageRendering: 'pixelated' }}
+          />
+          <div className={`relative z-10 text-center ${isCompact ? 'py-1.5 px-3' : 'py-3 px-5'}`}>
+            <div className={`font-pixel text-[#fb923c] hud-text-stroke ${isCompact ? 'text-[10.5px]' : 'text-xs mb-0.5'}`}>
+              ✦ {t.sigilSelectBadge} ✦
+            </div>
+            <h2 className={`font-pixel text-[#ffcb57] hud-text-stroke ${isCompact ? 'text-xs' : 'text-xl sm:text-2xl'}`}>
+              {t.sigilSelectTitle}
+            </h2>
+            <p className={`text-[#cbd5e1] hud-text-stroke ${isCompact ? 'text-[10px]' : 'text-xs mt-1'}`}>
+              {t.sigilSelectSubtitle}
+            </p>
+          </div>
+        </div>
+
+        <div className={`grid ${gridColsClass} overflow-y-auto flex-1 min-h-0 ${isCompact ? 'gap-2' : 'gap-3 sm:gap-4'}`}>
+          {sigilOptions.map((sigilId, idx) => {
+            const copy = t.sigils[sigilId];
+            const accentColor = SIGIL_COLORS[sigilId];
+            return (
+              <button
+                key={sigilId}
+                type="button"
+                data-testid={`sigil-card-${sigilId}`}
+                disabled={closing}
+                onMouseEnter={() => retroAudio.playUiHover()}
+                onClick={() => {
+                  if (closing) return;
+                  retroAudio.playUiClick();
+                  trigger(() => onPick(sigilId));
+                }}
+                className={`btn-iron-nav glass-hover cursor-pointer text-left flex flex-col justify-between transition-all hover:-translate-y-0.5 ${
+                  isCompact ? 'p-2 gap-1 min-h-[44px]' : 'p-4 gap-3'
+                }`}
+              >
+                <div>
+                  <div className={`flex items-center justify-between gap-1.5 ${isCompact ? 'mb-1' : 'mb-2.5'}`}>
+                    <div
+                      className={`icon-recess flex items-center justify-center shrink-0 ${
+                        isCompact ? 'w-7 h-7' : 'w-10 h-10'
+                      }`}
+                      style={{ borderColor: accentColor }}
+                    >
+                      <PixelSprite name={SIGIL_SPRITES[sigilId]} scale={isCompact ? 2 : 3} />
+                    </div>
+                    <span className={`font-mono-num font-bold text-[#ffcb57] ${isCompact ? 'text-[10px]' : 'text-[11px]'}`}>
+                      [{idx + 1}] {t.sigilSelectBadge}
+                    </span>
+                  </div>
+                  <div
+                    className={`font-pixel leading-snug ${
+                      isCompact ? 'text-[11px] mb-0.5' : 'text-sm sm:text-base mb-1.5'
+                    }`}
+                    style={{ color: accentColor }}
+                  >
+                    {copy.name}
+                  </div>
+                  <p className={`text-[#e2e8f0] leading-snug ${isCompact ? 'text-[10px]' : 'text-xs sm:text-sm'}`}>
+                    {copy.desc}
+                  </p>
+                </div>
+
+                <div className={`font-pixel text-[#86efac] ${isCompact ? 'text-[10px]' : 'text-[11px]'}`}>
+                  {t.selectAction}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const BONFIRE_CHOICE_META: Array<{
+  choice: BonfireChoiceId;
+  sprite: SpriteName;
+  accentColor: string;
+}> = [
+  { choice: 'rest', sprite: 'heart', accentColor: '#4ade80' },
+  { choice: 'kindle', sprite: 'torch', accentColor: '#fb923c' },
+  { choice: 'bloodSacrifice', sprite: 'skull', accentColor: '#f87171' },
+];
+
+interface BonfireModalProps {
+  language: Language;
+  canSacrifice: boolean;
+  onPick: (choice: BonfireChoiceId) => void;
+}
+
+export function BonfireModal({
+  language,
+  canSacrifice,
+  onPick,
+}: BonfireModalProps) {
+  const t = TRANSLATIONS[language];
+  const { isCompact } = useViewportProfile();
+  const { closing, trigger } = useAnimatedClose();
+  const bannerUrl = useMemo(() => getModalBannerUrl('levelup'), []);
+
+  return (
+    <div
+      data-testid="bonfire-modal"
+      className={`fixed inset-0 z-30 flex items-center justify-center bg-black/82 ${
+        closing ? 'modal-backdrop-exit' : 'modal-backdrop-enter'
+      } ${isCompact ? 'safe-modal-pad' : 'safe-modal-pad-lg'}`}
+      role="dialog"
+      aria-modal="true"
+      aria-label={t.bonfireTitle}
+    >
+      <div
+        className={`forge-panel-gold rivets relative overflow-hidden w-full flex flex-col ${
+          closing ? 'modal-panel-exit' : 'modal-panel-enter'
+        } ${
+          isCompact
+            ? 'max-w-[660px] max-h-[90dvh] p-2.5'
+            : 'max-w-3xl max-h-[90dvh] p-5 sm:p-6'
+        }`}
+      >
+        <div
+          className={`relative overflow-hidden border-b-2 border-[#2c3342] shrink-0 ${
+            isCompact ? '-mx-2.5 -mt-2.5 mb-2' : '-mx-5 -mt-5 sm:-mx-6 sm:-mt-6 mb-3 sm:mb-4'
+          }`}
+        >
+          <img
+            src={bannerUrl}
+            alt=""
+            aria-hidden="true"
+            className="absolute inset-0 w-full h-full object-cover opacity-80 pointer-events-none"
+            style={{ imageRendering: 'pixelated' }}
+          />
+          <div className={`relative z-10 text-center ${isCompact ? 'py-1.5 px-3' : 'py-3 px-5'}`}>
+            <div className={`font-pixel text-[#fb923c] hud-text-stroke ${isCompact ? 'text-[10.5px]' : 'text-xs mb-0.5'}`}>
+              ✦ {t.bonfireBadge} ✦
+            </div>
+            <h2 className={`font-pixel text-[#ffcb57] hud-text-stroke ${isCompact ? 'text-xs' : 'text-xl sm:text-2xl'}`}>
+              {t.bonfireTitle}
+            </h2>
+            <p className={`text-[#cbd5e1] hud-text-stroke ${isCompact ? 'text-[10px]' : 'text-xs mt-1'}`}>
+              {t.bonfireSubtitle}
+            </p>
+          </div>
+        </div>
+
+        <div className={`grid grid-cols-3 overflow-y-auto flex-1 min-h-0 ${isCompact ? 'gap-2' : 'gap-3 sm:gap-4'}`}>
+          {BONFIRE_CHOICE_META.map(({ choice, sprite, accentColor }, idx) => {
+            const copy = t.bonfireChoices[choice];
+            const disabled = closing || (choice === 'bloodSacrifice' && !canSacrifice);
+            return (
+              <button
+                key={choice}
+                type="button"
+                data-testid={`bonfire-choice-${choice}`}
+                disabled={disabled}
+                onMouseEnter={() => {
+                  if (!disabled) retroAudio.playUiHover();
+                }}
+                onClick={() => {
+                  if (disabled) return;
+                  retroAudio.playUiClick();
+                  trigger(() => onPick(choice));
+                }}
+                className={`btn-iron-nav text-left flex flex-col justify-between transition-all ${
+                  isCompact ? 'p-2 gap-1 min-h-[44px]' : 'p-4 gap-3'
+                } ${
+                  choice === 'bloodSacrifice' && !canSacrifice
+                    ? 'opacity-45 grayscale cursor-not-allowed'
+                    : 'glass-hover cursor-pointer hover:-translate-y-0.5'
+                }`}
+              >
+                <div>
+                  <div className={`flex items-center justify-between gap-1.5 ${isCompact ? 'mb-1' : 'mb-2.5'}`}>
+                    <div
+                      className={`icon-recess flex items-center justify-center shrink-0 ${
+                        isCompact ? 'w-7 h-7' : 'w-10 h-10'
+                      }`}
+                      style={{ borderColor: accentColor }}
+                    >
+                      <PixelSprite name={sprite} scale={isCompact ? 2 : 3} />
+                    </div>
+                    <span
+                      className={`font-mono-num font-bold ${isCompact ? 'text-[10px]' : 'text-[11px]'}`}
+                      style={{ color: accentColor }}
+                    >
+                      [{idx + 1}] {copy.tag}
+                    </span>
+                  </div>
+                  <div
+                    className={`font-pixel leading-snug ${
+                      isCompact ? 'text-[11px] mb-0.5' : 'text-sm sm:text-base mb-1.5'
+                    }`}
+                    style={{ color: accentColor }}
+                  >
+                    {copy.name}
+                  </div>
+                  <p className={`text-[#e2e8f0] leading-snug ${isCompact ? 'text-[10px]' : 'text-xs sm:text-sm'}`}>
+                    {copy.desc}
+                  </p>
+                </div>
+
+                <div
+                  className={`font-pixel ${
+                    choice === 'bloodSacrifice' && !canSacrifice
+                      ? 'text-[#f87171]'
+                      : 'text-[#86efac]'
+                  } ${isCompact ? 'text-[10px]' : 'text-[11px]'}`}
+                >
+                  {choice === 'bloodSacrifice' && !canSacrifice
+                    ? t.bonfireFullSigilsNote
+                    : t.selectAction}
                 </div>
               </button>
             );
@@ -1777,6 +2063,7 @@ export function HandbookModal({ language, onClose }: HandbookModalProps) {
 interface PauseModalProps {
   language: Language;
   weaponBranches?: WeaponBranches;
+  sigils?: SigilId[];
   onResume: () => void;
   onRestart: () => void;
   onOpenSettings: () => void;
@@ -1786,6 +2073,7 @@ interface PauseModalProps {
 export function PauseModal({
   language,
   weaponBranches,
+  sigils,
   onResume,
   onRestart,
   onOpenSettings,
@@ -1867,6 +2155,24 @@ export function PauseModal({
                       return `${t.weapons[wid].name} (${bName})`;
                     })
                     .join(' · ')}
+                </div>
+              )}
+              {sigils && sigils.length > 0 && (
+                <div
+                  data-testid="pause-sigils"
+                  className="mt-0.5 pt-0.5 border-t border-[#595241]/60 text-left font-sans space-y-0.5"
+                >
+                  <div className="text-[#fb923c] font-semibold">
+                    {t.pauseSigilsLabel} ({sigils.length}/{MAX_SIGILS}):
+                  </div>
+                  {sigils.map((sid) => (
+                    <div key={sid} className="text-[#e2e8f0] leading-tight">
+                      <span className="font-semibold" style={{ color: SIGIL_COLORS[sid] }}>
+                        {t.sigils[sid].name}:
+                      </span>{' '}
+                      {t.sigils[sid].desc}
+                    </div>
+                  ))}
                 </div>
               )}
             </div>

@@ -4,11 +4,13 @@ import { GameHud } from './components/GameHud';
 import { LoadingOverlay } from './components/LoadingOverlay';
 import {
   ArmoryModal,
+  BonfireModal,
   GameOverModal,
   HandbookModal,
   LevelUpModal,
   PauseModal,
   SettingsModal,
+  SigilSelectModal,
   StageClearModal,
   WeaponBranchModal,
 } from './components/Modals';
@@ -46,6 +48,7 @@ import {
   FLAME_START,
   MAP_CONFIGS,
   MAX_META_RANK,
+  MAX_SIGILS,
   RUN_TARGET_SECONDS,
   canForgeUpgradeOption,
   createDefaultMetaUpgrades,
@@ -143,6 +146,9 @@ const INITIAL_HUD: HudSnapshot = {
   passives: [],
   weaponBranches: {},
   pendingBranchWeaponId: null,
+  sigils: [],
+  pendingSigilOptions: [],
+  bloodSacrificeCount: 0,
   bonusDamagePct: 0,
   killStreak: 0,
   bossActive: false,
@@ -685,6 +691,8 @@ export default function App() {
           st === 'paused' ||
           st === 'levelup' ||
           st === 'weapon_branch' ||
+          st === 'sigil_select' ||
+          st === 'bonfire_choice' ||
           st === 'stage_clear'
         ) {
           saveCurrentRunRef.current('pause', true);
@@ -1313,6 +1321,31 @@ export default function App() {
             retroAudio.playUiClick();
           }
         }
+      } else if (gameState === 'sigil_select' && !e.repeat) {
+        const pickIdx =
+          e.code === 'Digit1' ? 0 : e.code === 'Digit2' ? 1 : e.code === 'Digit3' ? 2 : -1;
+        const pickedSigil = pickIdx >= 0 ? hud.pendingSigilOptions[pickIdx] : undefined;
+        if (pickedSigil) {
+          e.preventDefault();
+          if (engineRef.current?.selectSigil(pickedSigil)) {
+            retroAudio.playUiClick();
+          }
+        }
+      } else if (gameState === 'bonfire_choice' && !e.repeat) {
+        const choice =
+          e.code === 'Digit1'
+            ? 'rest'
+            : e.code === 'Digit2'
+              ? 'kindle'
+              : e.code === 'Digit3' && hud.sigils.length < MAX_SIGILS
+                ? 'bloodSacrifice'
+                : null;
+        if (choice) {
+          e.preventDefault();
+          if (engineRef.current?.selectBonfireChoice(choice)) {
+            retroAudio.playUiClick();
+          }
+        }
       }
     };
 
@@ -1344,6 +1377,8 @@ export default function App() {
     handbookOpen,
     hud.flame,
     hud.pendingBranchWeaponId,
+    hud.pendingSigilOptions,
+    hud.sigils.length,
     loadingTarget,
     menuStep,
     newRunConfirmOpen,
@@ -1404,6 +1439,8 @@ export default function App() {
       {(gameState === 'playing' ||
         gameState === 'levelup' ||
         gameState === 'weapon_branch' ||
+        gameState === 'sigil_select' ||
+        gameState === 'bonfire_choice' ||
         gameState === 'paused' ||
         gameState === 'stage_clear') && (
         <GameHud
@@ -1466,6 +1503,26 @@ export default function App() {
         />
       )}
 
+      {gameState === 'sigil_select' && hud.pendingSigilOptions.length > 0 && (
+        <SigilSelectModal
+          language={language}
+          sigilOptions={hud.pendingSigilOptions}
+          onPick={(sigilId) => {
+            engineRef.current?.selectSigil(sigilId);
+          }}
+        />
+      )}
+
+      {gameState === 'bonfire_choice' && (
+        <BonfireModal
+          language={language}
+          canSacrifice={hud.sigils.length < MAX_SIGILS}
+          onPick={(choice) => {
+            engineRef.current?.selectBonfireChoice(choice);
+          }}
+        />
+      )}
+
       {gameState === 'stage_clear' && stageClearSummary && (
         <StageClearModal
           language={language}
@@ -1484,6 +1541,7 @@ export default function App() {
         <PauseModal
           language={language}
           weaponBranches={hud.weaponBranches}
+          sigils={hud.sigils}
           onResume={() => engineRef.current?.resumeGame()}
           onRestart={startConfiguredRunDirect}
           onOpenSettings={() => setSettingsOpen(true)}

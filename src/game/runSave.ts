@@ -1,6 +1,9 @@
 import {
   ALL_BOSS_ORDER,
   ALL_META_UPGRADE_IDS,
+  ALL_SIGIL_IDS,
+  BONFIRE_LIFETIME_SEC,
+  BONFIRE_STAND_SEC,
   BONUS_UPGRADE_OPTIONS,
   CAMPAIGN_STAGE_ORDER,
   DIFFICULTY_CONFIGS,
@@ -11,6 +14,7 @@ import {
   MAP_CONFIGS,
   MAX_META_RANK,
   MAX_PASSIVE_LEVEL,
+  MAX_SIGILS,
   MAX_STAMINA,
   MAX_WEAPON_LEVEL,
   PASSIVE_COLORS,
@@ -19,6 +23,7 @@ import {
   computeHeroMaxHp,
   createDefaultMetaUpgrades,
   createZeroPassives,
+  generateSigilChoices,
   getPendingWeaponBranchWeapon,
   isBossKind,
   xpRequiredForLevel,
@@ -45,6 +50,7 @@ import type {
   PassiveId,
   PassiveLevels,
   RegularEnemyKind,
+  SigilId,
   StageClearSummary,
   UpgradeOption,
   WeaponBranchChoice,
@@ -79,7 +85,13 @@ const MAX_LEVEL = 200;
  * - camera trauma (screen shake)
  */
 
-export type RunSaveState = 'playing' | 'levelup' | 'weapon_branch' | 'stage_clear';
+export type RunSaveState =
+  | 'playing'
+  | 'levelup'
+  | 'weapon_branch'
+  | 'sigil_select'
+  | 'bonfire_choice'
+  | 'stage_clear';
 export type SavedEnemyAiState = 'seek' | 'windup' | 'dash' | 'recover';
 export type SavedPickupKind =
   | 'xp_green'
@@ -138,6 +150,8 @@ const RUN_SAVE_STATE_MAP: Record<RunSaveState, true> = {
   playing: true,
   levelup: true,
   weapon_branch: true,
+  sigil_select: true,
+  bonfire_choice: true,
   stage_clear: true,
 };
 export const VALID_RUN_SAVE_STATES: readonly RunSaveState[] = Object.keys(
@@ -207,6 +221,7 @@ const ENEMY_AI_SET = new Set<string>(VALID_ENEMY_AI_STATES);
 const PICKUP_KIND_SET = new Set<string>(VALID_PICKUP_KINDS);
 const TRAP_PHASE_SET = new Set<string>(VALID_TRAP_PHASES);
 const UPGRADE_KIND_SET = new Set<string>(VALID_UPGRADE_OPTION_KINDS);
+const SIGIL_ID_SET = new Set<string>(ALL_SIGIL_IDS);
 
 export interface SavedHeroSkillSlot {
   rank: number;
@@ -263,6 +278,14 @@ export interface SavedPickup {
   y: number;
   value: number;
   magnetized: boolean;
+  isBossChest?: boolean;
+}
+
+export interface SavedBonfire {
+  x: number;
+  y: number;
+  remainingLife: number;
+  standTimer: number;
 }
 
 export interface SavedMine {
@@ -349,6 +372,13 @@ export interface RunSnapshot {
   metaUpgrades: MetaUpgrades;
   weaponBranches?: WeaponBranches;
   bonusDamagePct?: number;
+  sigils?: SigilId[];
+  pendingSigilOptions?: SigilId[];
+  bloodSacrificeCount?: number;
+  fieldBonfire?: SavedBonfire | null;
+  bonfireSpawnIndex?: number;
+  vigilStandTimer?: number;
+  vigilCooldown?: number;
 
   spawnTimer: number;
   eliteTimer: number;
@@ -647,12 +677,44 @@ function sanitizePickup(raw: unknown): SavedPickup | null {
   if (typeof raw.kind !== 'string' || !PICKUP_KIND_SET.has(raw.kind)) return null;
   if (typeof raw.x !== 'number' || !Number.isFinite(raw.x)) return null;
   if (typeof raw.y !== 'number' || !Number.isFinite(raw.y)) return null;
-  return {
+  const out: SavedPickup = {
     kind: raw.kind as SavedPickupKind,
     x: clampFinite(raw.x, -MAX_COORD_ABS, MAX_COORD_ABS, 0),
     y: clampFinite(raw.y, -MAX_COORD_ABS, MAX_COORD_ABS, 0),
     value: clampFinite(raw.value, 0, 1e6, 1),
     magnetized: Boolean(raw.magnetized),
+  };
+  if (out.kind === 'chest' && raw.isBossChest === true) {
+    out.isBossChest = true;
+  }
+  return out;
+}
+
+function sanitizeSigilsList(raw: unknown, maxLen: number): SigilId[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<SigilId>();
+  const out: SigilId[] = [];
+  for (let i = 0; i < raw.length && out.length < maxLen; i++) {
+    const val = raw[i];
+    if (typeof val === 'string' && SIGIL_ID_SET.has(val) && !seen.has(val as SigilId)) {
+      seen.add(val as SigilId);
+      out.push(val as SigilId);
+    }
+  }
+  return out;
+}
+
+function sanitizeBonfire(raw: unknown): SavedBonfire | null {
+  if (!isPlainObject(raw)) return null;
+  if (typeof raw.x !== 'number' || !Number.isFinite(raw.x)) return null;
+  if (typeof raw.y !== 'number' || !Number.isFinite(raw.y)) return null;
+  const remainingLife = clampFinite(raw.remainingLife, 0, BONFIRE_LIFETIME_SEC * 4, BONFIRE_LIFETIME_SEC);
+  if (remainingLife <= 0) return null;
+  return {
+    x: clampFinite(raw.x, -MAX_COORD_ABS, MAX_COORD_ABS, 0),
+    y: clampFinite(raw.y, -MAX_COORD_ABS, MAX_COORD_ABS, 0),
+    remainingLife,
+    standTimer: clampFinite(raw.standTimer, 0, BONFIRE_STAND_SEC, 0),
   };
 }
 
@@ -823,6 +885,12 @@ function sanitizeSnapshotObject(rawObj: Record<string, unknown>): RunSnapshot | 
   const weapons = sanitizeWeapons(rawObj.weapons);
   const weaponBranches = sanitizeWeaponBranches(rawObj.weaponBranches);
   const bonusDamagePct = clampInt(rawObj.bonusDamagePct, 0, 10000, 0);
+  const sigils = sanitizeSigilsList(rawObj.sigils, MAX_SIGILS);
+  const bloodSacrificeCount = clampInt(rawObj.bloodSacrificeCount, 0, 20, 0);
+  const fieldBonfire = sanitizeBonfire(rawObj.fieldBonfire);
+  const bonfireSpawnIndex = clampInt(rawObj.bonfireSpawnIndex, 0, 10000, 0);
+  const vigilStandTimer = clampFinite(rawObj.vigilStandTimer, 0, 60, 0);
+  const vigilCooldown = clampFinite(rawObj.vigilCooldown, 0, 60, 0);
 
   const defaultMaxHp = computeHeroMaxHp(heroId, metaUpgrades);
   const maxHp = clampFinite(rawObj.maxHp, 1, 100000, defaultMaxHp);
@@ -977,6 +1045,12 @@ function sanitizeSnapshotObject(rawObj: Record<string, unknown>): RunSnapshot | 
     metaUpgrades,
     weaponBranches,
     bonusDamagePct,
+    sigils,
+    bloodSacrificeCount,
+    fieldBonfire,
+    bonfireSpawnIndex,
+    vigilStandTimer,
+    vigilCooldown,
 
     spawnTimer: clampFinite(rawObj.spawnTimer, 0, 3600, 0),
     eliteTimer: clampFinite(rawObj.eliteTimer, 0, 3600, 0),
@@ -1024,6 +1098,27 @@ function sanitizeSnapshotObject(rawObj: Record<string, unknown>): RunSnapshot | 
     if (resolvedPending) {
       snapshot.pendingBranchWeaponId = resolvedPending;
     } else {
+      snapshot.state = 'playing';
+    }
+  }
+  if (state === 'sigil_select') {
+    if (sigils.length >= MAX_SIGILS) {
+      snapshot.state = 'playing';
+    } else {
+      const ownedSet = new Set(sigils);
+      const savedOpts = sanitizeSigilsList(rawObj.pendingSigilOptions, 3).filter(
+        (id) => !ownedSet.has(id)
+      );
+      const resolvedOpts = savedOpts.length > 0 ? savedOpts : generateSigilChoices(sigils);
+      if (resolvedOpts.length > 0) {
+        snapshot.pendingSigilOptions = resolvedOpts;
+      } else {
+        snapshot.state = 'playing';
+      }
+    }
+  }
+  if (state === 'bonfire_choice') {
+    if (!fieldBonfire) {
       snapshot.state = 'playing';
     }
   }
@@ -1270,6 +1365,8 @@ export function isRunSaveEnabledState(state: GameState): boolean {
     state === 'paused' ||
     state === 'levelup' ||
     state === 'weapon_branch' ||
+    state === 'sigil_select' ||
+    state === 'bonfire_choice' ||
     state === 'stage_clear'
   );
 }

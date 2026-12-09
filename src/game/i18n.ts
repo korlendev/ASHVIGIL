@@ -1,4 +1,5 @@
 import type {
+  BonfireChoiceId,
   BonusUpgradeId,
   DifficultyId,
   FlameTier,
@@ -10,6 +11,7 @@ import type {
   MapId,
   MetaUpgradeId,
   PassiveId,
+  SigilId,
   WeaponId,
 } from './types';
 
@@ -262,6 +264,16 @@ export interface TranslationDict {
     }
   >;
   bonusCards: Record<BonusUpgradeId, { title: string; subtitle: string; tag: string }>;
+  sigilSelectTitle: string;
+  sigilSelectSubtitle: string;
+  sigilSelectBadge: string;
+  pauseSigilsLabel: string;
+  sigils: Record<SigilId, { name: string; desc: string }>;
+  bonfireTitle: string;
+  bonfireSubtitle: string;
+  bonfireBadge: string;
+  bonfireFullSigilsNote: string;
+  bonfireChoices: Record<BonfireChoiceId, { name: string; desc: string; tag: string }>;
 }
 
 export const TRANSLATIONS: Record<Language, TranslationDict> = {
@@ -686,6 +698,53 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
         tag: '+25 G',
       },
     },
+    sigilSelectTitle: 'CHỌN ẤN BOSS',
+    sigilSelectSubtitle: 'Chọn 1 Ấn mang theo suốt trận (tối đa 3 Ấn)',
+    sigilSelectBadge: 'ẤN KÝ',
+    pauseSigilsLabel: 'Ấn đang mang',
+    sigils: {
+      emberTrail: {
+        name: 'Vệt Tro',
+        desc: 'Lướt để lại vệt lửa 2s, gây 12 sát thương mỗi 0.5s lên quái chạm phải.',
+      },
+      ashBurst: {
+        name: 'Nổ Tro',
+        desc: 'Quái chết có 15% tỉ lệ phát nổ bán kính 70px gây 25 sát thương, không nổ dây chuyền.',
+      },
+      vigilShield: {
+        name: 'Khiên Canh',
+        desc: 'Đứng yên 1s nhận khiên 20, hồi lại tối đa mỗi 6s và không cộng dồn.',
+      },
+      bloodthirst: {
+        name: 'Khát Máu',
+        desc: 'Tăng +0.5% sát thương cho mỗi 1% máu đã mất, tối đa +40%.',
+      },
+      twinEcho: {
+        name: 'Song Ảnh',
+        desc: 'Chiêu Q và E lặp lại phần sát thương sau 0.4s với 40% uy lực, không tốn hồi chiêu.',
+      },
+    },
+    bonfireTitle: 'ĐỐNG LỬA HOANG',
+    bonfireSubtitle: 'Chọn 1 nghi thức bên ánh lửa rồi lên đường tiếp',
+    bonfireBadge: 'ĐỐNG LỬA',
+    bonfireFullSigilsNote: 'Đã đủ 3/3 Ấn',
+    bonfireChoices: {
+      rest: {
+        name: 'Nghỉ',
+        desc: 'Hồi ngay 30% Máu tối đa.',
+        tag: '+30% HP',
+      },
+      kindle: {
+        name: 'Tiếp lửa',
+        desc: 'Nạp thanh Lửa lên mức tối đa 100.',
+        tag: '100 Lửa',
+      },
+      bloodSacrifice: {
+        name: 'Hiến máu',
+        desc: 'Giảm 20% Máu tối đa cả trận để chọn ngay 1 Ấn.',
+        tag: '-20% MaxHP',
+      },
+    },
   },
   en: {
     gameTitle: 'ASHVIGIL',
@@ -1106,6 +1165,53 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
         title: 'Spoils Pouch',
         subtitle: 'Gain +25 Gold immediately',
         tag: '+25 G',
+      },
+    },
+    sigilSelectTitle: 'CHOOSE BOSS SIGIL',
+    sigilSelectSubtitle: 'Select 1 permanent Sigil for this run (max 3)',
+    sigilSelectBadge: 'SIGIL',
+    pauseSigilsLabel: 'Active Sigils',
+    sigils: {
+      emberTrail: {
+        name: 'Ember Trail',
+        desc: 'Dashing leaves a 2s fire trail that deals 12 damage every 0.5s.',
+      },
+      ashBurst: {
+        name: 'Ash Burst',
+        desc: 'Slain enemies have a 15% chance to explode in a 70px radius for 25 damage without chaining.',
+      },
+      vigilShield: {
+        name: 'Vigil Shield',
+        desc: 'Standing still for 1s grants a 20 shield, at most once every 6s and non-stacking.',
+      },
+      bloodthirst: {
+        name: 'Bloodthirst',
+        desc: 'Gain +0.5% damage for each 1% missing HP, up to +40%.',
+      },
+      twinEcho: {
+        name: 'Twin Echo',
+        desc: 'Skills Q and E repeat their damage after 0.4s at 40% power with no cooldown cost.',
+      },
+    },
+    bonfireTitle: 'ROADSIDE BONFIRE',
+    bonfireSubtitle: 'Choose one blessing by the fire before fighting on',
+    bonfireBadge: 'BONFIRE',
+    bonfireFullSigilsNote: '3/3 Sigils owned',
+    bonfireChoices: {
+      rest: {
+        name: 'Rest',
+        desc: 'Restore 30% of Max HP immediately.',
+        tag: '+30% HP',
+      },
+      kindle: {
+        name: 'Kindle',
+        desc: 'Fill the Flame gauge to 100.',
+        tag: '100 Flame',
+      },
+      bloodSacrifice: {
+        name: 'Blood Sacrifice',
+        desc: 'Lose 20% Max HP for the run to pick 1 Sigil.',
+        tag: '-20% MaxHP',
       },
     },
   },

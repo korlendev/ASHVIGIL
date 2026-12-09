@@ -277,6 +277,7 @@ export function GameHud({
         },
         enemies: frame.enemies,
         hearts: frame.hearts,
+        bonfire: frame.bonfire,
       });
       if (frame.torches !== lastTorchesRef.current) {
         lastTorchesRef.current = frame.torches;

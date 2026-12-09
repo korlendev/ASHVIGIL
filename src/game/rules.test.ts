@@ -3,6 +3,11 @@ import assert from 'node:assert/strict';
 import { TRANSLATIONS } from './i18n';
 import {
   ALL_META_UPGRADE_IDS,
+  ALL_SIGIL_IDS,
+  BONFIRE_ENDLESS_FIRST_SEC,
+  BONFIRE_ENDLESS_INTERVAL_SEC,
+  BONFIRE_SACRIFICE_HP_LOSS_RATIO,
+  BONFIRE_STANDARD_TIMES,
   BONUS_DAMAGE_PCT_PER_PICK,
   BONUS_GOLD_AMOUNT,
   BONUS_HEAL_AMOUNT,
@@ -12,6 +17,7 @@ import {
   DEFAULT_META_SAVE,
   FLAME_START,
   MAX_PASSIVE_LEVEL,
+  MAX_SIGILS,
   MAX_STAMINA,
   MAX_WEAPON_LEVEL,
   RUN_TARGET_SECONDS,
@@ -24,14 +30,19 @@ import {
   canWeaponEvolve,
   checkRunOutcome,
   circlesOverlap,
+  computeBloodthirstDamageMult,
+  computeEffectiveMaxHp,
   computeHeroMaxHp,
   computeHeroStartingDamage,
   computeMoveSpeed,
   computeWaveDifficulty,
   computeWeaponStats,
+  createDefaultMetaUpgrades,
   createZeroPassives,
   generateRerollUpgradeDraft,
+  generateSigilChoices,
   generateUpgradeDraft,
+  getBonfireIndexAfterTransition,
   getBonusDamageMult,
   getCampaignBossForSequence,
   getCampaignBossHpMult,
@@ -40,6 +51,7 @@ import {
   getFlameTier,
   getForgedTargetLevel,
   getMetaUpgradeCost,
+  getNextBonfireSpawnTime,
   getPendingWeaponBranchWeapon,
   isBossKind,
   normalizeArenaCoord,
@@ -883,4 +895,99 @@ test('exhausted upgrade pools pad with distinct bonus cards, forbid forging/rero
   assert.equal(r3.goldEarned, 10 + BONUS_GOLD_AMOUNT);
   assert.deepEqual(r3.passives, maxedPassives);
 });
+
+test('sigil drafts enforce uniqueness, exclusion, max 3 cap, and bloodthirst scaling', () => {
+  assert.equal(ALL_SIGIL_IDS.length, 5);
+  assert.equal(MAX_SIGILS, 3);
+
+  const firstPick = generateSigilChoices([], () => 0.3);
+  assert.equal(firstPick.length, 3);
+  assert.equal(new Set(firstPick).size, 3);
+
+  const twoOwned = generateSigilChoices(['emberTrail', 'ashBurst'], () => 0.5);
+  assert.equal(twoOwned.length, 3);
+  assert.ok(!twoOwned.includes('emberTrail'));
+  assert.ok(!twoOwned.includes('ashBurst'));
+
+  const capped = generateSigilChoices(['emberTrail', 'ashBurst', 'vigilShield'], () => 0.5);
+  assert.deepEqual(capped, []);
+
+  // Bloodthirst: +0.5% damage per 1% missing HP, capped at +40%
+  assert.equal(computeBloodthirstDamageMult(100, 100), 1);
+  assert.ok(Math.abs(computeBloodthirstDamageMult(50, 100) - 1.25) < 1e-6);
+  assert.ok(Math.abs(computeBloodthirstDamageMult(20, 100) - 1.4) < 1e-6);
+  assert.ok(Math.abs(computeBloodthirstDamageMult(1, 100) - 1.4) < 1e-6);
+});
+
+test('bonfire spawn schedules and blood sacrifice maxHp scaling work across modes', () => {
+  assert.deepEqual(BONFIRE_STANDARD_TIMES, [65, 135]);
+  assert.equal(getNextBonfireSpawnTime('standard', 0), 65);
+  assert.equal(getNextBonfireSpawnTime('standard', 1), 135);
+  assert.equal(getNextBonfireSpawnTime('standard', 2), null);
+
+  assert.equal(getNextBonfireSpawnTime('campaign', 0), 65);
+  assert.equal(getNextBonfireSpawnTime('campaign', 1), 135);
+  assert.equal(getNextBonfireSpawnTime('campaign', 2), null);
+
+  assert.equal(getNextBonfireSpawnTime('endless', 0), BONFIRE_ENDLESS_FIRST_SEC);
+  assert.equal(
+    getNextBonfireSpawnTime('endless', 1),
+    BONFIRE_ENDLESS_FIRST_SEC + BONFIRE_ENDLESS_INTERVAL_SEC
+  );
+  assert.equal(
+    getNextBonfireSpawnTime('endless', 2),
+    BONFIRE_ENDLESS_FIRST_SEC + BONFIRE_ENDLESS_INTERVAL_SEC * 2
+  );
+
+  // Transitioning standard (180s) -> endless resumes at index 1 (next bonfire 215s)
+  const idxAfterStd = getBonfireIndexAfterTransition('endless', RUN_TARGET_SECONDS);
+  assert.equal(idxAfterStd, 1);
+  assert.equal(getNextBonfireSpawnTime('endless', idxAfterStd), 215);
+
+  const zeroMeta = createDefaultMetaUpgrades();
+  const base100 = computeEffectiveMaxHp('ranger', zeroMeta, 0, 0);
+  assert.equal(base100, 100);
+  const after1Sac = computeEffectiveMaxHp('ranger', zeroMeta, 0, 1);
+  assert.equal(after1Sac, Math.round(100 * (1 - BONFIRE_SACRIFICE_HP_LOSS_RATIO)));
+
+  // Vitality level-up preserves blood sacrifice multiplier cleanly
+  const upgraded = applyUpgradeChoiceToLoadout({
+    option: {
+      id: 'passive:vitality',
+      kind: 'passive',
+      targetId: 'vitality',
+      nextLevel: 1,
+      isNew: true,
+      accentColor: '#4ade80',
+    },
+    weapons: [{ id: 'pulse', level: 1, evolved: false, cooldownTimer: 0, damageDealt: 0 }],
+    passives: createZeroPassives(),
+    hp: 60,
+    maxHp: after1Sac,
+    score: 0,
+    goldEarned: 0,
+    bonusDamagePct: 0,
+    bloodSacrificeCount: 1,
+  });
+  assert.equal(upgraded.maxHp, after1Sac + Math.round(25 * (1 - BONFIRE_SACRIFICE_HP_LOSS_RATIO)));
+});
+
+test('i18n contains complete copy for all 5 sigils and 3 bonfire choices in vi & en', () => {
+  for (const lang of ['vi', 'en'] as const) {
+    const t = TRANSLATIONS[lang];
+    assert.ok(t.sigilSelectTitle.length > 0);
+    assert.ok(t.pauseSigilsLabel.length > 0);
+    assert.ok(t.bonfireTitle.length > 0);
+    for (const id of ALL_SIGIL_IDS) {
+      assert.ok(t.sigils[id].name.length > 0);
+      assert.ok(t.sigils[id].desc.length > 0);
+    }
+    for (const c of ['rest', 'kindle', 'bloodSacrifice'] as const) {
+      assert.ok(t.bonfireChoices[c].name.length > 0);
+      assert.ok(t.bonfireChoices[c].desc.length > 0);
+      assert.ok(t.bonfireChoices[c].tag.length > 0);
+    }
+  }
+});
+
 
