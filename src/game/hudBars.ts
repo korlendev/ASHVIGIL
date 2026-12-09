@@ -9,12 +9,13 @@
  *
  * Toàn bộ HUD là pointer-events: none nên không chặn thao tác chạm.
  */
+import { createFlameBarFx, drawFlameBar, updateFlameBarFx } from './flameBar';
 import { FLAME_START, getFlameTier } from './rules';
 import type { FlameTier } from './types';
 import { computeSafeCornerCss, computeSafeEdgeCss, type SafeAreaSide, type SafeCorner } from './viewport';
 
 export interface HudState {
-  hp: number; maxHp: number; shield?: number; energy: number; flame?: number; flameTier?: FlameTier; xp: number; xpNext: number; level: number;
+  hp: number; maxHp: number; shield?: number; energy: number; flame?: number; flameTier?: FlameTier; flameCharging?: boolean; xp: number; xpNext: number; level: number;
 }
 
 export interface HudBarsOptions {
@@ -38,7 +39,6 @@ const H = {
 
 const HEART = ['.##...##.', '#++#.####', '#+#######', '#########', '.#######.', '..#####..', '...###...', '....#....'];
 const BOLT = ['....+++', '...++#.', '..++#..', '.+++++#', '...+#..', '..+#...', '.+#....', '.#.....'];
-const FLAME_ART = ['....+....', '...+#+...', '..+##++..', '.+####+..', '.######+.', '########.', '.######..', '..####...'];
 
 const lim = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 const ease = (from: number, to: number, rate: number, dt: number) => to + (from - to) * Math.exp(-rate * dt);
@@ -64,6 +64,12 @@ export class HudBars {
   private hurt = 0; private healed = 0;
   private enFill = 1; private enTrail = 1; private enReady = 0;
   private flameFill = FLAME_START / 100; private flameTierFlash = 0;
+  private flameFx = createFlameBarFx();
+  private flameFont = '700 11px "JetBrains Mono", ui-monospace, monospace';
+  private readonly reduceMotion =
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      : false;
   private xpFill = 0; private level = 1; private gain = 0; private levelUp = 0;
 
   constructor(container: HTMLElement, options: HudBarsOptions = {}) {
@@ -102,6 +108,7 @@ export class HudBars {
       this.enFill = this.enTrail = next.energy;
       this.flameFill = fl;
       this.flameTierFlash = 0;
+      this.flameFx = createFlameBarFx();
       this.level = next.level;
       this.xpFill = lim(next.xp / next.xpNext, 0, 1);
       this.hurt = this.healed = this.gain = this.levelUp = 0;
@@ -151,6 +158,8 @@ export class HudBars {
     if (w <= 0 || h <= 0) return;
     this.s = this.scale();
     this.compact = w < 960 || h < 520;
+    const flameFontPx = this.compact ? Math.max(11, Math.round(9.5 * this.s)) : Math.round(9.5 * this.s);
+    this.flameFont = `700 ${flameFontPx}px "JetBrains Mono", ui-monospace, monospace`;
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
     const rotated = this.opt.isRotated();
     const sideMinX = this.compact ? 10 : 14;
@@ -229,6 +238,14 @@ export class HudBars {
     this.enFill = ease(this.enFill, lim(st.energy, 0, 1), 22, dt);
     this.enTrail = this.enTrail < this.enFill ? this.enFill : ease(this.enTrail, this.enFill, 5, dt);
     this.flameFill = ease(this.flameFill, lim((st.flame ?? FLAME_START) / 100, 0, 1), 16, dt);
+    const flame = lim(st.flame ?? FLAME_START, 0, 100);
+    updateFlameBarFx(this.flameFx, dt, {
+      fill: this.flameFill,
+      tier: st.flameTier ?? getFlameTier(flame),
+      flame,
+      s: this.s,
+      reduceMotion: this.reduceMotion,
+    });
     if (st.level > this.level) {
       // Đổ đầy thanh trước rồi mới sang cấp mới.
       this.xpFill = ease(this.xpFill, 1, 16, dt);
@@ -396,50 +413,45 @@ export class HudBars {
     const fh = (this.compact ? 18 : 17) * s;
     const flameVal = Math.max(0, Math.min(100, Math.round(st.flame ?? FLAME_START)));
     const tier: FlameTier = st.flameTier ?? getFlameTier(flameVal);
-    const flameColors =
-      tier === 'blazing' ? H.flameBlaze : tier === 'burning' ? H.flameBurn : H.flameEmber;
-    const flameRim =
-      this.flameTierFlash > 0.35
-        ? H.white
-        : tier === 'blazing'
-          ? H.gold
-          : tier === 'burning'
-            ? H.bronze
-            : H.edge;
-    this.frameBox(g, 0, fy, box, fh, flameRim);
-    this.icon(g, FLAME_ART, box / 2, fy + fh / 2, 1.3 * s, flameColors[1], flameColors[0]);
-    const fBox = this.frameBox(g, barX, fy, barW, fh, flameRim);
-    this.fillBar(
-      g,
-      fBox.x,
-      fBox.y,
-      fBox.w * this.flameFill,
-      fBox.h,
-      flameColors,
-      tier === 'blazing' ? 95 : 55
-    );
-    g.fillStyle = 'rgba(255,246,220,0.45)';
-    g.fillRect(Math.round(fBox.x + fBox.w * 0.335), fBox.y, 1.5, fBox.h);
-    g.fillRect(Math.round(fBox.x + fBox.w * 0.665), fBox.y, 1.5, fBox.h);
-    if (this.flameTierFlash > 0) {
-      g.globalAlpha = this.flameTierFlash * 0.45;
-      g.fillStyle = H.white;
-      g.fillRect(fBox.x, fBox.y, fBox.w * this.flameFill, fBox.h);
-      g.globalAlpha = 1;
-    }
     const tierLabel =
       this.opt.labels.flameTiers?.[tier] ??
       (tier === 'blazing' ? 'Bùng' : tier === 'burning' ? 'Cháy' : 'Tàn');
-    this.label(
-      g,
-      `${tierLabel} ${flameVal}`,
-      fBox.x + fBox.w / 2,
-      fBox.y + fBox.h / 2,
-      9.5 * s,
-      H.white,
-      'center',
-      Math.max(20, fBox.w - 4)
-    );
+    const flameLabel = `${tierLabel} ${flameVal}`;
+    const fBox = drawFlameBar(g, this.flameFx, {
+      x: 0,
+      y: fy,
+      boxW: box,
+      barX,
+      barW,
+      h: fh,
+      s,
+      fill: this.flameFill,
+      flame: flameVal,
+      tier,
+      tierFlash: this.flameTierFlash,
+      reduceMotion: this.reduceMotion,
+      label: flameLabel,
+      pal: { ember: H.flameEmber, burning: H.flameBurn, blazing: H.flameBlaze },
+      rim: { ember: H.edge, burning: H.bronze },
+      white: H.white,
+      gold: H.gold,
+      frameBox: (...a) => this.frameBox(...a),
+      drawLabel: (...a) => this.label(...a),
+    });
+    if (st.flameCharging) {
+      const blinkAlpha = this.reduceMotion
+        ? 1
+        : 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(this.time * 10));
+      const prevFont = g.font;
+      g.font = this.flameFont;
+      const labelW = Math.min(Math.max(20, fBox.w - 4), g.measureText(flameLabel).width);
+      const arrowX = Math.min(fBox.x + fBox.w - 6 * s, fBox.x + fBox.w / 2 + labelW / 2 + 6 * s);
+      g.save();
+      g.globalAlpha = blinkAlpha;
+      this.label(g, '▲', arrowX, fBox.y + fBox.h / 2, 8 * s, H.white, 'center');
+      g.restore();
+      g.font = prevFont;
+    }
   }
 
   private drawBottom() {

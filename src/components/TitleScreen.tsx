@@ -12,6 +12,7 @@ import {
 import { TRANSLATIONS } from '../game/i18n';
 import {
   ALL_META_UPGRADE_IDS,
+  ALL_UNLOCK_IDS,
   HEROES,
   MAX_META_RANK,
   computeHeroMaxHp,
@@ -36,6 +37,7 @@ import type {
   HeroSkillSlot,
   Language,
   MapId,
+  MetaUnlocks,
   MetaUpgrades,
 } from '../game/types';
 import { computeSafeEdgeCss, useViewportProfile } from '../game/viewport';
@@ -53,6 +55,7 @@ interface TitleScreenProps {
   selectedMode: GameMode;
   selectedDifficulty: DifficultyId;
   metaUpgrades: MetaUpgrades;
+  unlocks: MetaUnlocks;
   bestScore: number;
   gold: number;
   continueSummary?: RunSaveSummary | null;
@@ -65,7 +68,9 @@ interface TitleScreenProps {
   onSelectDifficulty: (difficulty: DifficultyId) => void;
   onStart: () => void;
   onOpenArmory: () => void;
+  onOpenUnlocks: () => void;
   onOpenHandbook: () => void;
+  onOpenTutorial: () => void;
   onOpenSettings: () => void;
 }
 
@@ -112,6 +117,7 @@ export function TitleScreen({
   selectedMode,
   selectedDifficulty,
   metaUpgrades,
+  unlocks,
   bestScore,
   gold,
   continueSummary = null,
@@ -124,7 +130,9 @@ export function TitleScreen({
   onSelectDifficulty,
   onStart,
   onOpenArmory,
+  onOpenUnlocks,
   onOpenHandbook,
+  onOpenTutorial,
   onOpenSettings,
 }: TitleScreenProps) {
   const t = TRANSLATIONS[language];
@@ -229,6 +237,7 @@ export function TitleScreen({
 
   const totalMetaRanks = ALL_META_UPGRADE_IDS.reduce((acc, id) => acc + (metaUpgrades[id] || 0), 0);
   const maxMetaRanks = MAX_META_RANK * ALL_META_UPGRADE_IDS.length;
+  const unlockedCount = ALL_UNLOCK_IDS.filter((id) => unlocks[id]).length;
 
   const getMapBonusLabel = (mapId: MapId) => {
     switch (mapId) {
@@ -509,35 +518,124 @@ export function TitleScreen({
               </span>
             </button>
 
-            <button
-              type="button"
-              data-testid="menu-handbook-btn"
-              onMouseEnter={() => retroAudio.playUiHover()}
-              onClick={() => {
-                retroAudio.playUiClick();
-                onOpenHandbook();
-              }}
-              className={`btn-iron-nav glass-hover w-full font-pixel cursor-pointer flex items-center whitespace-nowrap ${
-                isCompact ? 'min-h-[44px] h-11 px-3.5 text-xs' : 'h-11 sm:h-12 px-4 text-xs sm:text-sm'
-              }`}
-            >
-              <span>{t.handbookBtn}</span>
-            </button>
+            {isCompact ? (
+              <>
+                <div className="grid grid-cols-2 gap-1 w-full">
+                  <button
+                    type="button"
+                    data-testid="menu-handbook-btn"
+                    onMouseEnter={() => retroAudio.playUiHover()}
+                    onClick={() => {
+                      retroAudio.playUiClick();
+                      onOpenHandbook();
+                    }}
+                    className="btn-iron-nav glass-hover w-full font-pixel cursor-pointer flex items-center justify-center whitespace-nowrap min-h-[44px] h-11 px-2 text-[11px]"
+                  >
+                    <span className="truncate">{t.handbookBtn}</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="menu-tutorial-btn"
+                    onMouseEnter={() => retroAudio.playUiHover()}
+                    onClick={() => {
+                      retroAudio.playUiClick();
+                      onOpenTutorial();
+                    }}
+                    className="btn-iron-nav glass-hover w-full font-pixel cursor-pointer flex items-center justify-center whitespace-nowrap min-h-[44px] h-11 px-2 text-[11px]"
+                  >
+                    <span className="truncate">{t.tutorialBtn}</span>
+                  </button>
+                </div>
 
-            <button
-              type="button"
-              data-testid="menu-settings-btn"
-              onMouseEnter={() => retroAudio.playUiHover()}
-              onClick={() => {
-                retroAudio.playUiClick();
-                onOpenSettings();
-              }}
-              className={`btn-iron-nav glass-hover w-full font-pixel cursor-pointer flex items-center whitespace-nowrap ${
-                isCompact ? 'min-h-[44px] h-11 px-3.5 text-xs' : 'h-11 sm:h-12 px-4 text-xs sm:text-sm'
-              }`}
-            >
-              <span>{t.settings}</span>
-            </button>
+                <div className="grid grid-cols-2 gap-1 w-full">
+                  <button
+                    type="button"
+                    data-testid="menu-unlocks-btn"
+                    onMouseEnter={() => retroAudio.playUiHover()}
+                    onClick={() => {
+                      retroAudio.playUiClick();
+                      onOpenUnlocks();
+                    }}
+                    className="btn-iron-nav glass-hover w-full font-pixel cursor-pointer flex items-center justify-between whitespace-nowrap min-h-[44px] h-11 px-2.5 text-[11px]"
+                  >
+                    <span className="truncate">{t.unlocksBtn}</span>
+                    <span className="font-mono-num text-[10px] text-[#ffcb57] font-semibold">
+                      {unlockedCount}/{ALL_UNLOCK_IDS.length}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="menu-settings-btn"
+                    onMouseEnter={() => retroAudio.playUiHover()}
+                    onClick={() => {
+                      retroAudio.playUiClick();
+                      onOpenSettings();
+                    }}
+                    className="btn-iron-nav glass-hover w-full font-pixel cursor-pointer flex items-center whitespace-nowrap min-h-[44px] h-11 px-2.5 text-[11px]"
+                  >
+                    <span className="truncate">{t.settings}</span>
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  data-testid="menu-unlocks-btn"
+                  onMouseEnter={() => retroAudio.playUiHover()}
+                  onClick={() => {
+                    retroAudio.playUiClick();
+                    onOpenUnlocks();
+                  }}
+                  className="btn-iron-nav glass-hover w-full font-pixel cursor-pointer flex items-center justify-between whitespace-nowrap h-11 sm:h-12 px-4 text-xs sm:text-sm"
+                >
+                  <span>{t.unlocksBtn}</span>
+                  <span className="font-mono-num text-[11px] text-[#ffcb57] font-semibold">
+                    {unlockedCount}/{ALL_UNLOCK_IDS.length}
+                  </span>
+                </button>
+
+                <div className="grid grid-cols-2 gap-2 w-full">
+                  <button
+                    type="button"
+                    data-testid="menu-handbook-btn"
+                    onMouseEnter={() => retroAudio.playUiHover()}
+                    onClick={() => {
+                      retroAudio.playUiClick();
+                      onOpenHandbook();
+                    }}
+                    className="btn-iron-nav glass-hover w-full font-pixel cursor-pointer flex items-center whitespace-nowrap h-11 sm:h-12 px-3 text-xs sm:text-sm"
+                  >
+                    <span className="truncate">{t.handbookBtn}</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="menu-tutorial-btn"
+                    onMouseEnter={() => retroAudio.playUiHover()}
+                    onClick={() => {
+                      retroAudio.playUiClick();
+                      onOpenTutorial();
+                    }}
+                    className="btn-iron-nav glass-hover w-full font-pixel cursor-pointer flex items-center whitespace-nowrap h-11 sm:h-12 px-3 text-xs sm:text-sm"
+                  >
+                    <span className="truncate">{t.tutorialBtn}</span>
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  data-testid="menu-settings-btn"
+                  onMouseEnter={() => retroAudio.playUiHover()}
+                  onClick={() => {
+                    retroAudio.playUiClick();
+                    onOpenSettings();
+                  }}
+                  className="btn-iron-nav glass-hover w-full font-pixel cursor-pointer flex items-center whitespace-nowrap h-11 sm:h-12 px-4 text-xs sm:text-sm"
+                >
+                  <span>{t.settings}</span>
+                </button>
+              </>
+            )}
           </nav>
 
           {/* Bottom-Left Slide Progress + Bottom-Right Version Tag */}

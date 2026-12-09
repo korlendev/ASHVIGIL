@@ -887,4 +887,92 @@ test('15. Dot 3 sigils, boss chests, bonfire state, bloodSacrificeCount, and leg
   assert.deepEqual(parsedBonfire.sigils, ['emberTrail', 'ashBurst', 'vigilShield']);
 });
 
+test('16. Legacy 3-min standard saves and 7-min standard saves (up to 420s) load cleanly', () => {
+  const legacyStandard = makeSnapshot({
+    mode: 'standard',
+    elapsedSeconds: 162.5,
+    totalElapsedSeconds: 162.5,
+    level: 10,
+    xpToNext: xpRequiredForLevel(10),
+    miniBoss1Spawned: true,
+    miniBoss2Spawned: true,
+    overlordSpawned: true,
+    bossSpawned: true,
+    bonfireSpawnIndex: 2,
+  });
+  const parsedLegacyStd = parseSnapshot(serializeSnapshot(legacyStandard));
+  assert.ok(parsedLegacyStd);
+  assert.equal(parsedLegacyStd.mode, 'standard');
+  assert.equal(parsedLegacyStd.elapsedSeconds, 162.5);
+  assert.equal(parsedLegacyStd.xpToNext, xpRequiredForLevel(10));
+  assert.equal(parsedLegacyStd.bossSpawned, true);
+
+  // Missing xpToNext in a standard save defaults to standard curve cleanly
+  const missingXpRaw = JSON.parse(
+    serializeSnapshot(
+      makeSnapshot({
+        mode: 'standard',
+        elapsedSeconds: 315,
+        totalElapsedSeconds: 315,
+        level: 22,
+        xpToNext: xpRequiredForLevel(22, 'standard'),
+      })
+    )
+  ) as Record<string, unknown>;
+  delete missingXpRaw.xpToNext;
+  const parsedStandardFallback = parseSnapshot(JSON.stringify(missingXpRaw));
+  assert.ok(parsedStandardFallback);
+  assert.equal(parsedStandardFallback.elapsedSeconds, 315);
+  assert.equal(parsedStandardFallback.xpToNext, xpRequiredForLevel(22, 'standard'));
+});
+
+test('17. Dot 4 Part B blades/arc/nova/seeker weaponBranches and weapon_branch pending state roundtrip cleanly', () => {
+  const snap = makeSnapshot({
+    state: 'weapon_branch',
+    weapons: [
+      { id: 'blades', level: 3, evolved: false, cooldownTimer: 0.1, damageDealt: 100 },
+      { id: 'arc', level: 4, evolved: false, cooldownTimer: 0.2, damageDealt: 200 },
+      { id: 'nova', level: 3, evolved: false, cooldownTimer: 0.3, damageDealt: 300 },
+      { id: 'seeker', level: 5, evolved: false, cooldownTimer: 0.4, damageDealt: 400 },
+    ],
+    weaponBranches: {
+      blades: 'B',
+      arc: 'A',
+      nova: 'A',
+    },
+    pendingBranchWeaponId: 'seeker',
+  });
+  const parsed = parseSnapshot(serializeSnapshot(snap));
+  assert.ok(parsed);
+  assert.equal(parsed.state, 'weapon_branch');
+  assert.deepEqual(parsed.weaponBranches, {
+    blades: 'B',
+    arc: 'A',
+    nova: 'A',
+  });
+  assert.equal(parsed.pendingBranchWeaponId, 'seeker');
+  assert.equal(
+    getPendingWeaponBranchWeapon(parsed.weapons, parsed.weaponBranches ?? {}),
+    'seeker'
+  );
+});
+
+test('18. Dot 4 Part C usedFlameActionThisRun & blazingStreakSec roundtrip cleanly and default safely for legacy saves', () => {
+  const snapWithUnlockState = makeSnapshot({
+    usedFlameActionThisRun: true,
+    blazingStreakSec: 17.5,
+  });
+  const parsed = parseSnapshot(serializeSnapshot(snapWithUnlockState));
+  assert.ok(parsed);
+  assert.equal(parsed.usedFlameActionThisRun, true);
+  assert.equal(parsed.blazingStreakSec, 17.5);
+
+  const legacyRaw = JSON.parse(serializeSnapshot(makeSnapshot())) as Record<string, unknown>;
+  delete legacyRaw.usedFlameActionThisRun;
+  delete legacyRaw.blazingStreakSec;
+  const parsedLegacy = parseSnapshot(JSON.stringify(legacyRaw));
+  assert.ok(parsedLegacy);
+  assert.equal(parsedLegacy.usedFlameActionThisRun, false);
+  assert.equal(parsedLegacy.blazingStreakSec, 0);
+});
 

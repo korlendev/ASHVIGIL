@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { retroAudio } from '../game/audio';
 import { TRANSLATIONS } from '../game/i18n';
+import { pickNextSessionLoadingTipIndex } from '../game/loadingTips';
 import {
   MENU_PLACEHOLDER_SVG_URI,
   ensureImageDecoded,
@@ -34,7 +35,9 @@ export function LoadingOverlay({
   const [progress, setProgress] = useState(0);
   const [isRevealing, setIsRevealing] = useState(false);
   const [walkFrame, setWalkFrame] = useState(0);
-  const [tipIndex, setTipIndex] = useState(0);
+  const [tipIndex, setTipIndex] = useState<number>(() =>
+    pickNextSessionLoadingTipIndex(t.loadingTips.length)
+  );
   const [slideIndex, setSlideIndex] = useState(0);
   const sceneStartedRef = useRef(false);
   const completedRef = useRef(false);
@@ -70,6 +73,7 @@ export function LoadingOverlay({
 
     const startTime = performance.now();
     const totalMs = 6000;
+    let tipStep = 0;
     let rafId = 0;
 
     const tick = (now: number) => {
@@ -84,8 +88,11 @@ export function LoadingOverlay({
       );
       setSlideIndex((prev) => (prev === nextSlideIdx ? prev : nextSlideIdx));
 
-      const nextTipIdx = Math.floor(elapsed / 2000) % t.loadingTips.length;
-      setTipIndex((prev) => (prev === nextTipIdx ? prev : nextTipIdx));
+      const nextTipStep = Math.floor(elapsed / 2000);
+      if (nextTipStep > tipStep && ratio < 1 && t.loadingTips.length > 0) {
+        tipStep = nextTipStep;
+        setTipIndex(pickNextSessionLoadingTipIndex(t.loadingTips.length));
+      }
 
       if (ratio >= 1) {
         beginSmoothReveal();
@@ -104,6 +111,16 @@ export function LoadingOverlay({
 
   const pct = Math.round(progress * 100);
   const mapInfo = t.maps[mapId];
+  const rawTip =
+    t.loadingTips.length > 0 && tipIndex >= 0
+      ? t.loadingTips[tipIndex % t.loadingTips.length]
+      : '';
+  const tipLabel = language === 'vi' ? 'MẸO' : 'TIP';
+  const tipBody = rawTip.replace(/^(MẸO|TIP)\s*:\s*/i, '');
+
+  const heroLeftCss = isCompact
+    ? `min(calc(100% - 86px), max(178px, calc(${pct}% - 21px)))`
+    : `min(calc(100% - 124px), max(224px, calc(${pct}% - 34px)))`;
 
   return (
     <div
@@ -112,10 +129,10 @@ export function LoadingOverlay({
         isRevealing ? 'loading-reveal-exit' : ''
       }`}
       style={{
-        paddingTop: computeSafeEdgeCss('top', isCompact ? 8 : 18),
-        paddingBottom: computeSafeEdgeCss('bottom', isCompact ? 8 : 18),
-        paddingLeft: computeSafeEdgeCss('left', isCompact ? 10 : 24),
-        paddingRight: computeSafeEdgeCss('right', isCompact ? 10 : 24),
+        paddingTop: computeSafeEdgeCss('top', isCompact ? 10 : 20),
+        paddingBottom: computeSafeEdgeCss('bottom', isCompact ? 10 : 18),
+        paddingLeft: computeSafeEdgeCss('left', isCompact ? 12 : 28),
+        paddingRight: computeSafeEdgeCss('right', isCompact ? 12 : 28),
       }}
       role="status"
       aria-live="polite"
@@ -161,33 +178,35 @@ export function LoadingOverlay({
               'radial-gradient(circle at center, transparent 44%, rgba(5,6,9,0.65) 100%)',
           }}
         />
+        {/* Extra bottom contrast gradient so unboxed tip & bar remain legible on bright slides */}
+        <div
+          className="absolute inset-0"
+          style={{
+            background:
+              'linear-gradient(180deg, transparent 58%, rgba(5,6,9,0.74) 82%, rgba(5,6,9,0.94) 100%)',
+          }}
+        />
       </div>
 
-      {/* Top Strip: Arena Header + Slide Progress Indicators */}
-      <div className="relative z-10 flex items-start justify-between gap-3">
-        <div
-          className={`ornate-gold rivets flex items-center gap-2.5 ${
-            isCompact ? 'px-3 py-1.5' : 'px-4 py-2.5'
-          }`}
-        >
-          <div
-            className={`icon-recess shrink-0 flex items-center justify-center ${
-              isCompact ? 'w-7 h-7' : 'w-9 h-9'
-            }`}
-          >
-            <PixelSprite name={MAP_SPRITES[mapId]} scale={isCompact ? 1 : 2} />
-          </div>
+      {/* Top Strip: Frameless Arena Header (Left) + Unframed Scene Dots (Right) */}
+      <div className="relative z-10 flex items-start justify-between gap-4">
+        <div className="flex items-start gap-2.5 min-w-0">
+          <PixelSprite
+            name={MAP_SPRITES[mapId]}
+            scale={isCompact ? 1 : 2}
+            className="shrink-0 mt-0.5 drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]"
+          />
           <div className="min-w-0">
             <div
-              className={`font-pixel text-[#ffcb57] tracking-wide leading-tight ${
-                isCompact ? 'text-xs' : 'text-sm sm:text-base'
+              className={`font-pixel text-[#ffcb57] hud-text-stroke tracking-wide leading-tight truncate ${
+                isCompact ? 'text-xs' : 'text-sm sm:text-lg'
               }`}
             >
               {mapInfo.name.toUpperCase()} — {t.loadingNight}
             </div>
             <div
-              className={`text-[#cbd5e1] truncate ${
-                isCompact ? 'text-[11px]' : 'text-[11px] sm:text-xs'
+              className={`text-[#cbd5e1] hud-text-stroke truncate mt-0.5 ${
+                isCompact ? 'text-[11px]' : 'text-xs sm:text-sm'
               }`}
             >
               {mapInfo.desc}
@@ -195,123 +214,123 @@ export function LoadingOverlay({
           </div>
         </div>
 
-        {/* 5 Scene Segment Indicators */}
-        <div
-          className="ornate-frame px-2.5 py-1.5 flex items-center gap-1.5 shrink-0"
-          aria-hidden="true"
-        >
+        {/* Unframed 5 Scene Segment Indicators */}
+        <div className="flex items-center gap-1.5 shrink-0 pt-1" aria-hidden="true">
           {orderedSlides.map((slide, idx) => (
             <span
               key={slide.id}
-              className={`h-1.5 transition-all duration-300 ${
+              className={`h-1.5 transition-all duration-300 shadow-[0_1px_2px_rgba(0,0,0,0.9)] ${
                 idx === slideIndex
                   ? 'w-5 bg-[#ffcb57] shadow-[0_0_8px_rgba(255,203,87,0.75)]'
                   : idx < slideIndex
                     ? 'w-2.5 bg-[#86efac]'
-                    : 'w-2.5 bg-[#334155]'
+                    : 'w-2.5 bg-[#475569]/85'
               }`}
             />
           ))}
         </div>
       </div>
 
-      {/* Bottom Docked Strip: Tip on Left/Center + Hero Running in Bottom-Right + Full-Width XP Loading Bar */}
-      <div className={`relative z-10 w-full flex flex-col ${isCompact ? 'gap-1.5' : 'gap-2.5'}`}>
-        <div className="flex items-end justify-between gap-3">
-          {/* Left / Main Space: Survival Tip */}
+      {/* Bottom Docked Area: 3-block vertical flex column + absolute running Hero above filled bar */}
+      <div className="relative z-10 w-full">
+        {/* Running Hero + Torch gliding along the filled tip of the bar */}
+        <div
+          data-testid="loading-hero-runner"
+          className="absolute pointer-events-none z-20 flex items-end gap-1 transition-[left] duration-150 ease-linear"
+          style={{
+            bottom: isCompact ? '17px' : '13px',
+            left: heroLeftCss,
+          }}
+        >
+          <PixelSprite
+            name="torch"
+            scale={isCompact ? 1 : 2}
+            className="opacity-90 drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]"
+          />
+          <PixelSprite
+            name={HERO_SPRITES[heroId]}
+            scale={isCompact ? 2 : 3}
+            frame={walkFrame}
+            className="drop-shadow-[0_3px_0_rgba(0,0,0,0.95)]"
+          />
+        </div>
+
+        {/* Strictly non-overlapping 3-block flex column: 1. Tip -> 2. Label/% -> 3. Thin Bar */}
+        <div className="flex flex-col w-full">
+          {/* Block a: Frameless Tip with Left Yellow Bar & Fixed 2-Line Height */}
           <div
-            className={`ornate-frame flex-1 min-w-0 flex flex-col justify-center ${
-              isCompact ? 'px-3 py-1.5 min-h-[40px]' : 'px-4 py-2.5 min-h-[54px]'
+            className={`max-w-[60%] min-w-0 flex items-stretch gap-2.5 ${
+              isCompact ? 'mb-[14px]' : 'mb-[22px]'
             }`}
           >
-            <p
-              key={tipIndex}
-              className={`text-[#f1f5f9] leading-snug modal-panel-enter ${
-                isCompact ? 'text-[11px]' : 'text-xs sm:text-sm'
-              }`}
-            >
-              {t.loadingTips[tipIndex % t.loadingTips.length]}
-            </p>
-            {isResuming && (
-              <p
-                data-testid="loading-resuming-note"
-                className={`text-[#94a3b8] leading-tight mt-0.5 ${
+            <span
+              className="w-[3px] sm:w-1 bg-[#ffcb57] shrink-0 shadow-[0_1px_2px_rgba(0,0,0,0.9)]"
+              aria-hidden="true"
+            />
+            <div className="min-w-0 flex flex-col justify-center">
+              <div
+                className={`font-pixel text-[#ffcb57] hud-text-stroke tracking-wider leading-none mb-1 ${
                   isCompact ? 'text-[10px]' : 'text-[11px]'
                 }`}
               >
-                {t.loadingSave}
+                {tipLabel}
+              </div>
+              <p
+                key={tipIndex}
+                className={`text-[#f8fafc] font-semibold hud-text-stroke break-words line-clamp-2 modal-panel-enter ${
+                  isCompact
+                    ? 'text-[13px] leading-[1.35] min-h-[36px]'
+                    : 'text-[16px] sm:text-[18px] leading-[1.35] min-h-[49px]'
+                }`}
+              >
+                {tipBody}
               </p>
-            )}
-          </div>
-
-          {/* Bottom-Right Corner: Running Hero Sprite */}
-          <div
-            data-testid="loading-hero-runner"
-            className={`shrink-0 flex flex-col items-center ${
-              isCompact ? 'w-[86px]' : 'w-[124px]'
-            }`}
-          >
-            <div className="flex items-end justify-center gap-1.5 px-2 relative z-10">
-              <PixelSprite name="torch" scale={isCompact ? 1 : 2} className="opacity-85" />
-              <PixelSprite
-                name={HERO_SPRITES[heroId]}
-                scale={isCompact ? 3 : 4}
-                frame={walkFrame}
-                className="drop-shadow-[0_4px_0_rgba(0,0,0,0.95)]"
-              />
-            </div>
-            <div className="w-full h-2.5 bg-[#15181f] border border-[#2d3340] overflow-hidden relative -mt-0.5">
-              <div
-                className="absolute inset-0 opacity-85"
-                style={{
-                  backgroundImage:
-                    'repeating-linear-gradient(90deg, #3b4456 0px, #3b4456 14px, transparent 14px, transparent 30px)',
-                  backgroundPositionX: `${-pct * 7.2}px`,
-                }}
-              />
+              {isResuming && (
+                <p
+                  data-testid="loading-resuming-note"
+                  className={`text-[#cbd5e1] hud-text-stroke leading-tight mt-1 ${
+                    isCompact ? 'text-[10px]' : 'text-[11px]'
+                  }`}
+                >
+                  {t.loadingSave}
+                </p>
+              )}
             </div>
           </div>
-        </div>
 
-        {/* Full-Width Bottom XP-Style Loading Bar */}
-        <div className="flex flex-col gap-1">
+          {/* Block b: Status Label (Left) & Single Percentage Readout (Right) */}
           <div
-            className={`flex items-center justify-between font-mono-num hud-text-stroke px-0.5 ${
-              isCompact ? 'text-[11px]' : 'text-[11px] sm:text-xs'
+            className={`flex items-center justify-between font-mono-num hud-text-stroke mb-[6px] ${
+              isCompact ? 'text-[11px]' : 'text-xs'
             }`}
           >
             <span className="font-pixel text-[#f8fafc]">{t.loadingForging}</span>
             <span className="text-[#bfe38a] font-bold">{pct}%</span>
           </div>
 
-          <div className="flex items-center gap-2">
-            <div className="px-2 py-0.5 bg-[#1a1d23] border-2 border-[#d99b26] shadow-[0_0_0_2px_#090a0d] font-pixel text-[11px] text-[#ffcb57] leading-tight shrink-0 font-mono-num">
-              {pct}%
-            </div>
-
+          {/* Block c: Thin Full-Width Bottom Progress Bar */}
+          <div
+            data-testid="loading-xp-bar"
+            className={`xp-trough w-full overflow-hidden ${isCompact ? 'h-[14px]' : 'h-[11px]'}`}
+          >
             <div
-              data-testid="loading-xp-bar"
-              className={`xp-trough flex-1 overflow-hidden ${isCompact ? 'h-3' : 'h-3.5 sm:h-4'}`}
+              className="xp-fill relative h-full transition-[width] duration-75"
+              style={{ width: `${pct}%` }}
             >
-              <div
-                className="xp-fill relative h-full transition-[width] duration-75"
-                style={{ width: `${pct}%` }}
-              >
-                {pct > 1 && (
-                  <div className="absolute right-0 inset-y-0 w-1 bg-[#f5ffcf]" aria-hidden="true" />
-                )}
-              </div>
-              <div
-                className="absolute inset-0 grid grid-cols-10 pointer-events-none"
-                aria-hidden="true"
-              >
-                {Array.from({ length: 10 }, (_, idx) => (
-                  <div
-                    key={idx}
-                    className={idx < 9 ? 'border-r border-black/45 h-full' : 'h-full'}
-                  />
-                ))}
-              </div>
+              {pct > 1 && (
+                <div className="absolute right-0 inset-y-0 w-1 bg-[#f5ffcf]" aria-hidden="true" />
+              )}
+            </div>
+            <div
+              className="absolute inset-0 grid grid-cols-10 pointer-events-none"
+              aria-hidden="true"
+            >
+              {Array.from({ length: 10 }, (_, idx) => (
+                <div
+                  key={idx}
+                  className={idx < 9 ? 'border-r border-black/45 h-full' : 'h-full'}
+                />
+              ))}
             </div>
           </div>
         </div>

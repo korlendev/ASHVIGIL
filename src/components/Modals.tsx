@@ -11,6 +11,7 @@ import {
 import { TRANSLATIONS } from '../game/i18n';
 import {
   ALL_META_UPGRADE_IDS,
+  ALL_UNLOCK_IDS,
   FLAME_FORGE_COST,
   FLAME_REROLL_COST,
   HEROES,
@@ -38,6 +39,7 @@ import type {
   FlameTier,
   HeroId,
   Language,
+  MetaUnlocks,
   MetaUpgradeId,
   MetaUpgrades,
   PassiveId,
@@ -45,12 +47,18 @@ import type {
   SigilId,
   StageClearSummary,
   TouchControlMode,
+  UnlockId,
   UpgradeOption,
   WeaponBranchChoice,
   WeaponBranches,
   WeaponId,
 } from '../game/types';
 import { useViewportProfile } from '../game/viewport';
+import {
+  TUTORIAL_PAGE_IDS,
+  resolveTutorialSwipeDelta,
+  type TutorialPageId,
+} from '../game/tutorial';
 import { SkillPixelIcon } from './HeroSkillBar';
 import { PixelSprite } from './PixelSprite';
 
@@ -1327,6 +1335,215 @@ export function ArmoryModal({
   );
 }
 
+interface UnlocksModalProps {
+  language: Language;
+  gold: number;
+  unlocks: MetaUnlocks;
+  onClose: () => void;
+}
+
+const UNLOCK_ICON_SPRITES: Record<UnlockId, SpriteName> = {
+  emberTrail: SIGIL_SPRITES.emberTrail,
+  ashBurst: SIGIL_SPRITES.ashBurst,
+  vigilShield: SIGIL_SPRITES.vigilShield,
+  twinEcho: SIGIL_SPRITES.twinEcho,
+  bloodthirst: SIGIL_SPRITES.bloodthirst,
+  blazing30s: 'coin',
+};
+
+export function UnlocksModal({
+  language,
+  gold,
+  unlocks,
+  onClose,
+}: UnlocksModalProps) {
+  const t = TRANSLATIONS[language];
+  const { isCompact } = useViewportProfile();
+  const { closing, trigger } = useAnimatedClose(onClose);
+  const bannerUrl = useMemo(() => getModalBannerUrl('armory'), []);
+  const unlockedCount = ALL_UNLOCK_IDS.filter((id) => unlocks[id]).length;
+
+  return (
+    <div
+      data-testid="unlocks-modal"
+      className={`fixed inset-0 z-40 flex items-center justify-center bg-black/84 ${
+        closing ? 'modal-backdrop-exit' : 'modal-backdrop-enter'
+      } ${isCompact ? 'safe-modal-pad' : 'safe-modal-pad-lg'}`}
+      role="dialog"
+      aria-modal="true"
+      aria-label={t.unlocksModal.title}
+    >
+      <div
+        className={`forge-panel-gold rivets relative overflow-hidden w-full flex flex-col ${
+          closing ? 'modal-panel-exit' : 'modal-panel-enter'
+        } ${
+          isCompact
+            ? 'max-w-[660px] h-[92dvh] max-h-[92dvh] p-2.5 gap-1.5'
+            : 'max-w-4xl max-h-[90dvh] p-5 gap-3'
+        }`}
+      >
+        <div
+          className={`relative overflow-hidden border-b-2 border-[#3a2a16] shrink-0 ${
+            isCompact ? '-mx-2.5 -mt-2.5 px-3 py-1.5' : '-mx-5 -mt-5 px-5 py-3.5'
+          }`}
+        >
+          <img
+            src={bannerUrl}
+            alt=""
+            aria-hidden="true"
+            className="absolute inset-0 w-full h-full object-cover opacity-85 pointer-events-none"
+            style={{ imageRendering: 'pixelated' }}
+          />
+          <div className="relative z-10 flex items-center justify-between gap-2">
+            <div>
+              <h2 className={`font-pixel text-[#ffcb57] hud-text-stroke ${isCompact ? 'text-sm' : 'text-lg sm:text-2xl'}`}>
+                {t.unlocksModal.title}{' '}
+                <span className="font-mono-num text-[#86efac]">
+                  ({unlockedCount}/{ALL_UNLOCK_IDS.length})
+                </span>
+              </h2>
+              {!isCompact && (
+                <p className="text-xs text-[#e2e8f0] hud-text-stroke mt-0.5">
+                  {t.unlocksModal.subtitle}
+                </p>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <div
+                className={`ornate-frame font-mono-num flex items-center gap-1.5 ${
+                  isCompact ? 'px-2 py-1 text-[11px]' : 'px-2.5 py-1.5 text-xs'
+                }`}
+              >
+                <PixelSprite name="coin" scale={isCompact ? 1 : 2} />
+                <span className="text-[#ffcb57] font-bold">{gold.toLocaleString()}</span>
+              </div>
+              <button
+                type="button"
+                data-testid="unlocks-close-btn"
+                onClick={() => {
+                  retroAudio.playUiClick();
+                  trigger(onClose);
+                }}
+                aria-label={t.close}
+                className={`cursor-pointer flex items-center justify-center ${
+                  isCompact ? 'min-w-[44px] min-h-[44px] -my-2 -mr-1.5' : ''
+                }`}
+              >
+                <span
+                  className={`close-x-btn glass-hover font-pixel flex items-center justify-center ${
+                    isCompact ? 'w-8 h-8 text-xs' : 'w-9 h-9 text-sm'
+                  }`}
+                >
+                  ✕
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div
+          className={`grid overflow-y-auto flex-1 min-h-0 pr-0.5 ${
+            isCompact ? 'grid-cols-2 gap-1.5' : 'grid-cols-1 sm:grid-cols-2 gap-2.5'
+          }`}
+        >
+          {ALL_UNLOCK_IDS.map((unlockId) => {
+            const isUnlocked = Boolean(unlocks[unlockId]);
+            const item = t.unlocksModal.items[unlockId];
+            const accent =
+              unlockId === 'blazing30s' ? '#ffcb57' : SIGIL_COLORS[unlockId];
+            return (
+              <div
+                key={unlockId}
+                data-testid={`unlock-card-${unlockId}`}
+                data-unlocked={isUnlocked ? '1' : '0'}
+                className={`forge-socket-card text-left flex flex-col justify-between transition-colors ${
+                  isUnlocked
+                    ? 'border-[#fbbf24]/60 bg-[#12161f]'
+                    : 'border-[#334155]/80 bg-[#0b0d13]/90 opacity-90'
+                } ${isCompact ? 'p-2 gap-1' : 'p-3.5 gap-2'}`}
+              >
+                <div className="flex items-start gap-2.5">
+                  <div
+                    className={`icon-recess flex items-center justify-center shrink-0 ${
+                      isCompact ? 'w-8 h-8' : 'w-11 h-11'
+                    } ${isUnlocked ? '' : 'grayscale opacity-70'}`}
+                    style={{ borderColor: isUnlocked ? accent : '#475569' }}
+                  >
+                    <PixelSprite
+                      name={UNLOCK_ICON_SPRITES[unlockId]}
+                      scale={isCompact ? 2 : 3}
+                    />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-1.5 flex-wrap">
+                      <span
+                        className={`font-pixel leading-tight ${
+                          isCompact ? 'text-[11px]' : 'text-xs sm:text-sm'
+                        }`}
+                        style={{ color: isUnlocked ? accent : '#cbd5e1' }}
+                      >
+                        {item.name}
+                      </span>
+                      <span
+                        className={`font-mono-num font-bold px-1.5 py-0.5 border text-[10px] ${
+                          isUnlocked
+                            ? 'bg-[#14532d]/85 border-[#4ade80]/70 text-[#86efac]'
+                            : 'bg-[#1e293b]/90 border-[#64748b] text-[#cbd5e1]'
+                        }`}
+                      >
+                        {isUnlocked
+                          ? t.unlocksModal.unlockedBadge
+                          : t.unlocksModal.lockedBadge}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                      <span className="font-mono-num text-[10px] text-[#94a3b8] uppercase">
+                        {item.tag}
+                      </span>
+                      {unlockId === 'blazing30s' && (
+                        <span className="font-mono-num text-[10px] font-bold bg-[#d99b26] text-[#140e06] px-1">
+                          {t.unlocksModal.rewardTag}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <p className={`text-[#e2e8f0] leading-relaxed ${isCompact ? 'text-[10.5px]' : 'text-xs'}`}>
+                  {item.desc}
+                </p>
+
+                <div
+                  className={`border-t border-[#262b3b] pt-1 font-mono-num leading-snug ${
+                    isCompact ? 'text-[10px]' : 'text-[11px]'
+                  } ${isUnlocked ? 'text-[#86efac]' : 'text-[#fbbf24]'}`}
+                >
+                  <span className="text-[#94a3b8]">{t.unlocksModal.conditionLabel}: </span>
+                  <span>{item.condition}</span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {!isCompact && (
+          <button
+            type="button"
+            onClick={() => {
+              retroAudio.playUiClick();
+              trigger(onClose);
+            }}
+            className="btn-iron-nav glass-hover w-full px-4 py-2 font-pixel text-xs cursor-pointer shrink-0"
+          >
+            {t.close}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 interface StageClearModalProps {
   language: Language;
   summary: StageClearSummary;
@@ -2067,6 +2284,7 @@ interface PauseModalProps {
   onResume: () => void;
   onRestart: () => void;
   onOpenSettings: () => void;
+  onOpenTutorial?: () => void;
   onTitle: () => void;
 }
 
@@ -2077,6 +2295,7 @@ export function PauseModal({
   onResume,
   onRestart,
   onOpenSettings,
+  onOpenTutorial,
   onTitle,
 }: PauseModalProps) {
   const t = TRANSLATIONS[language];
@@ -2193,19 +2412,51 @@ export function PauseModal({
           >
             ▶ {t.resume}
           </button>
-          <button
-            type="button"
-            onMouseEnter={() => retroAudio.playUiHover()}
-            onClick={() => {
-              retroAudio.playUiClick();
-              onOpenSettings();
-            }}
-            className={`btn-iron-nav glass-hover px-4 font-pixel cursor-pointer whitespace-nowrap shrink-0 ${
-              isCompact ? 'min-h-[44px] py-1.5 text-[11px]' : 'py-2.5 text-xs'
-            }`}
-          >
-            {t.settings}
-          </button>
+          {onOpenTutorial ? (
+            <div className="grid grid-cols-2 gap-1.5 shrink-0">
+              <button
+                type="button"
+                onMouseEnter={() => retroAudio.playUiHover()}
+                onClick={() => {
+                  retroAudio.playUiClick();
+                  onOpenSettings();
+                }}
+                className={`btn-iron-nav glass-hover px-3 font-pixel cursor-pointer whitespace-nowrap min-h-[44px] ${
+                  isCompact ? 'py-1.5 text-[11px]' : 'py-2.5 text-xs'
+                }`}
+              >
+                {t.settings}
+              </button>
+              <button
+                type="button"
+                data-testid="pause-tutorial-btn"
+                onMouseEnter={() => retroAudio.playUiHover()}
+                onClick={() => {
+                  retroAudio.playUiClick();
+                  onOpenTutorial();
+                }}
+                className={`btn-iron-nav glass-hover px-3 font-pixel cursor-pointer whitespace-nowrap min-h-[44px] ${
+                  isCompact ? 'py-1.5 text-[11px]' : 'py-2.5 text-xs'
+                }`}
+              >
+                {t.tutorialBtn}
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onMouseEnter={() => retroAudio.playUiHover()}
+              onClick={() => {
+                retroAudio.playUiClick();
+                onOpenSettings();
+              }}
+              className={`btn-iron-nav glass-hover px-4 font-pixel cursor-pointer whitespace-nowrap shrink-0 ${
+                isCompact ? 'min-h-[44px] py-1.5 text-[11px]' : 'py-2.5 text-xs'
+              }`}
+            >
+              {t.settings}
+            </button>
+          )}
           <button
             type="button"
             onMouseEnter={() => retroAudio.playUiHover()}
@@ -2917,6 +3168,43 @@ export function GameOverModal({
             </div>
           )}
 
+          {summary.newlyUnlocked && summary.newlyUnlocked.length > 0 && (
+            <div
+              data-testid="gameover-newly-unlocked"
+              className={`forge-socket-card text-left border-[#fbbf24]/70 ${
+                isCompact ? 'p-1.5' : 'p-2.5 mb-2'
+              }`}
+            >
+              <div
+                className={`font-pixel text-[#ffcb57] ${
+                  isCompact ? 'text-[10.5px] mb-1' : 'text-[11px] mb-1.5'
+                }`}
+              >
+                ✦ {t.unlocksModal.newUnlocksTitle}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {summary.newlyUnlocked.map((unlockId) => {
+                  const item = t.unlocksModal.items[unlockId];
+                  return (
+                    <div
+                      key={unlockId}
+                      data-testid={`gameover-unlock-${unlockId}`}
+                      className="flex items-center gap-1.5 px-2 py-1 bg-[#14171f] border border-[#fbbf24]/50"
+                    >
+                      <PixelSprite name={UNLOCK_ICON_SPRITES[unlockId]} scale={1} />
+                      <span className="font-semibold text-[#fef08a] text-xs">{item.name}</span>
+                      {unlockId === 'blazing30s' && (
+                        <span className="font-mono-num text-[10px] font-bold bg-[#d99b26] text-[#140e06] px-1">
+                          {t.unlocksModal.rewardTag}
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <div className={`font-mono-num text-[#cbd5e1] ${isCompact ? 'text-[11px]' : 'text-[11px] mb-2'}`}>
             {t.waveLabel} {summary.wave} · {t.lvShortPrefix}
             {summary.level} · {t.bestScore} {summary.bestScore.toLocaleString()}
@@ -2970,6 +3258,662 @@ export function GameOverModal({
           >
             {t.titleBtn}
           </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function TutorialPixelScene({
+  pageId,
+  language,
+  compact,
+}: {
+  pageId: TutorialPageId;
+  language: Language;
+  compact: boolean;
+}) {
+  const spriteScale = compact ? 2 : 3;
+  const smallScale = compact ? 1 : 2;
+  const isVi = language === 'vi';
+
+  return (
+    <div
+      data-testid={`tutorial-scene-${pageId}`}
+      aria-hidden="true"
+      className={`relative overflow-hidden border-2 border-[#343b48] bg-[#090c10] flex items-center justify-center shrink-0 select-none ${
+        compact ? 'h-[124px] w-full' : 'h-[138px] w-full'
+      }`}
+      style={{
+        backgroundImage:
+          'radial-gradient(circle at 50% 48%, rgba(217, 155, 56, 0.14) 0%, rgba(9, 12, 16, 0.96) 76%)',
+      }}
+    >
+      {/* Corner pixel floor grid accent */}
+      <div
+        className="absolute inset-0 opacity-20 pointer-events-none"
+        style={{
+          backgroundImage:
+            'linear-gradient(to right, #232a36 1px, transparent 1px), linear-gradient(to bottom, #232a36 1px, transparent 1px)',
+          backgroundSize: '16px 16px',
+        }}
+      />
+
+      {pageId === 'goal' && (
+        <div className="relative z-10 flex flex-col items-center gap-2">
+          <div className="flex items-end gap-3">
+            <div className="tut-flame-flicker">
+              <PixelSprite name="torch" scale={smallScale} />
+            </div>
+            <div className="tut-bob">
+              <PixelSprite name="archer" scale={spriteScale} />
+            </div>
+            <div className="flex items-end gap-2 tut-patrol">
+              <PixelSprite name="slime" scale={smallScale} />
+              <PixelSprite name="skeleton" scale={smallScale} />
+            </div>
+          </div>
+          <div className="font-mono-num text-[10px] font-bold tracking-wide text-[#ffcb57] bg-[#12161c]/90 border border-[#475569] px-2 py-0.5">
+            420s · 5 {isVi ? 'Ải' : 'Stages'} · ∞
+          </div>
+        </div>
+      )}
+
+      {pageId === 'controls' && (
+        <div className="relative z-10 flex items-center justify-around w-full px-3 gap-2">
+          {/* Left: Joystick / WASD + Hero */}
+          <div className="flex flex-col items-center gap-1.5">
+            <div className="w-11 h-11 rounded-full border-2 border-[#64748b] bg-[#0f1318] flex items-center justify-center relative">
+              <div className="w-4 h-4 rounded-full bg-[#ffd35a] border border-[#140e06] tut-patrol" />
+            </div>
+            <span className="font-mono-num text-[9.5px] font-bold text-[#cbd5e1]">
+              WASD / JOYSTICK
+            </span>
+          </div>
+
+          {/* Center: Hero dashing */}
+          <div className="tut-dash-slide flex items-center gap-1">
+            <span className="w-2 h-2 bg-[#f59e0b]/40 inline-block" />
+            <span className="w-2.5 h-2.5 bg-[#fbbf24]/70 inline-block" />
+            <PixelSprite name="knight" scale={spriteScale} />
+          </div>
+
+          {/* Right: Dash + Skill slots */}
+          <div className="flex flex-col items-center gap-1">
+            <div className="flex items-center gap-1">
+              {(['Q', 'E', 'F'] as const).map((k) => (
+                <span
+                  key={k}
+                  className="font-mono-num text-[9.5px] font-bold px-1.5 py-0.5 bg-[#1a2029] border border-[#d99b38] text-[#ffcb57]"
+                >
+                  {k}
+                </span>
+              ))}
+            </div>
+            <span className="font-mono-num text-[9.5px] font-bold text-[#86efac]">
+              {isVi ? 'SPACE · LƯỚT/CHẠY' : 'SPACE · DASH/SPRINT'}
+            </span>
+          </div>
+        </div>
+      )}
+
+      {pageId === 'pickups' && (
+        <div className="relative z-10 flex flex-col items-center gap-2">
+          <div className="flex items-center gap-3">
+            <div className="tut-bob" style={{ animationDelay: '0ms' }}>
+              <PixelSprite name="gem" scale={spriteScale} />
+            </div>
+            <div className="tut-bob" style={{ animationDelay: '180ms' }}>
+              <PixelSprite name="coin" scale={spriteScale} />
+            </div>
+            <div className="tut-bob" style={{ animationDelay: '360ms' }}>
+              <PixelSprite name="heart" scale={spriteScale} />
+            </div>
+            <div className="tut-bob" style={{ animationDelay: '540ms' }}>
+              <PixelSprite name="magnet" scale={spriteScale} />
+            </div>
+            <div className="tut-bob relative" style={{ animationDelay: '720ms' }}>
+              <PixelSprite name="chest" scale={spriteScale} />
+            </div>
+          </div>
+          <div className="font-mono-num text-[10px] font-semibold text-[#cbd5e1] bg-[#12161c]/90 border border-[#3c4356] px-2 py-0.5">
+            XP · {isVi ? 'Vàng' : 'Gold'} · HP · {isVi ? 'Rương Boss' : 'Boss Chest'}
+          </div>
+        </div>
+      )}
+
+      {pageId === 'levelup' && (
+        <div className="relative z-10 flex flex-col items-center gap-2">
+          <div className="flex items-center gap-2">
+            <div className="flex flex-col items-center p-1 bg-[#141920] border border-[#475569]">
+              <PixelSprite name="xbow" scale={smallScale} />
+              <span className="font-mono-num text-[9px] text-[#ffcb57] font-bold">Lv.5</span>
+            </div>
+            <span className="font-pixel text-xs text-[#94a3b8]">+</span>
+            <div className="flex flex-col items-center p-1 bg-[#141920] border border-[#475569]">
+              <PixelSprite name="boots" scale={smallScale} />
+              <span className="font-mono-num text-[9px] text-[#86efac] font-bold">Lv.1</span>
+            </div>
+            <span className="font-pixel text-xs text-[#ffcb57]">▸</span>
+            <div className="tut-bob flex flex-col items-center p-1 bg-[#2b1f0e] border-2 border-[#fbbf24]">
+              <PixelSprite name="bignbow" scale={smallScale} />
+              <span className="font-pixel text-[8.5px] text-[#fde047]">
+                {isVi ? 'THỨC TỈNH' : 'EVOLVE'}
+              </span>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 font-mono-num text-[9.5px] text-[#cbd5e1]">
+            <span className="inline-flex items-center gap-1">
+              <PixelSprite name="edge" scale={1} /> +3%
+            </span>
+            <span>·</span>
+            <span className="inline-flex items-center gap-1">
+              <PixelSprite name="heart" scale={1} /> +35
+            </span>
+            <span>·</span>
+            <span className="inline-flex items-center gap-1">
+              <PixelSprite name="coin" scale={1} /> +25G
+            </span>
+          </div>
+        </div>
+      )}
+
+      {pageId === 'flame' && (
+        <div className="relative z-10 flex flex-col items-center w-[86%] gap-2">
+          <div className="flex items-center gap-2">
+            <div className="tut-flame-flicker">
+              <PixelSprite name="burn" scale={smallScale} />
+            </div>
+            <span className="font-mono-num text-xs font-bold text-[#fde047]">
+              0 ── 33 ── 66 ── 100
+            </span>
+          </div>
+          <div className="relative w-full h-4 bg-[#14161a] border-2 border-[#595241] overflow-hidden">
+            <div
+              className="h-full bg-gradient-to-r from-[#9a3412] via-[#f97316] to-[#fde047] tut-flame-flicker"
+              style={{ width: '82%' }}
+            />
+            <span className="absolute inset-y-0 left-[33.3%] w-[2px] bg-[#0b0c10]" />
+            <span className="absolute inset-y-0 left-[66.6%] w-[2px] bg-[#0b0c10]" />
+          </div>
+          <div className="grid grid-cols-3 w-full text-center font-mono-num text-[9.5px] font-bold">
+            <span className="text-[#94a3b8]">
+              {isVi ? 'Tàn x0.7 Sáng' : 'Ember 0.7x'}
+            </span>
+            <span className="text-[#fbbf24]">
+              {isVi ? 'Cháy x1.1 ST' : 'Burn 1.1x'}
+            </span>
+            <span className="text-[#fde047]">
+              {isVi ? 'Bùng x1.2 ST' : 'Blaze 1.2x'}
+            </span>
+          </div>
+        </div>
+      )}
+
+      {pageId === 'flameActions' && (
+        <div className="relative z-10 flex items-center justify-center gap-2.5 w-full px-3">
+          <div className="flex flex-col items-center px-2 py-1.5 bg-[#181c22] border-2 border-[#d97706]">
+            <span className="font-pixel text-[10px] text-[#fff6dc]">[Z] {isVi ? 'ĐỔI' : 'REROLL'}</span>
+            <span className="font-mono-num text-[9.5px] font-bold text-[#fbbf24]">-20 🔥</span>
+          </div>
+          <div className="tut-bob flex flex-col items-center px-2.5 py-1.5 bg-[#261a0e] border-2 border-[#fbbf24]">
+            <PixelSprite name="saw" scale={smallScale} />
+            <span className="font-mono-num text-[10px] font-bold text-[#86efac]">
+              Lv.2 ▸ Lv.4
+            </span>
+          </div>
+          <div className="flex flex-col items-center px-2 py-1.5 bg-[#2a150c] border-2 border-[#ea580c]">
+            <span className="font-pixel text-[10px] text-[#fff6dc]">[X] {isVi ? 'NUNG' : 'FORGE'}</span>
+            <span className="font-mono-num text-[9.5px] font-bold text-[#fb923c]">-40 🔥</span>
+          </div>
+        </div>
+      )}
+
+      {pageId === 'branches' && (
+        <div className="relative z-10 flex items-center justify-center gap-2 w-full px-2">
+          <div className="flex flex-col items-center p-1 bg-[#141920] border border-[#595241]">
+            <PixelSprite name="xbow" scale={smallScale} />
+            <span className="font-mono-num text-[9.5px] font-bold text-[#ffcb57]">Lv.3</span>
+          </div>
+          <span className="font-pixel text-xs text-[#94a3b8]">▸</span>
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center gap-1.5 px-2 py-1 bg-[#131d29] border border-[#60a5fa] tut-bob">
+              <span className="font-mono-num text-[9.5px] font-bold text-[#60a5fa]">[1] A</span>
+              <span className="font-mono-num text-[9.5px] text-[#e2e8f0]">
+                {isVi ? 'Xuyên +3' : 'Pierce +3'}
+              </span>
+            </div>
+            <div
+              className="flex items-center gap-1.5 px-2 py-1 bg-[#12211a] border border-[#4ade80] tut-bob"
+              style={{ animationDelay: '350ms' }}
+            >
+              <span className="font-mono-num text-[9.5px] font-bold text-[#4ade80]">[2] B</span>
+              <span className="font-mono-num text-[9.5px] text-[#e2e8f0]">
+                {isVi ? 'Nảy x2 (160px)' : 'Bounce x2 (160px)'}
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {pageId === 'boss' && (
+        <div className="relative z-10 flex items-center justify-between w-full px-4">
+          <div className="relative flex items-center">
+            {/* Boss + floating golden crown */}
+            <div className="relative flex flex-col items-center">
+              <div className="tut-bob -mb-1 z-10">
+                <PixelSprite name="relicCrown" scale={1} />
+              </div>
+              <BossSpriteCanvas bossKey="hacVuong" compact={true} alt="" />
+            </div>
+            {/* 110 degree / 110px red warning cone */}
+            <svg
+              width="66"
+              height="68"
+              viewBox="0 0 66 68"
+              className="tut-cone-warn -ml-2 pointer-events-none origin-left"
+              aria-hidden="true"
+            >
+              <path
+                d="M 2 34 L 58 6 A 64 64 0 0 1 58 62 Z"
+                fill="rgba(239, 68, 68, 0.34)"
+                stroke="#ef4444"
+                strokeWidth="2"
+              />
+            </svg>
+          </div>
+          <div className="flex flex-col items-end gap-1">
+            <div className="tut-dash-slide">
+              <PixelSprite name="archer" scale={smallScale} />
+            </div>
+            <span className="font-mono-num text-[9.5px] font-bold text-[#fca5a5]">
+              110° · 110px · &gt;260px
+            </span>
+          </div>
+        </div>
+      )}
+
+      {pageId === 'sigils' && (
+        <div className="relative z-10 flex flex-col items-center gap-2">
+          <div className="flex items-center gap-2">
+            <PixelSprite name="chest" scale={smallScale} />
+            <span className="font-mono-num text-[10px] font-bold text-[#ffcb57]">
+              ▸ 3/3 {isVi ? 'ẤN BOSS' : 'SIGILS'}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            {(
+              [
+                ['burn', '#fb923c'],
+                ['nova', '#f87171'],
+                ['relicShield', '#7dd3fc'],
+                ['relicFang', '#e11d48'],
+                ['relicHourglass', '#c084fc'],
+              ] as const
+            ).map(([sprite, color], idx) => (
+              <div
+                key={sprite}
+                className="tut-bob p-1 bg-[#14171f] border"
+                style={{ borderColor: color, animationDelay: `${idx * 160}ms` }}
+              >
+                <PixelSprite name={sprite} scale={smallScale} />
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {pageId === 'bonfire' && (
+        <div className="relative z-10 flex items-center justify-around w-full px-4">
+          <div className="flex items-center gap-1 tut-arrow-beacon">
+            <span className="font-pixel text-xs text-[#fb923c]">▶</span>
+            <PixelSprite name="burn" scale={1} />
+          </div>
+          <div className="relative flex items-center justify-center w-20 h-20">
+            <div className="tut-ring-pulse absolute inset-0 rounded-full border-2 border-dashed border-[#fb923c]" />
+            <div className="tut-flame-flicker">
+              <PixelSprite name="campfire" scale={smallScale} />
+            </div>
+          </div>
+          <div className="flex flex-col font-mono-num text-[9.5px] font-bold gap-0.5 text-left">
+            <span className="text-[#86efac]">[1] +30% HP</span>
+            <span className="text-[#fbbf24]">[2] 100 🔥</span>
+            <span className="text-[#fda4af]">[3] -20% ▸ Ấn</span>
+          </div>
+        </div>
+      )}
+
+      {pageId === 'tips' && (
+        <div className="relative z-10 flex items-center justify-between w-full px-5">
+          {/* Lit torch safe pocket */}
+          <div
+            className="flex items-end gap-2 px-3 py-2 rounded-full"
+            style={{
+              background:
+                'radial-gradient(circle, rgba(255, 210, 74, 0.28) 0%, rgba(255, 210, 74, 0) 72%)',
+            }}
+          >
+            <div className="tut-flame-flicker">
+              <PixelSprite name="torch" scale={smallScale} />
+            </div>
+            <PixelSprite name="archer" scale={smallScale} />
+          </div>
+
+          {/* Glowing monster eyes in outer shadow */}
+          <div className="flex flex-col gap-2.5 pr-1">
+            {[
+              ['#ff4a3a', '0ms'],
+              ['#ffd24a', '400ms'],
+              ['#8ae8f0', '800ms'],
+            ].map(([eyeColor, delay]) => (
+              <div
+                key={eyeColor}
+                className="tut-eyes-blink flex items-center gap-1.5"
+                style={{ animationDelay: delay }}
+              >
+                <span
+                  className="w-2 h-1.5 inline-block"
+                  style={{
+                    backgroundColor: eyeColor,
+                    boxShadow: `0 0 8px ${eyeColor}`,
+                  }}
+                />
+                <span
+                  className="w-2 h-1.5 inline-block"
+                  style={{
+                    backgroundColor: eyeColor,
+                    boxShadow: `0 0 8px ${eyeColor}`,
+                  }}
+                />
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface TutorialModalProps {
+  language: Language;
+  pageIndex: number;
+  slideDir: 'next' | 'prev';
+  onChangePage: (nextIndex: number) => void;
+  onClose: () => void;
+  onOpenHandbook: () => void;
+}
+
+export function TutorialModal({
+  language,
+  pageIndex,
+  slideDir,
+  onChangePage,
+  onClose,
+  onOpenHandbook,
+}: TutorialModalProps) {
+  const t = TRANSLATIONS[language];
+  const { isCompact } = useViewportProfile();
+  const { closing, trigger } = useAnimatedClose(onClose);
+  const bannerUrl = useMemo(() => getModalBannerUrl('handbook'), []);
+  const swipeStartXRef = useRef<number | null>(null);
+
+  const totalPages = TUTORIAL_PAGE_IDS.length;
+  const safeIndex = Math.max(0, Math.min(totalPages - 1, pageIndex));
+  const pageId = TUTORIAL_PAGE_IDS[safeIndex];
+  const pageCopy = t.tutorialModal.pages[pageId];
+  const isFirst = safeIndex === 0;
+  const isLast = safeIndex === totalPages - 1;
+
+  const goPrev = () => {
+    if (isFirst || closing) return;
+    retroAudio.playUiClick();
+    onChangePage(safeIndex - 1);
+  };
+
+  const goNext = () => {
+    if (isLast || closing) return;
+    retroAudio.playUiClick();
+    onChangePage(safeIndex + 1);
+  };
+
+  return (
+    <div
+      data-testid="tutorial-modal"
+      className={`fixed inset-0 z-[45] flex items-center justify-center bg-black/84 ${
+        closing ? 'modal-backdrop-exit' : 'modal-backdrop-enter'
+      } ${isCompact ? 'safe-modal-pad' : 'safe-modal-pad-lg'}`}
+      role="dialog"
+      aria-modal="true"
+      aria-label={t.tutorialModal.title}
+    >
+      <div
+        onPointerDown={(e) => {
+          const target = e.target as HTMLElement | null;
+          if (target?.closest('button')) {
+            swipeStartXRef.current = null;
+            return;
+          }
+          swipeStartXRef.current = e.clientX;
+        }}
+        onPointerUp={(e) => {
+          if (swipeStartXRef.current === null) return;
+          const dx = e.clientX - swipeStartXRef.current;
+          swipeStartXRef.current = null;
+          const delta = resolveTutorialSwipeDelta(dx, 36);
+          if (delta === 1 && !isLast) {
+            goNext();
+          } else if (delta === -1 && !isFirst) {
+            goPrev();
+          }
+        }}
+        className={`forge-panel-gold rivets relative overflow-hidden w-full flex flex-col touch-pan-y ${
+          closing ? 'modal-panel-exit' : 'modal-panel-enter'
+        } ${
+          isCompact
+            ? 'max-w-[630px] max-h-[92dvh] p-2.5 gap-1.5'
+            : 'max-w-xl max-h-[90dvh] p-5 sm:p-6 gap-3'
+        }`}
+      >
+        {/* Header Banner */}
+        <div
+          className={`relative overflow-hidden border-b-2 border-[#343b48] shrink-0 ${
+            isCompact ? '-mx-2.5 -mt-2.5 px-3 py-1.5' : '-mx-5 -mt-5 sm:-mx-6 sm:-mt-6 px-5 py-3'
+          }`}
+        >
+          <img
+            src={bannerUrl}
+            alt=""
+            aria-hidden="true"
+            className="absolute inset-0 w-full h-full object-cover opacity-80 pointer-events-none"
+            style={{ imageRendering: 'pixelated' }}
+          />
+          <div className="relative z-10 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <PixelSprite name="torch" scale={isCompact ? 1 : 2} />
+              <div className="min-w-0">
+                <h2
+                  className={`font-pixel text-[#ffcb57] hud-text-stroke truncate ${
+                    isCompact ? 'text-xs' : 'text-lg sm:text-xl'
+                  }`}
+                >
+                  {t.tutorialModal.title}
+                </h2>
+                <div className="font-mono-num text-[10px] text-[#cbd5e1] hud-text-stroke truncate">
+                  {t.tutorialModal.pageLabel} {safeIndex + 1}/{totalPages} · {pageCopy.tag}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                data-testid="tutorial-skip-btn"
+                onClick={() => {
+                  retroAudio.playUiClick();
+                  trigger(onClose);
+                }}
+                className={`btn-iron-nav glass-hover font-pixel cursor-pointer flex items-center justify-center ${
+                  isCompact ? 'min-h-[44px] -my-1.5 px-2.5 text-[10.5px]' : 'h-9 px-3 text-[11px]'
+                }`}
+              >
+                {t.tutorialModal.skipBtn}
+              </button>
+              <button
+                type="button"
+                data-testid="tutorial-close-btn"
+                aria-label={t.close}
+                onClick={() => {
+                  retroAudio.playUiClick();
+                  trigger(onClose);
+                }}
+                className={`cursor-pointer flex items-center justify-center ${
+                  isCompact ? 'min-w-[44px] min-h-[44px] -my-1.5 -mr-1.5' : ''
+                }`}
+              >
+                <span
+                  className={`close-x-btn glass-hover font-pixel flex items-center justify-center ${
+                    isCompact ? 'w-8 h-8 text-xs' : 'w-9 h-9 text-sm'
+                  }`}
+                >
+                  X
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Animated Page Content (no internal scroll: fits <= 1 viewport height) */}
+        <div
+          key={`${pageId}-${safeIndex}`}
+          className={`${slideDir === 'next' ? 'tut-slide-next' : 'tut-slide-prev'} flex-1 min-h-0 ${
+            isCompact
+              ? 'grid grid-cols-[195px_minmax(0,1fr)] items-center gap-2.5'
+              : 'flex flex-col gap-3'
+          }`}
+        >
+          <TutorialPixelScene pageId={pageId} language={language} compact={isCompact} />
+
+          <div className="flex flex-col justify-center min-w-0 text-left">
+            <h3
+              className={`font-pixel text-[#f2cf7e] hud-text-stroke leading-snug ${
+                isCompact ? 'text-xs mb-1' : 'text-base sm:text-lg mb-2'
+              }`}
+            >
+              {pageCopy.title}
+            </h3>
+            <ul className={`list-none p-0 m-0 flex flex-col ${isCompact ? 'gap-1' : 'gap-2'}`}>
+              {pageCopy.lines.map((line, idx) => (
+                <li
+                  key={idx}
+                  className={`flex items-start gap-1.5 text-[#e2e8f0] leading-snug ${
+                    isCompact ? 'text-[11px]' : 'text-xs sm:text-sm'
+                  }`}
+                >
+                  <span className="text-[#fbbf24] shrink-0 font-mono-num" aria-hidden="true">
+                    ▸
+                  </span>
+                  <span>{line}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+
+        {/* Progress Dots */}
+        <div className="flex items-center justify-center gap-1.5 shrink-0" role="tablist" aria-label={t.tutorialModal.pageLabel}>
+          {TUTORIAL_PAGE_IDS.map((pid, idx) => {
+            const active = idx === safeIndex;
+            return (
+              <button
+                key={pid}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                aria-label={`${t.tutorialModal.pageLabel} ${idx + 1}`}
+                data-testid={`tutorial-dot-${idx}`}
+                onClick={() => {
+                  if (idx === safeIndex || closing) return;
+                  retroAudio.playUiClick();
+                  onChangePage(idx);
+                }}
+                className={`cursor-pointer p-1 flex items-center justify-center ${
+                  isCompact ? 'min-w-[22px] min-h-[24px]' : 'min-w-[24px] min-h-[24px]'
+                }`}
+              >
+                <span
+                  className={`block transition-all duration-200 ${
+                    active ? 'w-5 h-2 bg-[#ffcb57]' : 'w-2 h-2 bg-[#475569] hover:bg-[#94a3b8]'
+                  }`}
+                />
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Bottom Navigation Bar (44px+ touch targets) */}
+        <div className="flex items-center justify-between gap-2 shrink-0">
+          <button
+            type="button"
+            data-testid="tutorial-prev-btn"
+            disabled={isFirst || closing}
+            onClick={goPrev}
+            className={`min-h-[44px] px-3 font-pixel text-xs flex items-center justify-center whitespace-nowrap ${
+              isFirst
+                ? 'bg-[#12151b] border-2 border-[#2a303d] text-[#475569] cursor-not-allowed'
+                : 'btn-iron-nav glass-hover cursor-pointer'
+            }`}
+          >
+            ◀ {t.tutorialModal.prevBtn}
+          </button>
+
+          <span className="hidden sm:inline font-mono-num text-[10px] text-[#94a3b8] text-center truncate">
+            {isCompact ? t.tutorialModal.swipeHint : t.tutorialModal.keysHint}
+          </span>
+
+          {isLast ? (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                data-testid="tutorial-open-handbook-btn"
+                disabled={closing}
+                onClick={() => {
+                  retroAudio.playUiClick();
+                  trigger(onOpenHandbook);
+                }}
+                className={`btn-iron-nav glass-hover min-h-[44px] px-3 font-pixel cursor-pointer whitespace-nowrap ${
+                  isCompact ? 'text-[11px]' : 'text-xs'
+                }`}
+              >
+                {t.tutorialModal.openHandbookBtn}
+              </button>
+              <button
+                type="button"
+                data-testid="tutorial-finish-btn"
+                disabled={closing}
+                onClick={() => {
+                  retroAudio.playUiClick();
+                  trigger(onClose);
+                }}
+                className={`btn-forge-start glass-hover min-h-[44px] px-3.5 font-pixel cursor-pointer whitespace-nowrap ${
+                  isCompact ? 'text-[11px]' : 'text-xs sm:text-sm'
+                }`}
+              >
+                ▶ {t.tutorialModal.finishBtn}
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              data-testid="tutorial-next-btn"
+              disabled={closing}
+              onClick={goNext}
+              className={`btn-forge-start glass-hover min-h-[44px] px-4 font-pixel cursor-pointer whitespace-nowrap ${
+                isCompact ? 'text-xs' : 'text-xs sm:text-sm'
+              }`}
+            >
+              {t.tutorialModal.nextBtn} ▶
+            </button>
+          )}
         </div>
       </div>
     </div>

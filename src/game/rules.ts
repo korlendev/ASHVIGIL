@@ -9,11 +9,13 @@ import type {
   HeroId,
   MapId,
   MetaSaveData,
+  MetaUnlocks,
   MetaUpgradeId,
   MetaUpgrades,
   PassiveId,
   PassiveLevels,
   SigilId,
+  UnlockId,
   UpgradeOption,
   WaveDifficulty,
   WeaponBranchChoice,
@@ -25,10 +27,16 @@ import type {
 } from './types';
 
 export const RUN_TARGET_SECONDS = 180;
+export const STANDARD_RUN_TARGET_SECONDS = 420;
+export const STANDARD_TIME_SCALE = STANDARD_RUN_TARGET_SECONDS / RUN_TARGET_SECONDS;
 export const MINI_BOSS_1_SECONDS = 48;
 export const MINI_BOSS_2_SECONDS = 88;
 export const OVERLORD_SPAWN_SECONDS = 122;
 export const BOSS_SPAWN_SECONDS = 152;
+export const STANDARD_MINI_BOSS_1_SECONDS = 90;
+export const STANDARD_MINI_BOSS_2_SECONDS = 180;
+export const STANDARD_OVERLORD_SPAWN_SECONDS = 270;
+export const STANDARD_BOSS_SPAWN_SECONDS = 390;
 export const MAX_WEAPON_LEVEL = 5;
 export const MAX_PASSIVE_LEVEL = 5;
 export const MAX_WEAPON_SLOTS = 5;
@@ -67,6 +75,21 @@ export const ALL_SIGIL_IDS: readonly SigilId[] = [
   'bloodthirst',
   'twinEcho',
 ];
+export const ALL_UNLOCK_IDS: readonly UnlockId[] = [
+  'emberTrail',
+  'ashBurst',
+  'vigilShield',
+  'twinEcho',
+  'bloodthirst',
+  'blazing30s',
+];
+export const DEFAULT_UNLOCKED_IDS: readonly UnlockId[] = [
+  'emberTrail',
+  'ashBurst',
+  'vigilShield',
+];
+export const BLAZING_UNLOCK_STREAK_SEC = 30;
+export const BLAZING_UNLOCK_GOLD_REWARD = 200;
 export const MAX_SIGILS = 3;
 export const ASH_TRAIL_DURATION_SEC = 2;
 export const ASH_TRAIL_TICK_SEC = 0.5;
@@ -90,7 +113,8 @@ export const SIGIL_COLORS: Record<SigilId, string> = {
   twinEcho: '#c084fc',
 };
 
-export const BONFIRE_STANDARD_TIMES: readonly number[] = [65, 135];
+export const BONFIRE_STANDARD_TIMES: readonly number[] = [135, 300];
+export const BONFIRE_CAMPAIGN_TIMES: readonly number[] = [65, 135];
 export const BONFIRE_ENDLESS_FIRST_SEC = 65;
 export const BONFIRE_ENDLESS_INTERVAL_SEC = 150;
 export const BONFIRE_LIFETIME_SEC = 25;
@@ -128,6 +152,8 @@ export const BONUS_UPGRADE_OPTIONS: readonly UpgradeOption[] = [
   },
 ];
 
+export const BASE_FROST_SPEED_FACTOR = 0.58;
+
 export const WEAPON_BRANCH_TABLE: Partial<Record<WeaponId, WeaponBranchConfig>> = {
   pulse: {
     weaponId: 'pulse',
@@ -151,6 +177,94 @@ export const WEAPON_BRANCH_TABLE: Partial<Record<WeaponId, WeaponBranchConfig>> 
             range: 160,
             damageMult: 0.7,
           },
+        },
+      },
+    },
+  },
+  blades: {
+    weaponId: 'blades',
+    unlockLevel: 3,
+    branches: {
+      A: {
+        choice: 'A',
+        accentColor: '#f2cf7e',
+        effect: {
+          rangeMult: 1.35,
+        },
+      },
+      B: {
+        choice: 'B',
+        accentColor: '#e0604c',
+        effect: {
+          throwSawEverySec: 3,
+          throwSawDistance: 220,
+        },
+      },
+    },
+  },
+  arc: {
+    weaponId: 'arc',
+    unlockLevel: 3,
+    branches: {
+      A: {
+        choice: 'A',
+        accentColor: '#7dd3fc',
+        effect: {
+          countAdd: 3,
+          damageMult: 0.7,
+        },
+      },
+      B: {
+        choice: 'B',
+        accentColor: '#fde047',
+        effect: {
+          countOverride: 1,
+          damageMult: 2.2,
+        },
+      },
+    },
+  },
+  nova: {
+    weaponId: 'nova',
+    unlockLevel: 3,
+    branches: {
+      A: {
+        choice: 'A',
+        accentColor: '#38bdf8',
+        effect: {
+          novaFrostSlowStrengthMult: 1.5,
+          novaFrostDurationMult: 1.5,
+        },
+      },
+      B: {
+        choice: 'B',
+        accentColor: '#fb923c',
+        effect: {
+          novaBurnDurationMult: 2,
+        },
+      },
+    },
+  },
+  seeker: {
+    weaponId: 'seeker',
+    unlockLevel: 3,
+    branches: {
+      A: {
+        choice: 'A',
+        accentColor: '#c084fc',
+        effect: {
+          countMult: 2,
+          damageMult: 0.6,
+        },
+      },
+      B: {
+        choice: 'B',
+        accentColor: '#f97316',
+        effect: {
+          countMult: 0.5,
+          minCount: 1,
+          seekerExplodeRadius: 60,
+          seekerExplodeDamageMult: 0.8,
         },
       },
     },
@@ -239,6 +353,104 @@ export function resolveProjectileBounceStep<T extends BounceTargetCandidate>(par
     nextDamage: Math.max(1, Math.round(params.damage * params.bounceDamageMult)),
     nextBouncesLeft: params.bouncesLeft - 1,
   };
+}
+
+export interface SawBoomerangStepResult {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  traveled: number;
+  returning: boolean;
+  turnedAround: boolean;
+  finished: boolean;
+}
+
+export function resolveSawBoomerangStep(params: {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  traveled: number;
+  maxOutDist: number;
+  returning: boolean;
+  speed: number;
+  playerX: number;
+  playerY: number;
+  dt: number;
+  catchRadius?: number;
+}): SawBoomerangStepResult {
+  const dt = Math.max(0, params.dt);
+  const catchRadius = params.catchRadius ?? 20;
+  const speed = params.speed > 0 ? params.speed : 440;
+
+  if (!params.returning) {
+    const nx = params.x + params.vx * dt;
+    const ny = params.y + params.vy * dt;
+    const stepDist = Math.hypot(params.vx, params.vy) * dt;
+    const nextTraveled = params.traveled + stepDist;
+    if (nextTraveled >= params.maxOutDist) {
+      const dx = params.playerX - nx;
+      const dy = params.playerY - ny;
+      const d = Math.hypot(dx, dy) || 1;
+      return {
+        x: nx,
+        y: ny,
+        vx: (dx / d) * speed,
+        vy: (dy / d) * speed,
+        traveled: nextTraveled,
+        returning: true,
+        turnedAround: true,
+        finished: false,
+      };
+    }
+    return {
+      x: nx,
+      y: ny,
+      vx: params.vx,
+      vy: params.vy,
+      traveled: nextTraveled,
+      returning: false,
+      turnedAround: false,
+      finished: false,
+    };
+  }
+
+  const dx = params.playerX - params.x;
+  const dy = params.playerY - params.y;
+  const dist = Math.hypot(dx, dy);
+  const stepDist = speed * dt;
+  if (dist <= Math.max(catchRadius, stepDist)) {
+    return {
+      x: params.playerX,
+      y: params.playerY,
+      vx: 0,
+      vy: 0,
+      traveled: params.traveled + dist,
+      returning: true,
+      turnedAround: false,
+      finished: true,
+    };
+  }
+  const vx = (dx / dist) * speed;
+  const vy = (dy / dist) * speed;
+  return {
+    x: params.x + vx * dt,
+    y: params.y + vy * dt,
+    vx,
+    vy,
+    traveled: params.traveled + stepDist,
+    returning: true,
+    turnedAround: false,
+    finished: false,
+  };
+}
+
+export function computeSeekerExplosionDamage(
+  projectileDamage: number,
+  explodeDamageMult = 0.8
+): number {
+  return Math.max(1, Math.round(projectileDamage * explodeDamageMult));
 }
 
 export const CAMPAIGN_STAGE_ORDER: MapId[] = [
@@ -394,10 +606,79 @@ export function getCampaignBossForSequence(
   return ALL_BOSS_ORDER[Math.max(0, Math.min(ALL_BOSS_ORDER.length - 1, idx))];
 }
 
+export function createDefaultMetaUnlocks(): MetaUnlocks {
+  return {
+    emberTrail: true,
+    ashBurst: true,
+    vigilShield: true,
+    twinEcho: false,
+    bloodthirst: false,
+    blazing30s: false,
+  };
+}
+
+export function sanitizeMetaUnlocks(raw: unknown): MetaUnlocks {
+  const out = createDefaultMetaUnlocks();
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return out;
+  }
+  const obj = raw as Record<string, unknown>;
+  for (const id of ALL_UNLOCK_IDS) {
+    if (DEFAULT_UNLOCKED_IDS.includes(id)) {
+      out[id] = true;
+    } else {
+      out[id] = obj[id] === true;
+    }
+  }
+  return out;
+}
+
+export function parseMetaSaveData(rawJson: string | null, legacyBest = 0): MetaSaveData {
+  const safeLegacyBest = Math.max(0, Number.isFinite(legacyBest) ? Math.floor(legacyBest) : 0);
+  if (!rawJson) {
+    return {
+      gold: 0,
+      bestScore: safeLegacyBest,
+      upgrades: createDefaultMetaUpgrades(),
+      unlocks: createDefaultMetaUnlocks(),
+    };
+  }
+  try {
+    const parsed = JSON.parse(rawJson) as Partial<MetaSaveData> | null;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return {
+        gold: 0,
+        bestScore: safeLegacyBest,
+        upgrades: createDefaultMetaUpgrades(),
+        unlocks: createDefaultMetaUnlocks(),
+      };
+    }
+    const upgrades: MetaUpgrades = createDefaultMetaUpgrades();
+    const rawUpgrades = (parsed.upgrades || {}) as Partial<Record<MetaUpgradeId, number>>;
+    for (const id of ALL_META_UPGRADE_IDS) {
+      upgrades[id] = Math.min(MAX_META_RANK, Math.max(0, Number(rawUpgrades[id]) || 0));
+    }
+    return {
+      gold: Math.max(0, Number(parsed.gold) || 0),
+      bestScore: Math.max(safeLegacyBest, Number(parsed.bestScore) || 0),
+      upgrades,
+      unlocks: sanitizeMetaUnlocks((parsed as { unlocks?: unknown }).unlocks),
+    };
+  } catch {
+    return {
+      gold: 0,
+      bestScore: safeLegacyBest,
+      upgrades: createDefaultMetaUpgrades(),
+      unlocks: createDefaultMetaUnlocks(),
+    };
+  }
+}
+
 export const DEFAULT_META_SAVE: MetaSaveData = {
   gold: 0,
   bestScore: 0,
   upgrades: createDefaultMetaUpgrades(),
+  unlocks: createDefaultMetaUnlocks(),
 };
 
 export const HEROES: Record<HeroId, HeroDefinition> = {
@@ -591,18 +872,69 @@ export function computeEffectiveMaxHp(
   return Math.max(1, Math.round(base * factor));
 }
 
+export function getUnlockedSigilIds(unlocks: MetaUnlocks): SigilId[] {
+  return ALL_SIGIL_IDS.filter((id) => unlocks[id] === true);
+}
+
 export function generateSigilChoices(
   ownedSigils: readonly SigilId[],
-  rng: () => number = Math.random
+  rng: () => number = Math.random,
+  unlockedSigils?: readonly SigilId[]
 ): SigilId[] {
   if (ownedSigils.length >= MAX_SIGILS) return [];
   const ownedSet = new Set(ownedSigils);
-  const pool = ALL_SIGIL_IDS.filter((id) => !ownedSet.has(id));
+  const allowedPool = unlockedSigils ? ALL_SIGIL_IDS.filter((id) => unlockedSigils.includes(id)) : ALL_SIGIL_IDS;
+  const pool = allowedPool.filter((id) => !ownedSet.has(id));
   for (let i = pool.length - 1; i > 0; i--) {
     const j = Math.floor(rng() * (i + 1));
     [pool[i], pool[j]] = [pool[j], pool[i]];
   }
   return pool.slice(0, Math.min(3, pool.length));
+}
+
+export function evaluateBlazingStreakUnlock(params: {
+  prevStreak: number;
+  flameTier: FlameTier;
+  dt: number;
+  alreadyUnlocked: boolean;
+}): { nextStreak: number; justUnlocked: boolean; goldReward: number } {
+  const safeDt = Math.max(0, Number.isFinite(params.dt) ? params.dt : 0);
+  const nextStreak =
+    params.flameTier === 'blazing'
+      ? Math.max(0, Number.isFinite(params.prevStreak) ? params.prevStreak : 0) + safeDt
+      : 0;
+  if (!params.alreadyUnlocked && nextStreak >= BLAZING_UNLOCK_STREAK_SEC) {
+    return {
+      nextStreak,
+      justUnlocked: true,
+      goldReward: BLAZING_UNLOCK_GOLD_REWARD,
+    };
+  }
+  return {
+    nextStreak,
+    justUnlocked: false,
+    goldReward: 0,
+  };
+}
+
+export function evaluateRunEndUnlocks(params: {
+  currentUnlocks: MetaUnlocks;
+  outcome: 'victory' | 'defeat';
+  finalBossDefeated: boolean;
+  usedFlameActionThisRun: boolean;
+}): UnlockId[] {
+  const newlyUnlocked: UnlockId[] = [];
+  if (!params.currentUnlocks.twinEcho && params.outcome === 'victory') {
+    newlyUnlocked.push('twinEcho');
+  }
+  if (
+    !params.currentUnlocks.bloodthirst &&
+    params.finalBossDefeated &&
+    !params.usedFlameActionThisRun
+  ) {
+    newlyUnlocked.push('bloodthirst');
+  }
+  return newlyUnlocked;
 }
 
 export function computeBloodthirstDamageMult(hp: number, maxHp: number): number {
@@ -615,6 +947,60 @@ export function computeBloodthirstDamageMult(hp: number, maxHp: number): number 
   return 1 + bonusPct / 100;
 }
 
+export function getTargetDurationSeconds(mode: GameMode): number {
+  return mode === 'standard' ? STANDARD_RUN_TARGET_SECONDS : RUN_TARGET_SECONDS;
+}
+
+export function getTimeScaleForMode(mode: GameMode): number {
+  return mode === 'standard' ? STANDARD_TIME_SCALE : 1;
+}
+
+export function getBossSpawnSchedule(mode: GameMode): {
+  miniBoss1: number;
+  miniBoss2: number;
+  overlord: number;
+  finalBoss: number;
+} {
+  if (mode === 'standard') {
+    return {
+      miniBoss1: STANDARD_MINI_BOSS_1_SECONDS,
+      miniBoss2: STANDARD_MINI_BOSS_2_SECONDS,
+      overlord: STANDARD_OVERLORD_SPAWN_SECONDS,
+      finalBoss: STANDARD_BOSS_SPAWN_SECONDS,
+    };
+  }
+  return {
+    miniBoss1: MINI_BOSS_1_SECONDS,
+    miniBoss2: MINI_BOSS_2_SECONDS,
+    overlord: OVERLORD_SPAWN_SECONDS,
+    finalBoss: BOSS_SPAWN_SECONDS,
+  };
+}
+
+export function getSpawnBatchSize(
+  elapsedSeconds: number,
+  mode: GameMode = 'campaign'
+): number {
+  const tScaled =
+    (Math.max(0, elapsedSeconds) * RUN_TARGET_SECONDS) / getTargetDurationSeconds(mode);
+  return tScaled > 160 ? 4 : tScaled > 60 ? 3 : tScaled > 10 ? 2 : 1;
+}
+
+export function getEliteSpawnInterval(mode: GameMode = 'campaign'): number {
+  return Number((28 * getTimeScaleForMode(mode)).toFixed(2));
+}
+
+export function getInitialEliteTimer(mode: GameMode = 'campaign'): number {
+  return Math.round(30 * getTimeScaleForMode(mode));
+}
+
+export function shouldAllowSwarmElite(
+  elapsedSeconds: number,
+  mode: GameMode = 'campaign'
+): boolean {
+  return (elapsedSeconds * RUN_TARGET_SECONDS) / getTargetDurationSeconds(mode) > 24;
+}
+
 export function getNextBonfireSpawnTime(
   mode: GameMode,
   spawnIndex: number
@@ -624,7 +1010,10 @@ export function getNextBonfireSpawnTime(
   if (mode === 'endless') {
     return BONFIRE_ENDLESS_FIRST_SEC + idx * BONFIRE_ENDLESS_INTERVAL_SEC;
   }
-  return BONFIRE_STANDARD_TIMES[idx] ?? null;
+  if (mode === 'standard') {
+    return BONFIRE_STANDARD_TIMES[idx] ?? null;
+  }
+  return BONFIRE_CAMPAIGN_TIMES[idx] ?? null;
 }
 
 export function getBonfireIndexAfterTransition(
@@ -656,8 +1045,13 @@ export function computeHeroStartingDamage(heroId: HeroId, meta: MetaUpgrades): n
   ).damage;
 }
 
-export function xpRequiredForLevel(level: number): number {
+export function xpRequiredForLevel(level: number, mode: GameMode = 'campaign'): number {
   const safeLevel = Math.max(1, Math.floor(level));
+  if (mode === 'standard') {
+    return Math.round(
+      24 + (safeLevel - 1) * 14.5 + Math.pow(safeLevel - 1, 1.4) * 4.5
+    );
+  }
   return Math.round(22 + (safeLevel - 1) * 26 + Math.pow(safeLevel - 1, 1.76) * 12);
 }
 
@@ -673,6 +1067,18 @@ function applyWeaponBranchToStats(
   if (!branch) return stats;
   const { effect } = branch;
   const out: WeaponComputedStats = { ...stats };
+  if (typeof effect.damageMult === 'number') {
+    out.damage = Math.max(1, Math.round(out.damage * effect.damageMult));
+  }
+  if (typeof effect.rangeMult === 'number') {
+    out.range = Math.max(1, Math.round(out.range * effect.rangeMult));
+  }
+  if (typeof effect.countOverride === 'number') {
+    out.count = Math.max(effect.minCount ?? 1, effect.countOverride);
+  }
+  if (typeof effect.countMult === 'number') {
+    out.count = Math.max(effect.minCount ?? 1, Math.floor(out.count * effect.countMult));
+  }
   if (typeof effect.pierceAdd === 'number') {
     out.pierce = Math.max(1, out.pierce + effect.pierceAdd);
   }
@@ -685,6 +1091,28 @@ function applyWeaponBranchToStats(
     out.bounces = effect.replacePierceWithBounce.bounces;
     out.bounceRange = effect.replacePierceWithBounce.range;
     out.bounceDamageMult = effect.replacePierceWithBounce.damageMult;
+  }
+  if (typeof effect.throwSawEverySec === 'number') {
+    out.throwSawEverySec = effect.throwSawEverySec;
+    out.throwSawDistance = effect.throwSawDistance ?? 220;
+  }
+  if (typeof effect.novaFrostSlowStrengthMult === 'number') {
+    const baseSlowStrength = 1 - BASE_FROST_SPEED_FACTOR;
+    const boostedSlowStrength = Math.min(
+      0.85,
+      baseSlowStrength * effect.novaFrostSlowStrengthMult
+    );
+    out.frostSlowFactor = Number((1 - boostedSlowStrength).toFixed(2));
+  }
+  if (typeof effect.novaFrostDurationMult === 'number') {
+    out.frostDurationMult = effect.novaFrostDurationMult;
+  }
+  if (typeof effect.novaBurnDurationMult === 'number') {
+    out.burnDurationMult = effect.novaBurnDurationMult;
+  }
+  if (typeof effect.seekerExplodeRadius === 'number') {
+    out.explodeRadius = effect.seekerExplodeRadius;
+    out.explodeDamageMult = effect.seekerExplodeDamageMult ?? 0.8;
   }
   return out;
 }
@@ -920,18 +1348,28 @@ export function computePickupRadius(passives: PassiveLevels, metaSoulLampRank = 
   return Math.round(96 * (1 + passives.magnet * 0.35 + metaSoulLampRank * 0.12));
 }
 
-export function computeWaveNumber(elapsedSeconds: number): number {
-  return Math.max(1, Math.floor(elapsedSeconds / 30) + 1);
+export function computeWaveNumber(
+  elapsedSeconds: number,
+  mode: GameMode = 'campaign'
+): number {
+  const targetSeconds = getTargetDurationSeconds(mode);
+  return Math.max(
+    1,
+    Math.floor((Math.max(0, elapsedSeconds) * RUN_TARGET_SECONDS) / (30 * targetSeconds)) + 1
+  );
 }
 
 export function computeWaveDifficulty(
   elapsedSeconds: number,
   mapId: MapId = 'courtyard',
   campaignStage = 1,
-  difficulty: DifficultyId = 'medium'
+  difficulty: DifficultyId = 'medium',
+  mode: GameMode = 'campaign'
 ): WaveDifficulty {
   const t = Math.max(0, elapsedSeconds);
-  const rawProgress = t / RUN_TARGET_SECONDS;
+  const targetSeconds = getTargetDurationSeconds(mode);
+  const tScaled = (t * RUN_TARGET_SECONDS) / targetSeconds;
+  const rawProgress = t / targetSeconds;
   const progress = rawProgress <= 1 ? rawProgress : 1 + (rawProgress - 1) * 0.9;
   const stageScale = Math.max(0, campaignStage - 1);
   const diffCfg = DIFFICULTY_CONFIGS[difficulty] ?? DIFFICULTY_CONFIGS.medium;
@@ -953,26 +1391,26 @@ export function computeWaveDifficulty(
     (1 + Math.min(0.68, progress * 0.4)) * mapMult * diffCfg.enemySpeedMult;
 
   let subWaveCode = '1A';
-  if (t >= 180) subWaveCode = '4B';
-  else if (t >= 150) subWaveCode = '4A';
-  else if (t >= 120) subWaveCode = '3B';
-  else if (t >= 90) subWaveCode = '3A';
-  else if (t >= 60) subWaveCode = '2B';
-  else if (t >= 35) subWaveCode = '2A';
-  else if (t >= 18) subWaveCode = '1B';
+  if (tScaled >= 180) subWaveCode = '4B';
+  else if (tScaled >= 150) subWaveCode = '4A';
+  else if (tScaled >= 120) subWaveCode = '3B';
+  else if (tScaled >= 90) subWaveCode = '3A';
+  else if (tScaled >= 60) subWaveCode = '2B';
+  else if (tScaled >= 35) subWaveCode = '2A';
+  else if (tScaled >= 18) subWaveCode = '1B';
 
-  const slimeWeight = Math.max(10, 82 - t * 0.45);
-  const batWeight = t < 10 ? 0 : Math.min(34, (t - 10) * 0.48);
-  const waspWeight = t < 16 ? 0 : Math.min(28, (t - 16) * 0.4);
-  const spiderWeight = t < 20 ? 0 : Math.min(30, (t - 20) * 0.42);
-  const bomberWeight = t < 22 ? 0 : Math.min(32, (t - 22) * 0.42);
-  const skeletonWeight = t < 28 ? 0 : Math.min(32, (t - 28) * 0.4);
-  const cultistWeight = t < 34 ? 0 : Math.min(24, (t - 34) * 0.32);
-  const shieldmanWeight = t < 40 ? 0 : Math.min(28, (t - 40) * 0.36);
-  const wraithWeight = t < 46 ? 0 : Math.min(28, (t - 46) * 0.35);
-  const leechWeight = t < 54 ? 0 : Math.min(25, (t - 54) * 0.32);
-  const menderWeight = t < 64 ? 0 : Math.min(22, (t - 64) * 0.28);
-  const golemWeight = t < 76 ? 0 : Math.min(22, (t - 76) * 0.25);
+  const slimeWeight = Math.max(10, 82 - tScaled * 0.45);
+  const batWeight = tScaled < 10 ? 0 : Math.min(34, (tScaled - 10) * 0.48);
+  const waspWeight = tScaled < 16 ? 0 : Math.min(28, (tScaled - 16) * 0.4);
+  const spiderWeight = tScaled < 20 ? 0 : Math.min(30, (tScaled - 20) * 0.42);
+  const bomberWeight = tScaled < 22 ? 0 : Math.min(32, (tScaled - 22) * 0.42);
+  const skeletonWeight = tScaled < 28 ? 0 : Math.min(32, (tScaled - 28) * 0.4);
+  const cultistWeight = tScaled < 34 ? 0 : Math.min(24, (tScaled - 34) * 0.32);
+  const shieldmanWeight = tScaled < 40 ? 0 : Math.min(28, (tScaled - 40) * 0.36);
+  const wraithWeight = tScaled < 46 ? 0 : Math.min(28, (tScaled - 46) * 0.35);
+  const leechWeight = tScaled < 54 ? 0 : Math.min(25, (tScaled - 54) * 0.32);
+  const menderWeight = tScaled < 64 ? 0 : Math.min(22, (tScaled - 64) * 0.28);
+  const golemWeight = tScaled < 76 ? 0 : Math.min(22, (tScaled - 76) * 0.25);
 
   return {
     spawnInterval: Number(spawnInterval.toFixed(2)),
@@ -1393,7 +1831,10 @@ export function checkRunOutcome(params: {
   if (params.hp <= 0) {
     return 'defeat';
   }
-  if (params.mode === 'standard' && (params.bossDefeated || params.elapsedSeconds >= RUN_TARGET_SECONDS)) {
+  if (
+    params.mode === 'standard' &&
+    (params.bossDefeated || params.elapsedSeconds >= STANDARD_RUN_TARGET_SECONDS)
+  ) {
     return 'victory';
   }
   if (params.mode === 'campaign' && (params.bossDefeated || params.elapsedSeconds >= RUN_TARGET_SECONDS)) {

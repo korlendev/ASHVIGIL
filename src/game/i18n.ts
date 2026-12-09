@@ -1,3 +1,38 @@
+import {
+  BOSS_MELEE_CONE_DEG,
+  BOSS_MELEE_RADIUS,
+  BOSS_MELEE_WINDUP_SEC,
+  BOSS_SPRINT_SPEED_MULT,
+  BOSS_SPRINT_TRIGGER_DIST,
+} from './bossCombat';
+import {
+  ALL_META_UPGRADE_IDS,
+  BONFIRE_RADIUS,
+  BONFIRE_STAND_SEC,
+  BONUS_DAMAGE_PCT_PER_PICK,
+  BONUS_GOLD_AMOUNT,
+  BONUS_HEAL_AMOUNT,
+  CAMPAIGN_STAGE_ORDER,
+  DASH_STAMINA_COST,
+  FLAME_BURNING_MAX,
+  FLAME_DECAY_PER_SEC,
+  FLAME_FORGE_COST,
+  FLAME_MAX,
+  FLAME_REROLL_COST,
+  FLAME_START,
+  MAP_CONFIGS,
+  MAX_SIGILS,
+  MAX_WEAPON_LEVEL,
+  RUN_TARGET_SECONDS,
+  SPRINT_UNLOCK_THRESHOLD,
+  STANDARD_BOSS_SPAWN_SECONDS,
+  STANDARD_MINI_BOSS_1_SECONDS,
+  STANDARD_RUN_TARGET_SECONDS,
+  VIGIL_SHIELD_AMOUNT,
+  VIGIL_SHIELD_COOLDOWN_SEC,
+  VIGIL_SHIELD_STAND_SEC,
+  WEAPON_BRANCH_TABLE,
+} from './rules';
 import type {
   BonfireChoiceId,
   BonusUpgradeId,
@@ -12,8 +47,23 @@ import type {
   MetaUpgradeId,
   PassiveId,
   SigilId,
+  UnlockId,
   WeaponId,
 } from './types';
+import type { TutorialPageId } from './tutorial';
+
+const fmtClock = (totalSec: number): string => {
+  const s = Math.max(0, Math.round(totalSec));
+  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+};
+const fmtMins = (totalSec: number): number => Math.max(1, Math.round(totalSec / 60));
+const PULSE_BRANCH = WEAPON_BRANCH_TABLE.pulse!.branches;
+const PULSE_PIERCE_ADD = PULSE_BRANCH.A.effect.pierceAdd ?? 3;
+const PULSE_BOUNCES = PULSE_BRANCH.B.effect.replacePierceWithBounce?.bounces ?? 2;
+const PULSE_BOUNCE_RANGE = PULSE_BRANCH.B.effect.replacePierceWithBounce?.range ?? 160;
+const PULSE_UNLOCK_LV = WEAPON_BRANCH_TABLE.pulse!.unlockLevel;
+const TUNDRA_GOLD_BONUS_PCT = Math.round((MAP_CONFIGS.tundra.goldMultiplier - 1) * 100);
+const BLAZING_MIN = FLAME_BURNING_MAX + 1;
 
 export interface TranslationDict {
   gameTitle: string;
@@ -257,7 +307,7 @@ export interface TranslationDict {
   weaponBranchBadge: string;
   pauseBranchLabel: string;
   weaponBranches: Record<
-    'pulse',
+    'pulse' | 'blades' | 'arc' | 'nova' | 'seeker',
     {
       A: { name: string; desc: string };
       B: { name: string; desc: string };
@@ -274,6 +324,46 @@ export interface TranslationDict {
   bonfireBadge: string;
   bonfireFullSigilsNote: string;
   bonfireChoices: Record<BonfireChoiceId, { name: string; desc: string; tag: string }>;
+  unlocksBtn: string;
+  unlocksModal: {
+    title: string;
+    subtitle: string;
+    unlockedBadge: string;
+    lockedBadge: string;
+    conditionLabel: string;
+    newUnlocksTitle: string;
+    rewardTag: string;
+    items: Record<
+      UnlockId,
+      {
+        name: string;
+        tag: string;
+        desc: string;
+        condition: string;
+      }
+    >;
+  };
+  tutorialBtn: string;
+  tutorialModal: {
+    title: string;
+    badge: string;
+    skipBtn: string;
+    prevBtn: string;
+    nextBtn: string;
+    finishBtn: string;
+    openHandbookBtn: string;
+    pageLabel: string;
+    swipeHint: string;
+    keysHint: string;
+    pages: Record<
+      TutorialPageId,
+      {
+        title: string;
+        tag: string;
+        lines: readonly string[];
+      }
+    >;
+  };
 }
 
 export const TRANSLATIONS: Record<Language, TranslationDict> = {
@@ -303,7 +393,7 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
     modeCampaign: 'Viễn Chinh',
     modeEndless: 'Vô Tận',
     modeDescriptions: {
-      standard: 'Sinh tồn 3 phút trong 1 đấu trường và hạ Hắc Vương để chiến thắng.',
+      standard: 'Sinh tồn 7 phút trong 1 đấu trường và hạ Hắc Vương để chiến thắng.',
       campaign: 'Chinh phục 5 đấu trường liên tiếp · nghỉ nâng cấp giữa các ải.',
       endless: 'Không giới hạn thời gian · Boss xoay vòng và bầy quái mạnh dần mãi.',
     },
@@ -359,11 +449,36 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
     loadingNight: 'ĐÊM',
     loadingSkip: 'Bỏ qua ▸',
     loadingTips: [
-      'MẸO: Nhấn Space để Lướt hoặc giữ Space để Chạy Nhanh. Cạn thể lực phải chờ hồi >50% mới chạy nhanh tiếp!',
-      'MẸO: Hạ Mộc Vương (00:48), Đao Vương (01:28), Ác Thần (02:02) và Hắc Vương (02:32).',
-      'MẸO: Quan sát đôi mắt phát sáng trong bóng tối để phát hiện quái rình rập ngoài vùng sáng.',
-      'MẸO: Chế độ Viễn Chinh cho phép chinh phục liên tiếp 5 đấu trường với Boss càng về sau càng trâu.',
-      'MẸO: Dùng Chuông Trấn Hồn, Tinh Thể Sét và Lò Dung Nham để dọn bầy quái tinh anh.',
+      `MẸO: Nhấn Space để Lướt tốn ${DASH_STAMINA_COST} thể lực, giữ lâu hơn để bứt tốc chạy nhanh.`,
+      `MẸO: Cạn thể lực thì chạy nhanh bị khóa đến khi hồi vượt ${SPRINT_UNLOCK_THRESHOLD}% mới mở lại.`,
+      'MẸO: Vũ khí chính tự bắn, hãy giữ Q, E hoặc F để tự ngắm chiêu chủ động.',
+      'MẸO: Bấm P hoặc Esc bất cứ lúc nào để tạm dừng và xem lại Ấn, nhánh vũ khí.',
+      'MẸO: Vạch hoặc vòng đỏ luôn báo đòn nguy hiểm — Lướt ngay trước khi khép.',
+      'MẸO: Đứng gần đuốc, giá nến, lò rèn và tinh thể để đẩy lùi bóng tối đặc.',
+      'MẸO: Đôi mắt phát sáng trong màn đêm tố cáo quái đang áp sát ngoài tầm đèn.',
+      'MẸO: Đừng chôn chân giữa vòng vây — vừa di chuyển vừa gom ngọc XP và né đòn.',
+      `MẸO: Vũ khí Lv.${MAX_WEAPON_LEVEL} ghép cùng bùa cặp từ Lv.1 sẽ mở khóa bản Thức Tỉnh tối thượng.`,
+      `MẸO: Nỏ Xung Nhịp Lv.${PULSE_UNLOCK_LV} chọn A Xuyên (+${PULSE_PIERCE_ADD} xuyên) hoặc B Nảy (${PULSE_BOUNCES} lần, ${PULSE_BOUNCE_RANGE}px).`,
+      'MẸO: Đừng dồn mọi thẻ vào Máu — thiếu sát thương sẽ bị bầy quái ép góc cuối trận.',
+      `MẸO: Hết thẻ mới vẫn lên cấp được với 3 thẻ thưởng (+${BONUS_DAMAGE_PCT_PER_PICK}% ST, +${BONUS_HEAL_AMOUNT} Máu, +${BONUS_GOLD_AMOUNT} Vàng).`,
+      `MẸO: 5 vũ khí đầu bảng đều rẽ 2 nhánh riêng ở Lv.${PULSE_UNLOCK_LV} mà không tốn chút Lửa nào.`,
+      `MẸO: Lửa bắt đầu ở ${FLAME_START} và tắt dần -${FLAME_DECAY_PER_SEC}/giây, buộc bạn phải đi săn liên tục.`,
+      `MẸO: Giữ Lửa ${BLAZING_MIN}–${FLAME_MAX} (Bùng) cho sáng 130% và +20% sát thương toàn diện.`,
+      `MẸO: Tốn ${FLAME_REROLL_COST} Lửa để Đổi [Z] bộ thẻ, hoặc ${FLAME_FORGE_COST} Lửa để Nung [X] tăng +2 cấp.`,
+      'MẸO: Dồn Lửa lên mức Cháy hoặc Bùng trước khi Boss ra để ép sát thương và mở tầm.',
+      'MẸO: Kẻ địch đội vương miện vàng chính là Boss — ưu tiên né đòn trước khi áp sát.',
+      `MẸO: Boss vung quạt đỏ ${BOSS_MELEE_CONE_DEG}° rộng ${BOSS_MELEE_RADIUS}px báo trước ${BOSS_MELEE_WINDUP_SEC}s — hãy Lướt ngang né.`,
+      `MẸO: Đứng xa Boss hơn ${BOSS_SPRINT_TRIGGER_DIST}px sẽ kích hoạt cú lao nhanh x${BOSS_SPRINT_SPEED_MULT} tốc độ thường.`,
+      `MẸO: Hạ Boss luôn rơi Rương Boss để chọn 1 trong ${MAX_SIGILS} Ấn sức mạnh đến hết trận.`,
+      `MẸO: Chuẩn dài ${fmtMins(STANDARD_RUN_TARGET_SECONDS)} phút; Boss đầu ra lúc ${fmtClock(STANDARD_MINI_BOSS_1_SECONDS)} và Hắc Vương lúc ${fmtClock(STANDARD_BOSS_SPAWN_SECONDS)}.`,
+      `MẸO: Ấn Vệt Tro đốt lửa sau Lướt; Khiên Canh đứng ${VIGIL_SHIELD_STAND_SEC}s tạo khiên ${VIGIL_SHIELD_AMOUNT} mỗi ${VIGIL_SHIELD_COOLDOWN_SEC}s.`,
+      `MẸO: Theo mũi tên lửa cam tới Đống Lửa và đứng vòng ${BONFIRE_RADIUS}px đủ ${BONFIRE_STAND_SEC}s để nghỉ hay lấy Ấn.`,
+      'MẸO: Thử ghép Ấn Khát Máu với Sét Dây Chuyền để đánh càng thấp máu càng cháy.',
+      'MẸO: Thử Ấn Song Ảnh cùng Kiếm Sĩ Lôi Ảnh để nhân đôi nhịp chém Q và E liên hoàn.',
+      `MẸO: Viễn Chinh nối tiếp ${CAMPAIGN_STAGE_ORDER.length} đấu trường (${fmtMins(RUN_TARGET_SECONDS)} phút/ải), Boss ải sau càng trâu hơn.`,
+      `MẸO: Vàng nhặt trong trận dùng rèn ${ALL_META_UPGRADE_IDS.length} di vật vĩnh viễn tại Kho Vũ Khí.`,
+      'MẸO: 5 nhân vật mang chỉ số và bộ 3 chiêu Q-E-F khác hẳn, đừng ngại đổi vai trò.',
+      `MẸO: Đấu trường khó như Đồng Băng Tuyết Phủ thưởng tới +${TUNDRA_GOLD_BONUS_PCT}% Vàng cả trận.`,
     ],
     levelReached: 'ĐẠT CẤP',
     chooseUpgrade: 'CHỌN NÂNG CẤP',
@@ -680,6 +795,46 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
           desc: 'Bỏ xuyên; tên nảy sang quái chưa trúng gần nhất trong 160px (tối đa 2 lần, 70% ST mỗi lần).',
         },
       },
+      blades: {
+        A: {
+          name: 'Nhánh A · Rộng',
+          desc: 'Tăng +35% tầm xoay của các lưỡi cưa quanh thân.',
+        },
+        B: {
+          name: 'Nhánh B · Phóng cưa',
+          desc: 'Mỗi 3s phóng 1 lưỡi cưa bay 220px rồi quay về, chém xuyên kẻ địch trên đường đi.',
+        },
+      },
+      arc: {
+        A: {
+          name: 'Nhánh A · Lan',
+          desc: 'Thêm +3 mục tiêu mỗi lần giật, mỗi tia gây 70% sát thương.',
+        },
+        B: {
+          name: 'Nhánh B · Tập trung',
+          desc: 'Chỉ đánh 1 mục tiêu duy nhất với sát thương x2.2.',
+        },
+      },
+      nova: {
+        A: {
+          name: 'Nhánh A · Băng',
+          desc: 'Làm chậm mạnh hơn 50% (giảm 63% tốc chạy) và kéo dài gấp rưỡi.',
+        },
+        B: {
+          name: 'Nhánh B · Lửa',
+          desc: 'Nhân đôi (x2) thời gian thiêu đốt lên kẻ địch trúng đòn.',
+        },
+      },
+      seeker: {
+        A: {
+          name: 'Nhánh A · Bầy',
+          desc: 'Số mảnh x2, mỗi mảnh gây 60% sát thương.',
+        },
+        B: {
+          name: 'Nhánh B · Nổ',
+          desc: 'Số mảnh còn một nửa (tối thiểu 1); khi trúng nổ bán kính 60px gây 80% sát thương.',
+        },
+      },
     },
     bonusCards: {
       bonus_damage: {
@@ -745,6 +900,168 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
         tag: '-20% MaxHP',
       },
     },
+    unlocksBtn: 'MỞ KHÓA',
+    unlocksModal: {
+      title: 'KHO MỞ KHÓA',
+      subtitle: 'Hoàn thành thử thách để mở khóa Ấn Boss mới và nhận thưởng vàng',
+      unlockedBadge: 'ĐÃ MỞ',
+      lockedBadge: 'CHƯA MỞ',
+      conditionLabel: 'Điều kiện',
+      newUnlocksTitle: 'MỞ KHÓA MỚI',
+      rewardTag: '+200 VÀNG',
+      items: {
+        emberTrail: {
+          name: 'Ấn Vệt Tro',
+          tag: 'ẤN KÝ',
+          desc: 'Lướt để lại vệt lửa 2s, gây 12 sát thương mỗi 0.5s.',
+          condition: 'Mở sẵn từ đầu.',
+        },
+        ashBurst: {
+          name: 'Ấn Nổ Tro',
+          tag: 'ẤN KÝ',
+          desc: 'Quái chết có 15% nổ bán kính 70px gây 25 sát thương.',
+          condition: 'Mở sẵn từ đầu.',
+        },
+        vigilShield: {
+          name: 'Ấn Khiên Canh',
+          tag: 'ẤN KÝ',
+          desc: 'Đứng yên 1s nhận khiên 20, tối đa 6s một lần.',
+          condition: 'Mở sẵn từ đầu.',
+        },
+        twinEcho: {
+          name: 'Ấn Song Ảnh',
+          tag: 'ẤN KÝ',
+          desc: 'Chiêu Q và E lặp lại phần sát thương sau 0.4s với 40% uy lực.',
+          condition: 'Thắng 1 trận bất kỳ.',
+        },
+        bloodthirst: {
+          name: 'Ấn Khát Máu',
+          tag: 'ẤN KÝ',
+          desc: 'Tăng +0.5% sát thương mỗi 1% máu đã mất, tối đa +40%.',
+          condition: 'Hạ boss cuối trong trận chưa từng bấm Đổi hay Nung.',
+        },
+        blazing30s: {
+          name: 'Ngọn Lửa Bất Diệt',
+          tag: 'THÀNH TỰU',
+          desc: 'Thưởng ngay +200 vàng (nhận 1 lần duy nhất).',
+          condition: 'Giữ lửa mức Bùng (67–100) liên tục 30 giây.',
+        },
+      },
+    },
+    tutorialBtn: 'HƯỚNG DẪN',
+    tutorialModal: {
+      title: 'HƯỚNG DẪN TÂN THỦ',
+      badge: 'NHẬP MÔN',
+      skipBtn: 'Bỏ qua',
+      prevBtn: 'Trước',
+      nextBtn: 'Sau',
+      finishBtn: 'Bắt đầu chơi',
+      openHandbookBtn: 'Mở Sổ Tay',
+      pageLabel: 'Trang',
+      swipeHint: 'Vuốt ngang để lật trang',
+      keysHint: '←/→ Lật trang · Enter Tiếp · Esc Đóng',
+      pages: {
+        goal: {
+          title: 'MỤC TIÊU & 3 CHẾ ĐỘ',
+          tag: '01 · SINH TỒN',
+          lines: [
+            'Chuẩn: sinh tồn 7 phút (420s) và hạ Hắc Vương ở cuối trận.',
+            'Viễn Chinh: chinh phục liên tiếp 5 đấu trường (180s/ải), nghỉ rèn giữa ải.',
+            'Vô Tận: không giới hạn thời gian · 8 Boss xoay vòng và quái mạnh dần.',
+          ],
+        },
+        controls: {
+          title: 'ĐIỀU KHIỂN PC & CẢM ỨNG',
+          tag: '02 · THAO TÁC',
+          lines: [
+            'Vũ khí chính tự động tấn công — hãy tập trung né đòn và gom XP.',
+            'PC: WASD/Mũi tên đi · nhấn Space/Shift Lướt, giữ Chạy Nhanh · giữ Q/E/F ngắm chiêu.',
+            'Điện thoại: kéo nửa trái để đi · chạm phải Lướt, giữ 0.22s Chạy · kéo Q/E/F ngắm (kéo vào HỦY để bỏ).',
+          ],
+        },
+        pickups: {
+          title: 'VẬT PHẨM & RƯƠNG RƠI',
+          tag: '03 · NHẶT ĐỒ',
+          lines: [
+            'Đá XP lên cấp, Đồng Vàng nâng Kho Vũ Khí, Tim hồi máu, Nam Châm hút sạch XP.',
+            'Quái Tinh Anh rơi Rương thưởng Vàng và thẻ nâng cấp ngay lập tức.',
+            'Hạ Boss sẽ rơi Rương Boss đặc biệt để chọn Ấn sức mạnh.',
+          ],
+        },
+        levelup: {
+          title: 'LÊN CẤP & THỨC TỈNH',
+          tag: '04 · TĂNG SỨC',
+          lines: [
+            'Mỗi lần lên cấp chọn 1/3 thẻ (tối đa 5 vũ khí + 5 bùa, mỗi món tối đa Lv.5).',
+            'Thức Tỉnh: vũ khí Lv.5 + bùa ghép đôi (Lv.1+) mở ra dạng tối thượng.',
+            'Hết thẻ nâng cấp sẽ thay bằng 3 thẻ thưởng (+3% sát thương, +35 Máu, +25 Vàng).',
+          ],
+        },
+        flame: {
+          title: 'THANH LỬA 0–100',
+          tag: '05 · NGỌN ĐUỐC',
+          lines: [
+            'Bắt đầu 40 Lửa, tắt dần -1/giây. Hạ quái +1 (tối đa 2/s), Elite +10, Boss +25.',
+            'Tàn (0–33): sáng x0.7 · Cháy (34–66): ST x1.1 · Bùng (67–100): sáng x1.3, ST x1.2.',
+            'Giữ mức Bùng liên tục 30 giây đạt thưởng +200 Vàng (1 lần duy nhất).',
+          ],
+        },
+        flameActions: {
+          title: 'ĐỔI [Z] & NUNG [X]',
+          tag: '06 · RÈN THẺ',
+          lines: [
+            'Ở màn nâng cấp, bấm Đổi [Z] (tốn 20 Lửa) để rút lại 3 thẻ mới.',
+            'Bấm Nung [X] (tốn 40 Lửa) rồi chọn thẻ chưa tối đa để tăng thẳng +2 cấp.',
+            'Lượng Lửa luôn được lưu cùng trận dở khi bạn tạm dừng hoặc thoát ra.',
+          ],
+        },
+        branches: {
+          title: 'RẼ NHÁNH VŨ KHÍ CẤP 3',
+          tag: '07 · CHUYÊN HÓA',
+          lines: [
+            '5 vũ khí (Nỏ, Cưa, Sét, Băng Hỏa, Mảnh Truy) đạt Lv.3 được chọn nhánh A hoặc B.',
+            'Ví dụ Nỏ Xung: Nhánh A Xuyên (+3 xuyên, -2 tia) hoặc Nhánh B Nảy (2 lần, 160px, 70% ST).',
+            'Nhấn [1]/[2] hoặc chạm để khóa lối đánh cho cả trận — không tốn Lửa.',
+          ],
+        },
+        boss: {
+          title: 'ĐỐI ĐẦU BOSS & NÉ CHÉM',
+          tag: '08 · TRÙM CUỐI',
+          lines: [
+            'Boss đội vương miện vàng trên đầu kèm thanh máu riêng ở cạnh trên màn hình.',
+            'Khi hiện quạt đỏ 110° (110px), lập tức Lướt thoát khỏi vùng báo trước 0.45s.',
+            'Đứng xa hơn 260px Boss sẽ lao vọt tới x2.4 tốc độ — đừng chạy thẳng một mạch.',
+          ],
+        },
+        sigils: {
+          title: 'ẤN BOSS TỪ RƯƠNG BOSS',
+          tag: '09 · ẤN KÝ',
+          lines: [
+            'Mở Rương Boss chọn 1/3 Ấn chưa có (tối đa 3 Ấn/trận, giữ qua ải Viễn Chinh).',
+            'Vệt Tro (dash để lửa), Nổ Tro (15% nổ xác), Khiên Canh (đứng yên 1s tạo khiên 20).',
+            'Khát Máu (mất máu tăng ST tới +40%) & Song Ảnh (Q/E lặp 40% ST sau 0.4s).',
+          ],
+        },
+        bonfire: {
+          title: 'ĐỐNG LỬA TRÊN BẢN ĐỒ',
+          tag: '10 · TRẠM NGHỈ',
+          lines: [
+            'Theo mũi tên lửa cam ở rìa màn hình để tìm Đống Lửa (Chuẩn: mọc ở 135s & 300s).',
+            'Đứng trong vòng 60px suốt 3 giây (trong hạn 25s) để thắp sáng trạm nghỉ.',
+            'Chọn [1] Nghỉ (+30% Máu tối đa), [2] Tiếp lửa (100 Lửa) hoặc [3] Hiến máu lấy 1 Ấn.',
+          ],
+        },
+        tips: {
+          title: 'MẸO ĐÊM TỐI & KHO VŨ KHÍ',
+          tag: '11 · BÍ KÍP',
+          lines: [
+            'Đứng gần đuốc, giá nến, lò rèn hay tinh thể để đẩy lùi bóng tối trong nhà.',
+            'Đôi mắt phát sáng ngoài vùng sáng báo hiệu quái đang rình rập lao tới.',
+            'Dùng Vàng nâng 12 di vật vĩnh viễn ở Kho Vũ Khí, hoặc tra cứu 8 Boss trong Sổ Tay.',
+          ],
+        },
+      },
+    },
   },
   en: {
     gameTitle: 'ASHVIGIL',
@@ -772,7 +1089,7 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
     modeCampaign: 'Campaign',
     modeEndless: 'Endless',
     modeDescriptions: {
-      standard: 'Survive 3 minutes in a single arena and shatter the Dread Warden.',
+      standard: 'Survive 7 minutes in a single arena and shatter the Dread Warden.',
       campaign: 'Conquer all 5 arenas in sequence · upgrade & rest between stages.',
       endless: 'No time cap · rotating Bosses and infinitely scaling night hordes.',
     },
@@ -828,11 +1145,36 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
     loadingNight: 'NIGHT',
     loadingSkip: 'Skip ▸',
     loadingTips: [
-      'TIP: Tap Space to Dash or hold Space to Sprint. Draining stamina locks sprint until it recovers >50%!',
-      'TIP: Defeat Treant (00:48), Executioner (01:28), Overlord (02:02) & Dread Warden (02:32).',
-      'TIP: Watch for glowing eyes lurking in outer shadows beyond your torchlight radius.',
-      'TIP: Campaign Mode chains all 5 arenas with increasingly brutal high-HP Bosses.',
-      'TIP: Trigger Shockwave Bells, Crystal Conductors & Lava Forges across the expanded map.',
+      `TIP: Tap Space to Dash for ${DASH_STAMINA_COST} stamina, or hold to sprint across the horde.`,
+      `TIP: Draining stamina locks sprint until your gauge recovers past ${SPRINT_UNLOCK_THRESHOLD}%.`,
+      'TIP: Main weapons auto-fire; hold Q, E, or F to aim active hero skills.',
+      'TIP: Press P or Esc anytime to pause, save state, and check active Sigils.',
+      'TIP: Red lines and rings always telegraph heavy hits — Dash before they land.',
+      'TIP: Anchor near torches, braziers, forges, and crystals to pierce deep dark.',
+      'TIP: Glowing eyes in the outer dark betray monsters stalking past your light.',
+      'TIP: Never stand idle inside a swarm — kite in circles while scooping XP.',
+      `TIP: A Lv.${MAX_WEAPON_LEVEL} weapon paired with its Lv.1+ relic unlocks an Evolved form.`,
+      `TIP: At Lv.${PULSE_UNLOCK_LV}, Pulse Repeater picks Pierce (+${PULSE_PIERCE_ADD}) or Ricochet (${PULSE_BOUNCES} hops, ${PULSE_BOUNCE_RANGE}px).`,
+      'TIP: Do not pour every pick into HP — low damage gets you cornered late-night.',
+      `TIP: Exhausting card pools spawns bonus picks (+${BONUS_DAMAGE_PCT_PER_PICK}% DMG, +${BONUS_HEAL_AMOUNT} HP, +${BONUS_GOLD_AMOUNT} G).`,
+      `TIP: Five core weapons split into 2 distinct branches at Lv.${PULSE_UNLOCK_LV} for zero Flame.`,
+      `TIP: Flame starts at ${FLAME_START} and drains -${FLAME_DECAY_PER_SEC}/s, forcing relentless aggression.`,
+      `TIP: Hold Blazing Flame (${BLAZING_MIN}–${FLAME_MAX}) for 130% vision and +20% all-out damage.`,
+      `TIP: Spend ${FLAME_REROLL_COST} Flame to Reroll [Z], or ${FLAME_FORGE_COST} Flame to Forge [X] a card by +2 Lv.`,
+      'TIP: Bank high Flame before a Boss arrives so you fight with full light and DMG.',
+      'TIP: Any foe wearing a golden crown is a Boss — respect its range first.',
+      `TIP: Bosses telegraph a ${BOSS_MELEE_CONE_DEG}° slash (${BOSS_MELEE_RADIUS}px) for ${BOSS_MELEE_WINDUP_SEC}s — Dash sideways out.`,
+      `TIP: Staying over ${BOSS_SPRINT_TRIGGER_DIST}px away baits Bosses into a ${BOSS_SPRINT_SPEED_MULT}x sprint charge.`,
+      `TIP: Slaying a Boss drops a Boss Chest granting 1 of ${MAX_SIGILS} permanent Sigils.`,
+      `TIP: Standard runs last ${fmtMins(STANDARD_RUN_TARGET_SECONDS)}m; first Boss spawns at ${fmtClock(STANDARD_MINI_BOSS_1_SECONDS)} and Warden at ${fmtClock(STANDARD_BOSS_SPAWN_SECONDS)}.`,
+      `TIP: Ember Trail scorches behind Dashes; Vigil Shield grants ${VIGIL_SHIELD_AMOUNT} shield on ${VIGIL_SHIELD_STAND_SEC}s halt.`,
+      `TIP: Follow orange edge arrows to Bonfires and stand ${BONFIRE_STAND_SEC}s in the ${BONFIRE_RADIUS}px ring.`,
+      'TIP: Try pairing Bloodthirst Sigil with Arc Lightning for high-risk burst chains.',
+      'TIP: Try Twin Echo Sigil on Volt Ronin to double down on crisp Q and E bursts.',
+      `TIP: Campaign chains ${CAMPAIGN_STAGE_ORDER.length} arenas (${fmtMins(RUN_TARGET_SECONDS)}m each) with tougher Bosses every stage.`,
+      `TIP: Spend earned Gold on ${ALL_META_UPGRADE_IDS.length} permanent relics inside the Armory between runs.`,
+      'TIP: All 5 heroes bring unique stats and Q-E-F kits — experiment across runs.',
+      `TIP: Harder arenas like Frozen Tundra pay up to +${TUNDRA_GOLD_BONUS_PCT}% bonus Gold on clear.`,
     ],
     levelReached: 'LEVEL',
     chooseUpgrade: 'CHOOSE UPGRADE',
@@ -1149,6 +1491,46 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
           desc: 'Replaces pierce with bounce to nearest unhit foe within 160px (max 2 bounces, 70% DMG each).',
         },
       },
+      blades: {
+        A: {
+          name: 'Branch A · Wide Orbit',
+          desc: '+35% saw blade orbit radius around you.',
+        },
+        B: {
+          name: 'Branch B · Saw Throw',
+          desc: 'Every 3s, hurls a saw blade 220px forward that boomerangs back through enemies.',
+        },
+      },
+      arc: {
+        A: {
+          name: 'Branch A · Chain',
+          desc: '+3 chain targets per cast, dealing 70% damage per arc.',
+        },
+        B: {
+          name: 'Branch B · Focus',
+          desc: 'Strikes 1 single target for x2.2 damage.',
+        },
+      },
+      nova: {
+        A: {
+          name: 'Branch A · Frost',
+          desc: '50% stronger slow (63% speed reduction) with 1.5x duration.',
+        },
+        B: {
+          name: 'Branch B · Blaze',
+          desc: 'Doubles (x2) burn duration on enemies hit.',
+        },
+      },
+      seeker: {
+        A: {
+          name: 'Branch A · Swarm',
+          desc: 'Doubles (x2) shard count, dealing 60% damage per shard.',
+        },
+        B: {
+          name: 'Branch B · Blast',
+          desc: 'Halves shard count (minimum 1); hits explode in a 60px radius for 80% damage.',
+        },
+      },
     },
     bonusCards: {
       bonus_damage: {
@@ -1212,6 +1594,168 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
         name: 'Blood Sacrifice',
         desc: 'Lose 20% Max HP for the run to pick 1 Sigil.',
         tag: '-20% MaxHP',
+      },
+    },
+    unlocksBtn: 'UNLOCKS',
+    unlocksModal: {
+      title: 'UNLOCKS CODEX',
+      subtitle: 'Complete run trials to unlock new Boss Sigils and gold rewards',
+      unlockedBadge: 'UNLOCKED',
+      lockedBadge: 'LOCKED',
+      conditionLabel: 'Condition',
+      newUnlocksTitle: 'NEW UNLOCKS',
+      rewardTag: '+200 GOLD',
+      items: {
+        emberTrail: {
+          name: 'Sigil: Ember Trail',
+          tag: 'SIGIL',
+          desc: 'Dashing leaves a 2s fire trail that deals 12 damage every 0.5s.',
+          condition: 'Unlocked by default.',
+        },
+        ashBurst: {
+          name: 'Sigil: Ash Burst',
+          tag: 'SIGIL',
+          desc: 'Slain enemies have a 15% chance to explode in a 70px radius for 25 damage.',
+          condition: 'Unlocked by default.',
+        },
+        vigilShield: {
+          name: 'Sigil: Vigil Shield',
+          tag: 'SIGIL',
+          desc: 'Standing still for 1s grants a 20 shield, at most once every 6s.',
+          condition: 'Unlocked by default.',
+        },
+        twinEcho: {
+          name: 'Sigil: Twin Echo',
+          tag: 'SIGIL',
+          desc: 'Skills Q and E repeat their damage after 0.4s at 40% power.',
+          condition: 'Win any run.',
+        },
+        bloodthirst: {
+          name: 'Sigil: Bloodthirst',
+          tag: 'SIGIL',
+          desc: 'Gain +0.5% damage for each 1% missing HP, up to +40%.',
+          condition: 'Defeat the final boss in a run without ever using Reroll or Forge.',
+        },
+        blazing30s: {
+          name: 'Unbroken Blaze',
+          tag: 'TRIAL',
+          desc: 'Grants +200 Gold immediately (one-time reward).',
+          condition: 'Keep Flame at Blazing (67–100) continuously for 30s.',
+        },
+      },
+    },
+    tutorialBtn: 'HOW TO PLAY',
+    tutorialModal: {
+      title: 'NEWCOMER GUIDE',
+      badge: 'TUTORIAL',
+      skipBtn: 'Skip',
+      prevBtn: 'Prev',
+      nextBtn: 'Next',
+      finishBtn: 'Start Playing',
+      openHandbookBtn: 'Open Handbook',
+      pageLabel: 'Page',
+      swipeHint: 'Swipe horizontally to flip pages',
+      keysHint: '←/→ Flip · Enter Next · Esc Close',
+      pages: {
+        goal: {
+          title: 'GOAL & 3 MODES',
+          tag: '01 · SURVIVAL',
+          lines: [
+            'Standard: survive 7 minutes (420s) and shatter the Dread Warden.',
+            'Campaign: conquer 5 arenas in sequence (180s/stage) with forge breaks.',
+            'Endless: no time limit · 8 rotating Bosses and infinitely scaling swarms.',
+          ],
+        },
+        controls: {
+          title: 'PC & TOUCH CONTROLS',
+          tag: '02 · CONTROLS',
+          lines: [
+            'Main weapons auto-fire — focus on positioning, dodging, and collecting XP.',
+            'PC: WASD/Arrows move · Tap Space/Shift Dash, hold Sprint · Hold Q/E/F to aim.',
+            'Touch: Left half joystick · Right tap Dash, hold 0.22s Sprint · Drag Q/E/F to aim (CANCEL aborts).',
+          ],
+        },
+        pickups: {
+          title: 'DROPS & CHESTS',
+          tag: '03 · PICKUPS',
+          lines: [
+            'XP Gems level you up, Gold builds Armory relics, Hearts heal, Lodestones pull all XP.',
+            'Elite foes drop Relic Chests awarding Gold and an instant upgrade draft.',
+            'Defeating any Boss drops a special Boss Chest to claim a permanent Sigil.',
+          ],
+        },
+        levelup: {
+          title: 'LEVEL UP & EVOLUTION',
+          tag: '04 · ARSENAL',
+          lines: [
+            'Pick 1 of 3 cards on level-up (cap: 5 weapons + 5 passives, max Lv.5 each).',
+            'Evolution: Lv.5 weapon + paired passive (Lv.1+) unlocks its Evolved form.',
+            'Empty pools fill with 3 bonus cards (+3% DMG, +35 HP heal, +25 Gold).',
+          ],
+        },
+        flame: {
+          title: 'FLAME GAUGE 0–100',
+          tag: '05 · THE FLAME',
+          lines: [
+            'Starts at 40 and drains -1/s. Kills restore +1 (max 2/s), Elite +10, Boss +25.',
+            'Ember (0–33): 0.7x light · Burning (34–66): 1.1x DMG · Blazing (67–100): 1.3x light, 1.2x DMG.',
+            'Hold Blazing for 30s continuously to earn a one-time +200 Gold reward.',
+          ],
+        },
+        flameActions: {
+          title: 'REROLL [Z] & FORGE [X]',
+          tag: '06 · EMBER CRAFT',
+          lines: [
+            'On level-up, spend 20 Flame with Reroll [Z] to draw 3 fresh cards.',
+            'Spend 40 Flame with Forge [X], then click a non-max card for an instant +2 levels.',
+            'Your Flame level is preserved in mid-run saves whenever you pause or exit.',
+          ],
+        },
+        branches: {
+          title: 'LV.3 WEAPON BRANCHES',
+          tag: '07 · SPECIALIZE',
+          lines: [
+            '5 weapons (Pulse, Blades, Arc, Nova, Seeker) pick Branch A or B at Lv.3.',
+            'Pulse example: Branch A Pierce (+3 pierce, -2 bolts) or Branch B Ricochet (2 hops, 160px, 70% DMG).',
+            'Press [1]/[2] or tap to lock your build for the run — costs 0 Flame.',
+          ],
+        },
+        boss: {
+          title: 'BOSS TELEGRAPHS & CROWN',
+          tag: '08 · BOSS FIGHT',
+          lines: [
+            'Every Boss wears a golden crown overhead with a dedicated top HP bar.',
+            'A red 110° cone (110px) telegraphs a slash for 0.45s — Dash sideways out of it.',
+            'Staying >260px away triggers a 2.4x speed charge — dodge perpendicular, never straight back.',
+          ],
+        },
+        sigils: {
+          title: 'BOSS SIGILS',
+          tag: '09 · SIGILS',
+          lines: [
+            'Boss Chests offer up to 3 unowned Sigils (max 3/run, carried across Campaign stages).',
+            'Ember Trail (dash burn), Ash Burst (15% corpse blast), Vigil Shield (stand 1s -> 20 shield).',
+            'Bloodthirst (missing HP boosts DMG up to +40%) & Twin Echo (Q/E echo at 40% after 0.4s).',
+          ],
+        },
+        bonfire: {
+          title: 'FIELD BONFIRES',
+          tag: '10 · BONFIRE',
+          lines: [
+            'Follow the orange edge flame arrow (Standard spawns at 135s & 300s).',
+            'Stand inside the 60px ring for 3s before the 25s timer expires to ignite it.',
+            'Choose [1] Rest (+30% Max HP), [2] Kindle (100 Flame), or [3] Sacrifice 20% Max HP for a Sigil.',
+          ],
+        },
+        tips: {
+          title: 'DARKNESS & ARMORY TIPS',
+          tag: '11 · FIELD TIPS',
+          lines: [
+            'Stay near torches, braziers, forges, or crystals to carve safe vision in darkness.',
+            'Glowing eyes in the shadow reveal approaching enemies before they hit light.',
+            'Invest Gold into 12 permanent Armory relics and inspect all 8 Bosses in the Handbook.',
+          ],
+        },
       },
     },
   },

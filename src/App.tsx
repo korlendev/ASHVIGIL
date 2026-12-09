@@ -12,6 +12,8 @@ import {
   SettingsModal,
   SigilSelectModal,
   StageClearModal,
+  TutorialModal,
+  UnlocksModal,
   WeaponBranchModal,
 } from './components/Modals';
 import { PixelSprite } from './components/PixelSprite';
@@ -49,13 +51,22 @@ import {
   MAP_CONFIGS,
   MAX_META_RANK,
   MAX_SIGILS,
-  RUN_TARGET_SECONDS,
+  STANDARD_RUN_TARGET_SECONDS,
   canForgeUpgradeOption,
   createDefaultMetaUpgrades,
   getFlameTier,
   getMetaUpgradeCost,
+  parseMetaSaveData,
   xpRequiredForLevel,
 } from './game/rules';
+import {
+  TUTORIAL_PAGE_COUNT,
+  hasAutostartQueryParam,
+  markTutorialSeen,
+  readTutorialSeen,
+  shouldAutoOpenTutorial,
+  stepTutorialPageIndex,
+} from './game/tutorial';
 import type {
   DifficultyId,
   GameMode,
@@ -66,12 +77,14 @@ import type {
   Language,
   MapId,
   MetaSaveData,
+  MetaUnlocks,
   MetaUpgradeId,
   MetaUpgrades,
   RunSummary,
   SkillAimInput,
   StageClearSummary,
   TouchControlMode,
+  UnlockId,
   UpgradeOption,
 } from './game/types';
 import {
@@ -119,11 +132,11 @@ const INITIAL_HUD: HudSnapshot = {
   maxHp: 100,
   playerShield: 0,
   xp: 0,
-  xpToNext: xpRequiredForLevel(1),
+  xpToNext: xpRequiredForLevel(1, 'standard'),
   level: 1,
   heroId: 'ranger',
   elapsedSeconds: 0,
-  targetDurationSeconds: RUN_TARGET_SECONDS,
+  targetDurationSeconds: STANDARD_RUN_TARGET_SECONDS,
   kills: 0,
   score: 0,
   goldEarned: 0,
@@ -136,6 +149,7 @@ const INITIAL_HUD: HudSnapshot = {
   sprintExhausted: false,
   flame: FLAME_START,
   flameTier: getFlameTier(FLAME_START),
+  flameCharging: false,
   mode: 'standard',
   difficulty: 'medium',
   mapId: 'courtyard',
@@ -172,30 +186,9 @@ function loadMetaSave(): MetaSaveData {
       0,
       parseInt(localStorage.getItem('pixel_swarm_best_score') || '0', 10) || 0
     );
-    const raw = localStorage.getItem(META_STORAGE_KEY);
-    if (!raw) {
-      return {
-        ...DEFAULT_META_SAVE,
-        bestScore: legacyBest,
-        upgrades: createDefaultMetaUpgrades(),
-      };
-    }
-    const parsed = JSON.parse(raw) as Partial<MetaSaveData>;
-    const upgrades: MetaUpgrades = createDefaultMetaUpgrades();
-    const rawUpgrades = (parsed.upgrades || {}) as Partial<Record<MetaUpgradeId, number>>;
-    for (const id of ALL_META_UPGRADE_IDS) {
-      upgrades[id] = Math.min(MAX_META_RANK, Math.max(0, Number(rawUpgrades[id]) || 0));
-    }
-    return {
-      gold: Math.max(0, Number(parsed.gold) || 0),
-      bestScore: Math.max(legacyBest, Number(parsed.bestScore) || 0),
-      upgrades,
-    };
+    return parseMetaSaveData(localStorage.getItem(META_STORAGE_KEY), legacyBest);
   } catch {
-    return {
-      ...DEFAULT_META_SAVE,
-      upgrades: createDefaultMetaUpgrades(),
-    };
+    return parseMetaSaveData(null, 0);
   }
 }
 
@@ -299,7 +292,11 @@ export default function App() {
   const [exitingToTitle, setExitingToTitle] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [armoryOpen, setArmoryOpen] = useState(false);
+  const [unlocksOpen, setUnlocksOpen] = useState(false);
   const [handbookOpen, setHandbookOpen] = useState(false);
+  const [tutorialOpen, setTutorialOpen] = useState(false);
+  const [tutorialPage, setTutorialPage] = useState(0);
+  const [tutorialSlideDir, setTutorialSlideDir] = useState<'next' | 'prev'>('next');
   const [newRunConfirmOpen, setNewRunConfirmOpen] = useState(false);
   const [saveNotice, setSaveNotice] = useState<string | null>(() => {
     if (hasRestorePendingFlag()) {
@@ -346,8 +343,13 @@ export default function App() {
   settingsOpenRef.current = settingsOpen;
   const armoryOpenRef = useRef(armoryOpen);
   armoryOpenRef.current = armoryOpen;
+  const unlocksOpenRef = useRef(unlocksOpen);
+  unlocksOpenRef.current = unlocksOpen;
   const handbookOpenRef = useRef(handbookOpen);
   handbookOpenRef.current = handbookOpen;
+  const tutorialOpenRef = useRef(tutorialOpen);
+  tutorialOpenRef.current = tutorialOpen;
+  const tutorialAutoCheckedRef = useRef(false);
   const newRunConfirmOpenRef = useRef(newRunConfirmOpen);
   newRunConfirmOpenRef.current = newRunConfirmOpen;
   const saveNoticeRef = useRef(saveNotice);
@@ -393,10 +395,87 @@ export default function App() {
   }, [viewport.isNativeApp, viewport.isMobile, viewport.isPortrait, gameState]);
 
   useEffect(() => {
-    if (gameState !== 'playing' || settingsOpen || armoryOpen || handbookOpen) {
+    if (
+      gameState !== 'playing' ||
+      settingsOpen ||
+      armoryOpen ||
+      unlocksOpen ||
+      handbookOpen ||
+      tutorialOpen
+    ) {
       engineRef.current?.cancelAllSkillAims();
     }
-  }, [gameState, settingsOpen, armoryOpen, handbookOpen]);
+  }, [gameState, settingsOpen, armoryOpen, unlocksOpen, handbookOpen, tutorialOpen]);
+
+  const openTutorial = useCallback(() => {
+    setTutorialPage(0);
+    setTutorialSlideDir('next');
+    setTutorialOpen(true);
+  }, []);
+
+  const closeTutorial = useCallback(() => {
+    markTutorialSeen();
+    setTutorialOpen(false);
+  }, []);
+
+  const openHandbookFromTutorial = useCallback(() => {
+    markTutorialSeen();
+    setTutorialOpen(false);
+    setHandbookOpen(true);
+  }, []);
+
+  const handleTutorialChangePage = useCallback((nextIndex: number) => {
+    setTutorialPage((prev) => {
+      const clamped = Math.max(0, Math.min(TUTORIAL_PAGE_COUNT - 1, nextIndex));
+      setTutorialSlideDir(clamped >= prev ? 'next' : 'prev');
+      return clamped;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (tutorialAutoCheckedRef.current) return;
+    tutorialAutoCheckedRef.current = true;
+    const hasAutostartParam =
+      typeof window !== 'undefined' && hasAutostartQueryParam(window.location.search);
+    const hasOtherModalOpen =
+      settingsOpen ||
+      armoryOpen ||
+      unlocksOpen ||
+      handbookOpen ||
+      newRunConfirmOpen ||
+      Boolean(saveNotice);
+    const isRestoringRun = Boolean(
+      runSaveSummary || pendingResumeSnapshotRef.current || hasRestorePendingFlag()
+    );
+    if (
+      shouldAutoOpenTutorial({
+        seen: readTutorialSeen(),
+        gameState,
+        menuStep,
+        hasOtherModalOpen,
+        isRestoringRun,
+        hasAutostartParam,
+        loadingActive: Boolean(loadingTarget),
+        exitingToTitle,
+      })
+    ) {
+      setTutorialPage(0);
+      setTutorialSlideDir('next');
+      setTutorialOpen(true);
+    }
+  }, [
+    armoryOpen,
+    exitingToTitle,
+    gameState,
+    handbookOpen,
+    loadingTarget,
+    menuStep,
+    newRunConfirmOpen,
+    runSaveSummary,
+    saveNotice,
+    settingsOpen,
+    unlocksOpen,
+  ]);
 
   useEffect(() => {
     if (!viewport.isNativeApp) return;
@@ -498,22 +577,47 @@ export default function App() {
         bankedRunGoldRef.current = summary.goldEarned;
         const cur = metaSaveRef.current;
         const nextTotalGold = cur.gold + deltaGold;
+        const nextUnlocks: MetaUnlocks = { ...cur.unlocks };
+        if (summary.newlyUnlocked) {
+          for (const id of summary.newlyUnlocked) {
+            nextUnlocks[id] = true;
+          }
+        }
         const updated: MetaSaveData = {
           gold: nextTotalGold,
           bestScore: Math.max(cur.bestScore, summary.bestScore),
           upgrades: cur.upgrades,
+          unlocks: nextUnlocks,
         };
         metaSaveRef.current = updated;
         saveMetaSave(updated);
         setMetaSave(updated);
+        engine.setMetaUpgrades(updated.upgrades, updated.bestScore, updated.unlocks);
         setStageClearSummary(null);
         setRunSummary({ ...summary, totalGold: nextTotalGold });
+      },
+      onUnlockAchieved: (unlockId: UnlockId, goldBonus: number) => {
+        const cur = metaSaveRef.current;
+        const alreadyUnlocked = Boolean(cur.unlocks[unlockId]);
+        if (alreadyUnlocked) return;
+        const updated: MetaSaveData = {
+          ...cur,
+          gold: cur.gold + Math.max(0, goldBonus),
+          unlocks: {
+            ...cur.unlocks,
+            [unlockId]: true,
+          },
+        };
+        metaSaveRef.current = updated;
+        saveMetaSave(updated);
+        setMetaSave(updated);
+        engine.setMetaUpgrades(updated.upgrades, updated.bestScore, updated.unlocks);
       },
       onAutosaveRequest: () => {
         saveCurrentRunRef.current('auto', false);
       },
     });
-    engine.setMetaUpgrades(initialMeta.upgrades, initialMeta.bestScore);
+    engine.setMetaUpgrades(initialMeta.upgrades, initialMeta.bestScore, initialMeta.unlocks);
     engine.setLanguage(language);
     engineRef.current = engine;
 
@@ -559,6 +663,7 @@ export default function App() {
         mode: startMode,
         difficulty: startDiff,
         metaUpgrades: initialMeta.upgrades,
+        metaUnlocks: initialMeta.unlocks,
         fromAutostart: true,
         previewBoss,
         skillCheat: import.meta.env.DEV && params.get('skillcheat') === '1',
@@ -781,6 +886,14 @@ export default function App() {
             setArmoryOpen(false);
             return;
           }
+          if (unlocksOpenRef.current) {
+            setUnlocksOpen(false);
+            return;
+          }
+          if (tutorialOpenRef.current) {
+            closeTutorial();
+            return;
+          }
           if (handbookOpenRef.current) {
             setHandbookOpen(false);
             return;
@@ -947,7 +1060,9 @@ export default function App() {
     (heroId: HeroId, mapId: MapId, mode: GameMode, difficulty: DifficultyId) => {
       setSettingsOpen(false);
       setArmoryOpen(false);
+      setUnlocksOpen(false);
       setHandbookOpen(false);
+      setTutorialOpen(false);
       setNewRunConfirmOpen(false);
       setStageClearSummary(null);
       pendingResumeSnapshotRef.current = null;
@@ -967,6 +1082,7 @@ export default function App() {
         mode,
         difficulty,
         metaUpgrades: metaSaveRef.current.upgrades,
+        metaUnlocks: metaSaveRef.current.unlocks,
       });
     },
     []
@@ -975,7 +1091,9 @@ export default function App() {
   const proceedStartWithLoadingFromTitle = useCallback(() => {
     setSettingsOpen(false);
     setArmoryOpen(false);
+    setUnlocksOpen(false);
     setHandbookOpen(false);
+    setTutorialOpen(false);
     setNewRunConfirmOpen(false);
     setSaveNotice(null);
     if (!viewport.isNativeApp && viewport.isMobile) {
@@ -1027,7 +1145,9 @@ export default function App() {
       pendingResumeSnapshotRef.current = snap;
       setSettingsOpen(false);
       setArmoryOpen(false);
+      setUnlocksOpen(false);
       setHandbookOpen(false);
+      setTutorialOpen(false);
       setNewRunConfirmOpen(false);
       setSaveNotice(null);
       if (!viewport.isNativeApp && viewport.isMobile) {
@@ -1071,6 +1191,7 @@ export default function App() {
       }
       setSettingsOpen(false);
       setArmoryOpen(false);
+      setUnlocksOpen(false);
       setHandbookOpen(false);
       setRunResetKey((k) => k + 1);
       setRestorePendingFlag(snap.savedAt || Date.now());
@@ -1161,6 +1282,47 @@ export default function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (loadingTarget) return;
 
+      if (tutorialOpen) {
+        if (e.code === 'Escape') {
+          e.preventDefault();
+          retroAudio.playUiClick();
+          closeTutorial();
+          return;
+        }
+        if (e.code === 'ArrowLeft') {
+          e.preventDefault();
+          const prevIdx = stepTutorialPageIndex(tutorialPage, -1);
+          if (prevIdx !== tutorialPage) {
+            retroAudio.playUiClick();
+            handleTutorialChangePage(prevIdx);
+          }
+          return;
+        }
+        if (e.code === 'ArrowRight') {
+          e.preventDefault();
+          const nextIdx = stepTutorialPageIndex(tutorialPage, 1);
+          if (nextIdx !== tutorialPage) {
+            retroAudio.playUiClick();
+            handleTutorialChangePage(nextIdx);
+          }
+          return;
+        }
+        if (e.code === 'Enter') {
+          e.preventDefault();
+          retroAudio.playUiClick();
+          if (tutorialPage >= TUTORIAL_PAGE_COUNT - 1) {
+            closeTutorial();
+          } else {
+            handleTutorialChangePage(tutorialPage + 1);
+          }
+          return;
+        }
+        if (e.code === 'Space') {
+          e.preventDefault();
+        }
+        return;
+      }
+
       if (e.code === 'Escape') {
         if (saveNotice) {
           setSaveNotice(null);
@@ -1176,6 +1338,10 @@ export default function App() {
         }
         if (armoryOpen) {
           setArmoryOpen(false);
+          return;
+        }
+        if (unlocksOpen) {
+          setUnlocksOpen(false);
           return;
         }
         if (handbookOpen) {
@@ -1197,7 +1363,9 @@ export default function App() {
         gameState === 'title' &&
         !settingsOpen &&
         !armoryOpen &&
+        !unlocksOpen &&
         !handbookOpen &&
+        !tutorialOpen &&
         !newRunConfirmOpen &&
         !saveNotice
       ) {
@@ -1248,6 +1416,7 @@ export default function App() {
         !e.repeat &&
         !settingsOpen &&
         !armoryOpen &&
+        !unlocksOpen &&
         !handbookOpen
       ) {
         if (e.code === 'KeyQ') {
@@ -1274,6 +1443,7 @@ export default function App() {
         e.code === 'KeyR' &&
         !settingsOpen &&
         !armoryOpen &&
+        !unlocksOpen &&
         !handbookOpen &&
         (gameState === 'playing' || gameState === 'paused' || gameState === 'gameover')
       ) {
@@ -1368,12 +1538,14 @@ export default function App() {
     };
   }, [
     armoryOpen,
+    closeTutorial,
     draftOptions,
     forgeMode,
     gameState,
     handleContinue,
     handleSelectHero,
     handleToggleMute,
+    handleTutorialChangePage,
     handbookOpen,
     hud.flame,
     hud.pendingBranchWeaponId,
@@ -1388,6 +1560,9 @@ export default function App() {
     settingsOpen,
     startConfiguredRunDirect,
     startWithLoadingFromTitle,
+    tutorialOpen,
+    tutorialPage,
+    unlocksOpen,
   ]);
 
   return (
@@ -1403,6 +1578,7 @@ export default function App() {
           selectedMode={selectedMode}
           selectedDifficulty={selectedDifficulty}
           metaUpgrades={metaSave.upgrades}
+          unlocks={metaSave.unlocks}
           bestScore={metaSave.bestScore}
           gold={metaSave.gold}
           continueSummary={runSaveSummary}
@@ -1420,7 +1596,9 @@ export default function App() {
           onSelectDifficulty={handleSelectDifficulty}
           onStart={startWithLoadingFromTitle}
           onOpenArmory={() => setArmoryOpen(true)}
+          onOpenUnlocks={() => setUnlocksOpen(true)}
           onOpenHandbook={() => setHandbookOpen(true)}
+          onOpenTutorial={openTutorial}
           onOpenSettings={() => setSettingsOpen(true)}
         />
       )}
@@ -1537,7 +1715,11 @@ export default function App() {
         />
       )}
 
-      {gameState === 'paused' && !settingsOpen && !exitingToTitle && (
+      {gameState === 'paused' &&
+        !settingsOpen &&
+        !tutorialOpen &&
+        !handbookOpen &&
+        !exitingToTitle && (
         <PauseModal
           language={language}
           weaponBranches={hud.weaponBranches}
@@ -1545,6 +1727,7 @@ export default function App() {
           onResume={() => engineRef.current?.resumeGame()}
           onRestart={startConfiguredRunDirect}
           onOpenSettings={() => setSettingsOpen(true)}
+          onOpenTutorial={openTutorial}
           onTitle={() => {
             if (exitingToTitleRef.current) return;
             saveCurrentRun('exit', true);
@@ -1570,10 +1753,30 @@ export default function App() {
         />
       )}
 
+      {unlocksOpen && (
+        <UnlocksModal
+          language={language}
+          gold={metaSave.gold}
+          unlocks={metaSave.unlocks}
+          onClose={() => setUnlocksOpen(false)}
+        />
+      )}
+
       {handbookOpen && (
         <HandbookModal
           language={language}
           onClose={() => setHandbookOpen(false)}
+        />
+      )}
+
+      {tutorialOpen && (
+        <TutorialModal
+          language={language}
+          pageIndex={tutorialPage}
+          slideDir={tutorialSlideDir}
+          onChangePage={handleTutorialChangePage}
+          onClose={closeTutorial}
+          onOpenHandbook={openHandbookFromTutorial}
         />
       )}
 

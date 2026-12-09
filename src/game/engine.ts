@@ -35,7 +35,6 @@ import {
   BONFIRE_REST_HEAL_RATIO,
   BONFIRE_SACRIFICE_HP_LOSS_RATIO,
   BONFIRE_STAND_SEC,
-  BOSS_SPAWN_SECONDS,
   CAMPAIGN_STAGE_ORDER,
   DASH_STAMINA_COST,
   DEFAULT_META_SAVE,
@@ -52,10 +51,8 @@ import {
   MAP_CONFIGS,
   MAX_SIGILS,
   MAX_STAMINA,
-  MINI_BOSS_1_SECONDS,
-  MINI_BOSS_2_SECONDS,
-  OVERLORD_SPAWN_SECONDS,
   PASSIVE_COLORS,
+  BASE_FROST_SPEED_FACTOR,
   RUN_TARGET_SECONDS,
   SIGIL_COLORS,
   SPRINT_DRAIN_PER_SEC,
@@ -79,26 +76,38 @@ import {
   computeHeroMaxHp,
   computeMoveSpeed,
   computePickupRadius,
+  computeSeekerExplosionDamage,
   computeWaveDifficulty,
   computeWaveNumber,
   computeWeaponStats,
+  createDefaultMetaUnlocks,
   createZeroPassives,
+  evaluateBlazingStreakUnlock,
+  evaluateRunEndUnlocks,
   generateRerollUpgradeDraft,
   generateSigilChoices,
   generateUpgradeDraft,
   getBonfireIndexAfterTransition,
   getBonusDamageMult,
+  getBossSpawnSchedule,
   getCampaignBossForSequence,
   getCampaignBossHpMult,
+  getEliteSpawnInterval,
   getEndlessBossForCycle,
   getFlameEffects,
   getFlameTier,
+  getInitialEliteTimer,
   getNextBonfireSpawnTime,
   getPendingWeaponBranchWeapon,
+  getSpawnBatchSize,
+  getTargetDurationSeconds,
+  getUnlockedSigilIds,
   getWeaponBranchConfig,
   isBossKind,
   normalizeArenaCoord,
   resolveProjectileBounceStep,
+  resolveSawBoomerangStep,
+  shouldAllowSwarmElite,
   updateSprintExhausted,
   xpRequiredForLevel,
 } from './rules';
@@ -150,6 +159,18 @@ import {
   type SavedTrapState,
 } from './runSave';
 import {
+  FLAME_V2_GAIN_BOSS,
+  FLAME_V2_GAIN_ELITE,
+  V2_FLAGS,
+  applyNormalKillFlameV2,
+  clampFlameExact,
+  getRunProgress,
+  isPlayerInStaticLight,
+  isStaticLightLandmarkKind,
+  isStaticLightPropKind,
+  stepFlameV2,
+} from './upgradeV2';
+import {
   SKILL_AIM_PC_QUICK_MS,
   SKILL_AIM_QUICK_LINGER_SEC,
   applyMobileConeAimAssist,
@@ -178,6 +199,7 @@ import type {
   LandmarkKind,
   Language,
   MapId,
+  MetaUnlocks,
   MetaUpgrades,
   MinimapBlip,
   PassiveId,
@@ -187,6 +209,7 @@ import type {
   SigilId,
   SkillAimInput,
   StageClearSummary,
+  UnlockId,
   UpgradeOption,
   WeaponBranchChoice,
   WeaponBranches,
@@ -288,6 +311,7 @@ interface EnemyEntity {
   damage: number;
   hitFlashTimer: number;
   frostTimer: number;
+  frostSlowFactor: number;
   burnTimer: number;
   burnTickTimer: number;
   koTimer: number;
@@ -334,7 +358,7 @@ interface ProjectileEntity {
   fromPlayer: boolean;
   sourceWeaponId?: WeaponId;
   evolved?: boolean;
-  kind: 'pulse' | 'seeker' | 'slash_wave' | 'lance' | 'enemy_orb';
+  kind: 'pulse' | 'seeker' | 'slash_wave' | 'lance' | 'saw_boomerang' | 'enemy_orb';
   orbSprite?: 'orbRed' | 'orbDark';
   x: number;
   y: number;
@@ -346,6 +370,15 @@ interface ProjectileEntity {
   bouncesLeft?: number;
   bounceRange?: number;
   bounceDamageMult?: number;
+  explodeRadius?: number;
+  explodeDamageMult?: number;
+  boomerang?: {
+    maxOutDist: number;
+    traveled: number;
+    returning: boolean;
+    speed: number;
+    spin: number;
+  };
   life: number;
   targetEnemyId: number;
   color: string;
@@ -474,6 +507,7 @@ interface LightSource {
   radius: number;
   color: string;
   flicker: number;
+  static: boolean;
 }
 
 export interface LiveFrameTelemetry {
@@ -484,6 +518,7 @@ export interface LiveFrameTelemetry {
   dashCooldownLeft: number;
   flame: number;
   flameTier: FlameTier;
+  flameCharging: boolean;
   xp: number;
   xpNext: number;
   level: number;
@@ -503,6 +538,7 @@ export interface EngineCallbacks {
   onFrameTelemetry?: (frame: LiveFrameTelemetry) => void;
   onLevelUpDraft: (options: UpgradeOption[]) => void;
   onStageClear?: (summary: StageClearSummary) => void;
+  onUnlockAchieved?: (unlockId: UnlockId, goldBonus: number) => void;
   onRunEnd: (summary: RunSummary) => void;
   onAutosaveRequest?: (reason: 'timer' | 'milestone') => void;
 }
@@ -546,6 +582,7 @@ export class PixelSwarmEngine {
   private mode: GameMode = 'standard';
   private difficulty: DifficultyId = 'medium';
   private metaUpgrades: MetaUpgrades = { ...DEFAULT_META_SAVE.upgrades };
+  private metaUnlocks: MetaUnlocks = createDefaultMetaUnlocks();
   private screenShakeEnabled = true;
 
   // Campaign state
@@ -782,6 +819,7 @@ export class PixelSwarmEngine {
   private killStreakTimer = 0;
   private bladeAngle = 0;
   private bladeTickTimer = 0;
+  private bladeThrowTimer = 0;
   private lampAngle = 0;
   private lampTickTimer = 0;
 
@@ -791,9 +829,14 @@ export class PixelSwarmEngine {
 
   private language: Language = 'vi';
   private flame = FLAME_START;
+  private flameExact = FLAME_START;
   private flameTier: FlameTier = getFlameTier(FLAME_START);
+  private flameCharging = false;
   private flameDecayAccum = 0;
   private flameNormalKillTimes: number[] = [];
+  private flameNormalKillHalf = 0;
+  private flameLastNormalGainSec = -999;
+  private runProgressFloor = 0;
   private flameLightMult = getFlameEffects(FLAME_START).lightMult;
 
   private weapons: WeaponState[] = [];
@@ -807,6 +850,10 @@ export class PixelSwarmEngine {
   private vigilStandTimer = 0;
   private vigilCooldown = 0;
   private ashTrailDropTick = 0;
+  private usedFlameActionThisRun = false;
+  private blazingStreakSec = 0;
+  private finalBossDefeatedThisRun = false;
+  private runNewlyUnlocked: UnlockId[] = [];
   private emberTrails: Array<{
     x: number;
     y: number;
@@ -895,6 +942,7 @@ export class PixelSwarmEngine {
   private renderQueue: Array<{ y: number; kind: 0 | 1 | 2 | 3 | 4 | 5; index: number }> = [];
   private renderQueueLen = 0;
   private frameLights: LightSource[] = [];
+  private lightPool: LightSource[] = [];
   private bossBar: BossBarInstance | null = null;
   private bossBarEntityId: number | null = null;
   private cachedMinimapTorches: Array<{ x: number; y: number }> = [];
@@ -909,6 +957,7 @@ export class PixelSwarmEngine {
     dashCooldownLeft: 0,
     flame: FLAME_START,
     flameTier: getFlameTier(FLAME_START),
+    flameCharging: false,
     xp: 0,
     xpNext: 20,
     level: 1,
@@ -1991,9 +2040,16 @@ export class PixelSwarmEngine {
     this.language = language;
   }
 
-  public setMetaUpgrades(upgrades: MetaUpgrades, bestScore: number): void {
+  public setMetaUpgrades(
+    upgrades: MetaUpgrades,
+    bestScore: number,
+    unlocks?: MetaUnlocks
+  ): void {
     this.metaUpgrades = { ...upgrades };
     this.bestScore = bestScore;
+    if (unlocks) {
+      this.metaUnlocks = { ...createDefaultMetaUnlocks(), ...unlocks };
+    }
   }
 
   public setScreenShakeEnabled(enabled: boolean): void {
@@ -2014,6 +2070,7 @@ export class PixelSwarmEngine {
     mode?: GameMode;
     difficulty?: DifficultyId;
     metaUpgrades?: MetaUpgrades;
+    metaUnlocks?: MetaUnlocks;
     fromAutostart?: boolean;
     previewBoss?: BossVariant;
     skillCheat?: boolean;
@@ -2023,6 +2080,9 @@ export class PixelSwarmEngine {
     if (params?.mode) this.mode = params.mode;
     if (params?.difficulty) this.difficulty = params.difficulty;
     if (params?.metaUpgrades) this.metaUpgrades = { ...params.metaUpgrades };
+    if (params?.metaUnlocks) {
+      this.metaUnlocks = { ...createDefaultMetaUnlocks(), ...params.metaUnlocks };
+    }
     this.devSkillCheat = import.meta.env.DEV && Boolean(params?.skillCheat);
     if (!params?.fromAutostart) {
       retroAudio.unlock();
@@ -2099,7 +2159,7 @@ export class PixelSwarmEngine {
 
     this.level = cheatLevel;
     this.xp = 0;
-    this.xpToNext = xpRequiredForLevel(cheatLevel);
+    this.xpToNext = xpRequiredForLevel(cheatLevel, this.mode);
     this.elapsedSeconds = 0;
     this.totalElapsedSeconds = 0;
     this.kills = 0;
@@ -2111,14 +2171,20 @@ export class PixelSwarmEngine {
     this.killStreakTimer = 0;
     this.bladeAngle = 0;
     this.bladeTickTimer = 0;
+    this.bladeThrowTimer = 0;
     this.lampAngle = 0;
     this.lampTickTimer = 0;
     this.pulseBurstRemaining = 0;
     this.pulseBurstTimer = 0;
     this.flame = FLAME_START;
+    this.flameExact = FLAME_START;
     this.flameTier = getFlameTier(FLAME_START);
+    this.flameCharging = false;
     this.flameDecayAccum = 0;
     this.flameNormalKillTimes = [];
+    this.flameNormalKillHalf = 0;
+    this.flameLastNormalGainSec = -999;
+    this.runProgressFloor = 0;
     this.flameLightMult = getFlameEffects(FLAME_START).lightMult;
 
     this.weapons = [
@@ -2140,6 +2206,10 @@ export class PixelSwarmEngine {
     this.vigilStandTimer = 0;
     this.vigilCooldown = 0;
     this.ashTrailDropTick = 0;
+    this.usedFlameActionThisRun = false;
+    this.blazingStreakSec = 0;
+    this.finalBossDefeatedThisRun = false;
+    this.runNewlyUnlocked = [];
     this.emberTrails = [];
     this.fieldBonfire = null;
     this.bonfireSpawnIndex = 0;
@@ -2159,7 +2229,7 @@ export class PixelSwarmEngine {
     this.bossBarEntityId = null;
     this.buildArenaLayout();
     this.spawnTimer = 0.45;
-    this.eliteTimer = 30;
+    this.eliteTimer = getInitialEliteTimer(this.mode);
     this.relicSpawnTimer = 40;
     this.chestCooldownTimer = 18;
     this.miniBoss1Spawned = false;
@@ -2233,6 +2303,16 @@ export class PixelSwarmEngine {
   }
 
   private advanceCampaignStage(): void {
+    this.runProgressFloor = Math.max(
+      this.runProgressFloor,
+      getRunProgress(
+        this.mode,
+        this.elapsedSeconds,
+        this.campaignStage,
+        this.campaignQueue.length,
+        this.runProgressFloor
+      )
+    );
     this.lastDraftOptions = [];
     this.lastStageClearSummary = null;
     this.autosaveTimer = 0;
@@ -2316,6 +2396,16 @@ export class PixelSwarmEngine {
   public continueEndless(): void {
     if (this.state !== 'gameover') return;
     retroAudio.unlock();
+    this.runProgressFloor = Math.max(
+      this.runProgressFloor,
+      getRunProgress(
+        this.mode,
+        this.elapsedSeconds,
+        this.campaignStage,
+        this.campaignQueue.length,
+        this.runProgressFloor
+      )
+    );
     this.mode = 'endless';
     this.bossDefeated = false;
     this.playerSlowTimer = 0;
@@ -2358,9 +2448,11 @@ export class PixelSwarmEngine {
   }
 
   private setFlameValue(nextFlame: number, announceTierChange = true): void {
-    const clamped = clampFlame(nextFlame);
+    const exact = V2_FLAGS.lightFlame ? clampFlameExact(nextFlame) : clampFlame(nextFlame);
+    const clamped = clampFlame(exact);
     const prevTier = this.flameTier;
     const nextTier = getFlameTier(clamped);
+    this.flameExact = exact;
     this.flame = clamped;
     this.flameTier = nextTier;
     if (announceTierChange && nextTier !== prevTier && this.hp > 0 && this.state === 'playing') {
@@ -2373,6 +2465,18 @@ export class PixelSwarmEngine {
             : '#94a3b8';
       this.spawnDamageText(this.px, this.py - 30, label, color, true);
     }
+  }
+
+  private grantUnlock(id: UnlockId, goldBonus = 0): void {
+    if (this.metaUnlocks[id]) return;
+    this.metaUnlocks = {
+      ...this.metaUnlocks,
+      [id]: true,
+    };
+    if (!this.runNewlyUnlocked.includes(id)) {
+      this.runNewlyUnlocked.push(id);
+    }
+    this.callbacks.onUnlockAchieved?.(id, goldBonus);
   }
 
   public canRerollUpgradeDraft(): boolean {
@@ -2388,7 +2492,8 @@ export class PixelSwarmEngine {
       this.passives
     );
     if (!reroll.hasAlternatives) return false;
-    this.setFlameValue(this.flame - FLAME_REROLL_COST, false);
+    this.usedFlameActionThisRun = true;
+    this.setFlameValue(this.flameExact - FLAME_REROLL_COST, false);
     this.lastDraftOptions = reroll.options.map((o) => ({ ...o }));
     this.emitHudSnapshot();
     this.emitFrameTelemetry();
@@ -2411,7 +2516,8 @@ export class PixelSwarmEngine {
       if (this.flame < FLAME_FORGE_COST || !canForgeUpgradeOption(matched)) {
         return false;
       }
-      this.setFlameValue(this.flame - FLAME_FORGE_COST, false);
+      this.usedFlameActionThisRun = true;
+      this.setFlameValue(this.flameExact - FLAME_FORGE_COST, false);
     }
     retroAudio.unlock();
     this.applyUpgradeOption(matched, useForge);
@@ -2505,7 +2611,11 @@ export class PixelSwarmEngine {
 
     if (choice === 'bloodSacrifice') {
       if (this.sigils.length >= MAX_SIGILS) return false;
-      const options = generateSigilChoices(this.sigils);
+      const options = generateSigilChoices(
+        this.sigils,
+        Math.random,
+        getUnlockedSigilIds(this.metaUnlocks)
+      );
       if (options.length === 0) return false;
       this.bloodSacrificeCount += 1;
       const nextMax = Math.max(
@@ -2748,6 +2858,8 @@ export class PixelSwarmEngine {
         fangKillCounter: this.fangKillCounter,
         skillDamageDealt: this.skillDamageDealt,
         flame: this.flame,
+        flameExact: this.flameExact,
+        runProgressFloor: this.runProgressFloor,
 
         level: this.level,
         xp: this.xp,
@@ -2780,6 +2892,8 @@ export class PixelSwarmEngine {
         bonfireSpawnIndex: this.bonfireSpawnIndex,
         vigilStandTimer: this.vigilStandTimer,
         vigilCooldown: this.vigilCooldown,
+        usedFlameActionThisRun: this.usedFlameActionThisRun,
+        blazingStreakSec: this.blazingStreakSec,
 
         spawnTimer: this.spawnTimer,
         eliteTimer: this.eliteTimer,
@@ -2893,10 +3007,21 @@ export class PixelSwarmEngine {
       this.regenAccum = snapshot.regenAccum;
       this.fangKillCounter = snapshot.fangKillCounter;
       this.skillDamageDealt = snapshot.skillDamageDealt;
-      this.flame = clampFlame(snapshot.flame);
+      this.flameExact =
+        typeof snapshot.flameExact === 'number' && Number.isFinite(snapshot.flameExact)
+          ? clampFlameExact(snapshot.flameExact)
+          : clampFlame(snapshot.flame);
+      this.flame = clampFlame(this.flameExact);
       this.flameTier = getFlameTier(this.flame);
+      this.flameCharging = false;
       this.flameDecayAccum = 0;
       this.flameNormalKillTimes = [];
+      this.flameNormalKillHalf = 0;
+      this.flameLastNormalGainSec = -999;
+      this.runProgressFloor =
+        typeof snapshot.runProgressFloor === 'number' && Number.isFinite(snapshot.runProgressFloor)
+          ? Math.max(0, Math.min(1, snapshot.runProgressFloor))
+          : 0;
       this.flameLightMult = getFlameEffects(this.flame).lightMult;
 
       this.level = snapshot.level;
@@ -2913,6 +3038,7 @@ export class PixelSwarmEngine {
       this.killStreakTimer = snapshot.killStreakTimer;
       this.bladeAngle = snapshot.bladeAngle;
       this.bladeTickTimer = snapshot.bladeTickTimer;
+      this.bladeThrowTimer = 0;
       this.lampAngle = snapshot.lampAngle;
       this.lampTickTimer = snapshot.lampTickTimer;
 
@@ -2931,6 +3057,10 @@ export class PixelSwarmEngine {
       this.bonfireSpawnIndex = Math.max(0, Math.round(snapshot.bonfireSpawnIndex ?? 0));
       this.vigilStandTimer = Math.max(0, snapshot.vigilStandTimer ?? 0);
       this.vigilCooldown = Math.max(0, snapshot.vigilCooldown ?? 0);
+      this.usedFlameActionThisRun = Boolean(snapshot.usedFlameActionThisRun);
+      this.blazingStreakSec = Math.max(0, snapshot.blazingStreakSec ?? 0);
+      this.finalBossDefeatedThisRun = false;
+      this.runNewlyUnlocked = [];
 
       this.spawnTimer = snapshot.spawnTimer;
       this.eliteTimer = snapshot.eliteTimer;
@@ -3151,13 +3281,51 @@ export class PixelSwarmEngine {
 
     this.elapsedSeconds += dt;
     this.totalElapsedSeconds += dt;
-    this.flameDecayAccum += dt * FLAME_DECAY_PER_SEC;
-    if (this.flameDecayAccum >= 1) {
-      const drop = Math.floor(this.flameDecayAccum);
-      this.flameDecayAccum -= drop;
-      if (this.flame > 0) {
-        this.setFlameValue(this.flame - drop, true);
+    if (V2_FLAGS.lightFlame) {
+      this.collectVisibleLights(this.elapsedSeconds);
+      const inLight = isPlayerInStaticLight(this.px, this.py, this.frameLights);
+      this.flameCharging = inLight;
+      const runProgress = getRunProgress(
+        this.mode,
+        this.elapsedSeconds,
+        this.campaignStage,
+        this.campaignQueue.length,
+        this.runProgressFloor
+      );
+      const nextFlameExact = stepFlameV2(this.flameExact, dt, {
+        inLight,
+        progress: runProgress,
+        flameDecayMult: 1,
+      });
+      this.setFlameValue(nextFlameExact, true);
+    } else {
+      this.flameCharging = false;
+      this.flameDecayAccum += dt * FLAME_DECAY_PER_SEC;
+      if (this.flameDecayAccum >= 1) {
+        const drop = Math.floor(this.flameDecayAccum);
+        this.flameDecayAccum -= drop;
+        if (this.flame > 0) {
+          this.setFlameValue(this.flame - drop, true);
+        }
       }
+    }
+    const blazingRes = evaluateBlazingStreakUnlock({
+      prevStreak: this.blazingStreakSec,
+      flameTier: this.flameTier,
+      dt,
+      alreadyUnlocked: this.metaUnlocks.blazing30s,
+    });
+    this.blazingStreakSec = blazingRes.nextStreak;
+    if (blazingRes.justUnlocked) {
+      this.grantUnlock('blazing30s', blazingRes.goldReward);
+      retroAudio.playSkillUnlock();
+      this.spawnDamageText(
+        this.px,
+        this.py - 38,
+        `+${blazingRes.goldReward}G · ${TRANSLATIONS[this.language].unlocksModal.items.blazing30s.name}`,
+        '#fbbf24',
+        true
+      );
     }
     const targetLightMult = getFlameEffects(this.flame).lightMult;
     if (Math.abs(targetLightMult - this.flameLightMult) > 0.0005) {
@@ -3267,7 +3435,7 @@ export class PixelSwarmEngine {
     this.updatePickups(dt);
 
     const hasBoss = this.enemies.some((e) => isBossKind(e.kind) && e.koTimer === 0);
-    const waveNum = computeWaveNumber(this.elapsedSeconds);
+    const waveNum = computeWaveNumber(this.elapsedSeconds, this.mode);
     const hpRatio = this.hp / Math.max(1, this.maxHp);
     if (hasBoss) {
       retroAudio.setMusicScene('boss');
@@ -3716,13 +3884,19 @@ export class PixelSwarmEngine {
   }
 
   private updateSpawning(dt: number): void {
-    const diff = computeWaveDifficulty(this.elapsedSeconds, this.mapId, this.campaignStage, this.difficulty);
+    const diff = computeWaveDifficulty(
+      this.elapsedSeconds,
+      this.mapId,
+      this.campaignStage,
+      this.difficulty,
+      this.mode
+    );
     const swarmSpeedBoost = 1 + this.metaUpgrades.skull * 0.1;
     this.spawnTimer -= dt;
     if (this.spawnTimer <= 0 && this.enemies.length < diff.maxEnemies) {
       this.spawnTimer = Math.max(0.14, (diff.spawnInterval * 0.72) / swarmSpeedBoost);
-      const batch =
-        this.elapsedSeconds > 160 ? 4 : this.elapsedSeconds > 60 ? 3 : this.elapsedSeconds > 10 ? 2 : 1;
+      const batch = getSpawnBatchSize(this.elapsedSeconds, this.mode);
+      const allowSwarmElite = shouldAllowSwarmElite(this.elapsedSeconds, this.mode);
       for (let i = 0; i < batch; i++) {
         if (this.enemies.length >= diff.maxEnemies) break;
         const kind = this.pickEnemyKind(diff.weights);
@@ -3730,13 +3904,13 @@ export class PixelSwarmEngine {
         const dist = Math.max(this.viewW, this.viewH) * 0.52 + 80;
         const sx = Math.max(-ARENA_HALF_W + 36, Math.min(ARENA_HALF_W - 36, this.px + Math.cos(angle) * dist));
         const sy = Math.max(-ARENA_HALF_H + 64, Math.min(ARENA_HALF_H - 36, this.py + Math.sin(angle) * dist));
-        this.spawnEnemy(kind, sx, sy, Math.random() < 0.08 && this.elapsedSeconds > 24);
+        this.spawnEnemy(kind, sx, sy, Math.random() < 0.08 && allowSwarmElite);
       }
     }
 
     this.eliteTimer -= dt;
     if (this.eliteTimer <= 0) {
-      this.eliteTimer = 28;
+      this.eliteTimer = getEliteSpawnInterval(this.mode);
       const angle = Math.random() * Math.PI * 2;
       const dist = 480;
       const r = Math.random();
@@ -3771,32 +3945,33 @@ export class PixelSwarmEngine {
     const activeBoss = this.enemies.some((e) => isBossKind(e.kind) && e.koTimer === 0);
     if (!activeBoss) {
       let bossToSpawn: BossVariant | null = null;
+      const bossSchedule = getBossSpawnSchedule(this.mode);
       if (this.mode === 'standard') {
-        if (!this.miniBoss1Spawned && this.elapsedSeconds >= MINI_BOSS_1_SECONDS) {
+        if (!this.miniBoss1Spawned && this.elapsedSeconds >= bossSchedule.miniBoss1) {
           this.miniBoss1Spawned = true;
           bossToSpawn = 'treantBoss';
-        } else if (!this.miniBoss2Spawned && this.elapsedSeconds >= MINI_BOSS_2_SECONDS) {
+        } else if (!this.miniBoss2Spawned && this.elapsedSeconds >= bossSchedule.miniBoss2) {
           this.miniBoss2Spawned = true;
           bossToSpawn = 'crimsonBoss';
-        } else if (!this.overlordSpawned && this.elapsedSeconds >= OVERLORD_SPAWN_SECONDS) {
+        } else if (!this.overlordSpawned && this.elapsedSeconds >= bossSchedule.overlord) {
           this.overlordSpawned = true;
           bossToSpawn = 'overlord';
-        } else if (!this.bossSpawned && this.elapsedSeconds >= BOSS_SPAWN_SECONDS) {
+        } else if (!this.bossSpawned && this.elapsedSeconds >= bossSchedule.finalBoss) {
           this.bossSpawned = true;
           this.stageFinalBossSpawned = true;
           bossToSpawn = 'boss';
         }
       } else if (this.mode === 'campaign') {
-        if (!this.miniBoss1Spawned && this.elapsedSeconds >= MINI_BOSS_1_SECONDS) {
+        if (!this.miniBoss1Spawned && this.elapsedSeconds >= bossSchedule.miniBoss1) {
           this.miniBoss1Spawned = true;
           bossToSpawn = getCampaignBossForSequence(this.campaignBossIndex++);
-        } else if (!this.miniBoss2Spawned && this.elapsedSeconds >= MINI_BOSS_2_SECONDS) {
+        } else if (!this.miniBoss2Spawned && this.elapsedSeconds >= bossSchedule.miniBoss2) {
           this.miniBoss2Spawned = true;
           bossToSpawn = getCampaignBossForSequence(this.campaignBossIndex++);
-        } else if (!this.overlordSpawned && this.elapsedSeconds >= OVERLORD_SPAWN_SECONDS) {
+        } else if (!this.overlordSpawned && this.elapsedSeconds >= bossSchedule.overlord) {
           this.overlordSpawned = true;
           bossToSpawn = getCampaignBossForSequence(this.campaignBossIndex++);
-        } else if (!this.bossSpawned && this.elapsedSeconds >= BOSS_SPAWN_SECONDS) {
+        } else if (!this.bossSpawned && this.elapsedSeconds >= bossSchedule.finalBoss) {
           this.bossSpawned = true;
           this.stageFinalBossSpawned = true;
           bossToSpawn = getCampaignBossForSequence(this.campaignBossIndex++);
@@ -3862,7 +4037,13 @@ export class PixelSwarmEngine {
   }
 
   private spawnEnemy(kind: EnemyKind, x: number, y: number, isElite: boolean): void {
-    const diff = computeWaveDifficulty(this.elapsedSeconds, this.mapId, this.campaignStage, this.difficulty);
+    const diff = computeWaveDifficulty(
+      this.elapsedSeconds,
+      this.mapId,
+      this.campaignStage,
+      this.difficulty,
+      this.mode
+    );
     const diffCfg = DIFFICULTY_CONFIGS[this.difficulty] ?? DIFFICULTY_CONFIGS.medium;
     let baseHp = 30;
     let radius = 14;
@@ -4032,6 +4213,7 @@ export class PixelSwarmEngine {
       damage: scaledDamage,
       hitFlashTimer: 0,
       frostTimer: 0,
+      frostSlowFactor: BASE_FROST_SPEED_FACTOR,
       burnTimer: 0,
       burnTickTimer: 0.45,
       koTimer: 0,
@@ -4197,6 +4379,42 @@ export class PixelSwarmEngine {
           });
         }
       }
+      if (stats.throwSawEverySec && stats.throwSawEverySec > 0) {
+        this.bladeThrowTimer -= dt;
+        if (this.bladeThrowTimer <= 0) {
+          this.bladeThrowTimer = stats.throwSawEverySec;
+          const target = this.findNearestEnemy(this.px, this.py, 460);
+          const angle = target
+            ? Math.atan2(target.y - this.py, target.x - this.px)
+            : Math.atan2(this.facingY, this.facingX);
+          const speed = blades.evolved ? 480 : 440;
+          this.projectiles.push({
+            fromPlayer: true,
+            sourceWeaponId: 'blades',
+            evolved: blades.evolved,
+            kind: 'saw_boomerang',
+            x: this.px + Math.cos(angle) * 14,
+            y: this.py + Math.sin(angle) * 14,
+            vx: Math.cos(angle) * speed,
+            vy: Math.sin(angle) * speed,
+            radius: blades.evolved ? 22 : 16,
+            damage: stats.damage,
+            pierce: 99,
+            boomerang: {
+              maxOutDist: stats.throwSawDistance ?? 220,
+              traveled: 0,
+              returning: false,
+              speed,
+              spin: 0,
+            },
+            life: 2.6,
+            targetEnemyId: -1,
+            color: blades.evolved ? '#e0604c' : WEAPON_COLORS.blades,
+            hitIds: new Set(),
+          });
+          retroAudio.playShot('cleaver');
+        }
+      }
     }
 
     const lamp = this.weapons.find((w) => w.id === 'lamp');
@@ -4294,9 +4512,15 @@ export class PixelSwarmEngine {
         }
         this.forEachEnemyNear(this.px, this.py, blastR + 36, (enemy) => {
           if (this.enemyHitsCircle(enemy, this.px, this.py, blastR)) {
-            enemy.frostTimer = Math.max(enemy.frostTimer, weapon.evolved ? 2.6 : 1.6);
+            const frostDur = (weapon.evolved ? 2.6 : 1.6) * (stats.frostDurationMult ?? 1);
+            enemy.frostTimer = Math.max(enemy.frostTimer, frostDur);
+            enemy.frostSlowFactor = Math.min(
+              enemy.frostSlowFactor,
+              stats.frostSlowFactor ?? BASE_FROST_SPEED_FACTOR
+            );
             if (weapon.evolved || weapon.level >= 3) {
-              enemy.burnTimer = Math.max(enemy.burnTimer, weapon.evolved ? 3.2 : 2.0);
+              const burnDur = (weapon.evolved ? 3.2 : 2.0) * (stats.burnDurationMult ?? 1);
+              enemy.burnTimer = Math.max(enemy.burnTimer, burnDur);
             }
             this.damageEnemy(enemy, stats.damage, this.px, this.py, (weapon.evolved ? 320 : 260) * aoeMult, 'nova');
           }
@@ -4333,6 +4557,8 @@ export class PixelSwarmEngine {
             radius: weapon.evolved ? 7 : 6,
             damage: stats.damage,
             pierce: 1,
+            explodeRadius: stats.explodeRadius,
+            explodeDamageMult: stats.explodeDamageMult,
             life: 2.2,
             targetEnemyId: target.id,
             color: weapon.evolved ? '#f2cf7e' : WEAPON_COLORS.seeker,
@@ -4532,28 +4758,58 @@ export class PixelSwarmEngine {
         continue;
       }
 
-      if (p.kind === 'seeker' && p.fromPlayer) {
-        const target =
-          this.enemies.find((e) => e.id === p.targetEnemyId && e.koTimer === 0) ??
-          this.findNearestEnemy(p.x, p.y, 480);
-        if (target) {
-          const desired = Math.atan2(target.y - p.y, target.x - p.x);
-          const speed = Math.hypot(p.vx, p.vy);
-          const curAngle = Math.atan2(p.vy, p.vx);
-          let diff = desired - curAngle;
-          while (diff > Math.PI) diff -= Math.PI * 2;
-          while (diff < -Math.PI) diff += Math.PI * 2;
-          const nextAngle = curAngle + Math.max(-7 * dt, Math.min(7 * dt, diff));
-          p.vx = Math.cos(nextAngle) * speed;
-          p.vy = Math.sin(nextAngle) * speed;
+      if (p.kind === 'saw_boomerang' && p.boomerang) {
+        p.boomerang.spin += dt * 18;
+        const step = resolveSawBoomerangStep({
+          x: p.x,
+          y: p.y,
+          vx: p.vx,
+          vy: p.vy,
+          traveled: p.boomerang.traveled,
+          maxOutDist: p.boomerang.maxOutDist,
+          returning: p.boomerang.returning,
+          speed: p.boomerang.speed,
+          playerX: this.px,
+          playerY: this.py,
+          dt,
+        });
+        p.x = step.x;
+        p.y = step.y;
+        p.vx = step.vx;
+        p.vy = step.vy;
+        p.boomerang.traveled = step.traveled;
+        p.boomerang.returning = step.returning;
+        if (step.turnedAround) {
+          p.hitIds.clear();
         }
+        if (step.finished) {
+          this.projectiles.splice(i, 1);
+          continue;
+        }
+      } else {
+        if (p.kind === 'seeker' && p.fromPlayer) {
+          const target =
+            this.enemies.find((e) => e.id === p.targetEnemyId && e.koTimer === 0) ??
+            this.findNearestEnemy(p.x, p.y, 480);
+          if (target) {
+            const desired = Math.atan2(target.y - p.y, target.x - p.x);
+            const speed = Math.hypot(p.vx, p.vy);
+            const curAngle = Math.atan2(p.vy, p.vx);
+            let diff = desired - curAngle;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            const nextAngle = curAngle + Math.max(-7 * dt, Math.min(7 * dt, diff));
+            p.vx = Math.cos(nextAngle) * speed;
+            p.vy = Math.sin(nextAngle) * speed;
+          }
+        }
+
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
       }
 
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-
       let blockedKind: 'torch' | 'tree' | null = null;
-      if (p.kind !== 'slash_wave' && p.kind !== 'lance') {
+      if (p.kind !== 'slash_wave' && p.kind !== 'lance' && p.kind !== 'saw_boomerang') {
         for (const pillar of this.pillars) {
           if (circlesOverlap(p.x, p.y, p.radius, pillar.x, pillar.y, pillar.radius)) {
             blockedKind =
@@ -4609,6 +4865,44 @@ export class PixelSwarmEngine {
               p.sourceWeaponId,
               p.kind
             );
+            if ((p.explodeRadius ?? 0) > 0) {
+              const blastRadius = p.explodeRadius!;
+              const blastDmg = computeSeekerExplosionDamage(
+                p.damage,
+                p.explodeDamageMult ?? 0.8
+              );
+              this.novaRings.push({
+                x: p.x,
+                y: p.y,
+                radius: 10,
+                maxRadius: blastRadius,
+                life: 0.24,
+                maxLife: 0.24,
+                color: p.evolved ? '#fbbf24' : '#f97316',
+                dualRing: false,
+              });
+              for (let ep = 0; ep < 8; ep++) {
+                const ea = (ep / 8) * Math.PI * 2;
+                this.spawnParticle(
+                  p.x,
+                  p.y,
+                  Math.cos(ea) * 160,
+                  Math.sin(ea) * 160,
+                  3,
+                  0.24,
+                  '#fb923c'
+                );
+              }
+              this.forEachEnemyNear(p.x, p.y, blastRadius + 28, (aoeEnemy) => {
+                if (
+                  aoeEnemy.id !== enemy.id &&
+                  this.enemyHitsCircle(aoeEnemy, p.x, p.y, blastRadius)
+                ) {
+                  this.damageEnemy(aoeEnemy, blastDmg, p.x, p.y, 140, 'seeker');
+                }
+              });
+              retroAudio.playExplosion();
+            }
             if ((p.bouncesLeft ?? 0) > 0 && (p.bounceRange ?? 0) > 0) {
               const bounceCandidates: EnemyEntity[] = [];
               this.forEachEnemyNear(p.x, p.y, p.bounceRange!, (cand) => {
@@ -4684,6 +4978,9 @@ export class PixelSwarmEngine {
       }
 
       e.frostTimer = Math.max(0, e.frostTimer - dt);
+      if (e.frostTimer <= 0) {
+        e.frostSlowFactor = BASE_FROST_SPEED_FACTOR;
+      }
       e.shockMarkTimer = Math.max(0, e.shockMarkTimer - dt);
       e.judgeMarkTimer = Math.max(0, e.judgeMarkTimer - dt);
       e.rootMarkTimer = Math.max(0, e.rootMarkTimer - dt);
@@ -4739,7 +5036,7 @@ export class PixelSwarmEngine {
       const bossUnitSlowCap = isBossKind(e.kind) ? 0.75 : 0.4;
       const skillSlow =
         e.skillSlowTimer > 0 ? Math.max(bossUnitSlowCap, Math.min(1, e.skillSlowFactor)) : 1;
-      const slowFactor = (e.frostTimer > 0 ? 0.58 : 1) * skillSlow;
+      const slowFactor = (e.frostTimer > 0 ? e.frostSlowFactor : 1) * skillSlow;
       const dx = this.px - e.x;
       const dy = this.py - e.y;
       const dist = Math.hypot(dx, dy) || 1;
@@ -4889,7 +5186,14 @@ export class PixelSwarmEngine {
           });
           if (allyTarget) {
             const shieldAmt = Math.round(
-              58 * computeWaveDifficulty(this.elapsedSeconds, this.mapId, this.campaignStage).hpMultiplier
+              58 *
+                computeWaveDifficulty(
+                  this.elapsedSeconds,
+                  this.mapId,
+                  this.campaignStage,
+                  this.difficulty,
+                  this.mode
+                ).hpMultiplier
             );
             (allyTarget as EnemyEntity).shield = shieldAmt;
             (allyTarget as EnemyEntity).maxShield = shieldAmt;
@@ -5181,7 +5485,25 @@ export class PixelSwarmEngine {
       enemy.koTimer = 0.24;
       enemy.bossSkill?.reset();
       this.kills += 1;
-      if (bossUnit) {
+      if (V2_FLAGS.lightFlame) {
+        if (bossUnit) {
+          this.setFlameValue(this.flameExact + FLAME_V2_GAIN_BOSS, true);
+        } else if (enemy.isElite) {
+          this.setFlameValue(this.flameExact + FLAME_V2_GAIN_ELITE, true);
+        } else {
+          const flameRes = applyNormalKillFlameV2(
+            this.flameExact,
+            this.flameNormalKillHalf,
+            this.flameLastNormalGainSec,
+            this.totalElapsedSeconds
+          );
+          this.flameNormalKillHalf = flameRes.nextKillHalf;
+          this.flameLastNormalGainSec = flameRes.nextLastGainSec;
+          if (flameRes.gained > 0) {
+            this.setFlameValue(flameRes.flameExact, true);
+          }
+        }
+      } else if (bossUnit) {
         this.setFlameValue(this.flame + FLAME_GAIN_BOSS, true);
       } else if (enemy.isElite) {
         this.setFlameValue(this.flame + FLAME_GAIN_ELITE, true);
@@ -5314,6 +5636,15 @@ export class PixelSwarmEngine {
         (this.mode === 'campaign' && bossUnit && this.stageFinalBossSpawned)
       ) {
         this.bossDefeated = true;
+        if (
+          (this.mode === 'standard' && enemy.kind === 'boss') ||
+          (this.mode === 'campaign' && this.campaignStage >= this.campaignQueue.length)
+        ) {
+          this.finalBossDefeatedThisRun = true;
+          if (!this.usedFlameActionThisRun && !this.metaUnlocks.bloodthirst) {
+            this.grantUnlock('bloodthirst', 0);
+          }
+        }
         this.hitstopTimer = 0.07;
         this.trauma = Math.min(1, this.trauma + 0.65);
         retroAudio.setMusicScene('combat');
@@ -5630,7 +5961,11 @@ export class PixelSwarmEngine {
           retroAudio.playChestOpen();
           this.clearInputs();
           if (item.isBossChest && this.sigils.length < MAX_SIGILS) {
-            const sigilOpts = generateSigilChoices(this.sigils);
+            const sigilOpts = generateSigilChoices(
+              this.sigils,
+              Math.random,
+              getUnlockedSigilIds(this.metaUnlocks)
+            );
             if (sigilOpts.length > 0) {
               this.pendingSigilOptions = sigilOpts;
               this.setState('sigil_select');
@@ -5660,7 +5995,7 @@ export class PixelSwarmEngine {
           if (this.xp >= this.xpToNext) {
             this.xp -= this.xpToNext;
             this.level += 1;
-            this.xpToNext = xpRequiredForLevel(this.level);
+            this.xpToNext = xpRequiredForLevel(this.level, this.mode);
             const unlockBanner = syncHeroSkillRanksForLevel(this.heroSkillState, this.level);
             if (unlockBanner) {
               retroAudio.playSkillUnlock();
@@ -5709,6 +6044,16 @@ export class PixelSwarmEngine {
       retroAudio.playDefeat();
     }
 
+    const endUnlocks = evaluateRunEndUnlocks({
+      currentUnlocks: this.metaUnlocks,
+      outcome,
+      finalBossDefeated: this.finalBossDefeatedThisRun,
+      usedFlameActionThisRun: this.usedFlameActionThisRun,
+    });
+    for (const unlockId of endUnlocks) {
+      this.grantUnlock(unlockId, 0);
+    }
+
     const boss = this.enemies.find((e) => e.kind === 'boss');
     const summary: RunSummary = {
       outcome,
@@ -5720,7 +6065,7 @@ export class PixelSwarmEngine {
       bestScore: this.bestScore,
       goldEarned: totalRunGold,
       totalGold: totalRunGold,
-      wave: computeWaveNumber(this.elapsedSeconds),
+      wave: computeWaveNumber(this.elapsedSeconds, this.mode),
       campaignStage: this.campaignStage,
       heroId: this.heroId,
       mapId: this.mapId,
@@ -5735,7 +6080,10 @@ export class PixelSwarmEngine {
       })),
       skillDamageDealt: Math.round(this.skillDamageDealt),
       bossHpRemainingRatio: boss ? Math.max(0, boss.hp / boss.maxHp) : 0,
+      newlyUnlocked:
+        this.runNewlyUnlocked.length > 0 ? [...this.runNewlyUnlocked] : undefined,
     };
+    this.runNewlyUnlocked = [];
 
     this.setState('gameover');
     this.emitHudSnapshot();
@@ -5779,7 +6127,13 @@ export class PixelSwarmEngine {
 
     const bossKind: BossVariant =
       boss && isBossKind(boss.kind) ? boss.kind : 'boss';
-    const diff = computeWaveDifficulty(this.elapsedSeconds, this.mapId, this.campaignStage, this.difficulty);
+    const diff = computeWaveDifficulty(
+      this.elapsedSeconds,
+      this.mapId,
+      this.campaignStage,
+      this.difficulty,
+      this.mode
+    );
     const dashReadyRatio =
       this.dashCooldownTimer > 0
         ? Math.max(0, 1 - this.dashCooldownTimer / DASH_COOLDOWN)
@@ -5797,11 +6151,11 @@ export class PixelSwarmEngine {
       level: this.level,
       heroId: this.heroId,
       elapsedSeconds: Math.round(this.elapsedSeconds),
-      targetDurationSeconds: RUN_TARGET_SECONDS,
+      targetDurationSeconds: getTargetDurationSeconds(this.mode),
       kills: this.kills,
       score: Math.round(this.score),
       goldEarned: this.goldEarned,
-      wave: computeWaveNumber(this.elapsedSeconds),
+      wave: computeWaveNumber(this.elapsedSeconds, this.mode),
       subWaveCode: diff.subWaveCode,
       dashReadyRatio,
       stamina: Math.round(this.stamina),
@@ -5810,6 +6164,7 @@ export class PixelSwarmEngine {
       sprintExhausted: this.sprintExhausted,
       flame: this.flame,
       flameTier: this.flameTier,
+      flameCharging: this.flameCharging,
       mode: this.mode,
       difficulty: this.difficulty,
       mapId: this.mapId,
@@ -5923,6 +6278,7 @@ export class PixelSwarmEngine {
         : 0;
     t.flame = this.flame;
     t.flameTier = this.flameTier;
+    t.flameCharging = this.flameCharging;
     t.xp = this.xp;
     t.xpNext = Math.max(1, this.xpToNext);
     t.level = this.level;
@@ -6048,6 +6404,30 @@ export class PixelSwarmEngine {
     }
   }
 
+  private pushFrameLight(
+    x: number,
+    y: number,
+    radius: number,
+    color: string,
+    flicker: number,
+    isStatic = false
+  ): void {
+    const idx = this.frameLights.length;
+    let slot = this.lightPool[idx];
+    if (!slot) {
+      slot = { x, y, radius, color, flicker, static: isStatic };
+      this.lightPool.push(slot);
+    } else {
+      slot.x = x;
+      slot.y = y;
+      slot.radius = radius;
+      slot.color = color;
+      slot.flicker = flicker;
+      slot.static = isStatic;
+    }
+    this.frameLights.push(slot);
+  }
+
   private collectVisibleLights(nowSec: number): LightSource[] {
     const lights = this.frameLights;
     lights.length = 0;
@@ -6056,37 +6436,26 @@ export class PixelSwarmEngine {
       const basePlayerLightRadius =
         195 + this.passives.eye * 18 + this.metaUpgrades.soulLamp * 18;
       const playerLightRadius = basePlayerLightRadius * this.flameLightMult;
-      lights.push({
-        x: this.px,
-        y: this.py,
-        radius: playerLightRadius,
-        color: '#ffcf8a',
-        flicker: 0.05,
-      });
+      this.pushFrameLight(this.px, this.py, playerLightRadius, '#ffcf8a', 0.05, false);
 
       const lamp = this.weapons.find((w) => w.id === 'lamp');
       if (lamp) {
         const stats = this.getWeaponStats(lamp);
         for (let i = 0; i < stats.count; i++) {
           const a = this.lampAngle + (i / stats.count) * Math.PI * 2;
-          lights.push({
-            x: this.px + Math.cos(a) * 68,
-            y: this.py + Math.sin(a) * 68,
-            radius: lamp.evolved ? 175 : 135,
-            color: lamp.evolved ? '#ffd24a' : '#ffcf8a',
-            flicker: 0.08,
-          });
+          this.pushFrameLight(
+            this.px + Math.cos(a) * 68,
+            this.py + Math.sin(a) * 68,
+            lamp.evolved ? 175 : 135,
+            lamp.evolved ? '#ffd24a' : '#ffcf8a',
+            0.08,
+            false
+          );
         }
       }
     } else {
       // Soft atmospheric spotlight at sanctuary center pedestal
-      lights.push({
-        x: this.camX,
-        y: this.camY - 20,
-        radius: 235,
-        color: '#ffcf8a',
-        flicker: 0.05,
-      });
+      this.pushFrameLight(this.camX, this.camY - 20, 235, '#ffcf8a', 0.05, false);
     }
 
     const halfW = this.viewW * 0.5 + 260;
@@ -6096,13 +6465,14 @@ export class PixelSwarmEngine {
       if (Math.abs(p.x - this.camX) > halfW || Math.abs(p.y - this.camY) > halfH) continue;
       const spec = PROP_LIGHT_SPECS[p.kind];
       if (spec) {
-        lights.push({
-          x: p.x,
-          y: p.y - 8,
-          radius: spec[0],
-          color: spec[1],
-          flicker: spec[2],
-        });
+        this.pushFrameLight(
+          p.x,
+          p.y - 8,
+          spec[0],
+          spec[1],
+          spec[2],
+          isStaticLightPropKind(p.kind)
+        );
       }
     }
 
@@ -6110,24 +6480,26 @@ export class PixelSwarmEngine {
       if (Math.abs(d.x - this.camX) > halfW || Math.abs(d.y - this.camY) > halfH) continue;
       const spec = PROP_LIGHT_SPECS[d.kind];
       if (spec) {
-        lights.push({
-          x: d.x,
-          y: d.y - 4,
-          radius: spec[0],
-          color: spec[1],
-          flicker: spec[2],
-        });
+        this.pushFrameLight(
+          d.x,
+          d.y - 4,
+          spec[0],
+          spec[1],
+          spec[2],
+          isStaticLightPropKind(d.kind)
+        );
       }
     }
 
     for (const lm of this.landmarks) {
       if (Math.abs(lm.x - this.camX) > halfW || Math.abs(lm.y - this.camY) > halfH) continue;
+      const isStatic = isStaticLightLandmarkKind(lm.kind);
       if (lm.kind === 'forge') {
-        lights.push({ x: lm.x, y: lm.y, radius: 195, color: '#ff6a2a', flicker: 0.12 });
+        this.pushFrameLight(lm.x, lm.y, 195, '#ff6a2a', 0.12, isStatic);
       } else if (lm.kind === 'crystal') {
-        lights.push({ x: lm.x, y: lm.y, radius: 155, color: '#5aa8a0', flicker: 0.06 });
+        this.pushFrameLight(lm.x, lm.y, 155, '#5aa8a0', 0.06, isStatic);
       } else {
-        lights.push({ x: lm.x, y: lm.y, radius: 130, color: '#f2cf7e', flicker: 0.04 });
+        this.pushFrameLight(lm.x, lm.y, 130, '#f2cf7e', 0.04, isStatic);
       }
     }
 
@@ -6136,23 +6508,31 @@ export class PixelSwarmEngine {
       const maxX = Math.ceil((this.camX + halfW) / 220) * 220;
       if (Math.abs(360 - this.camY) <= halfH) {
         for (let lx = minX; lx <= maxX; lx += 220) {
-          lights.push({ x: lx, y: 360, radius: 165, color: '#ff6a2a', flicker: 0.14 });
+          this.pushFrameLight(lx, 360, 165, '#ff6a2a', 0.14, false);
         }
       }
       for (const trap of this.traps) {
         if (trap.phase === 'erupt' && Math.abs(trap.x - this.camX) <= halfW && Math.abs(trap.y - this.camY) <= halfH) {
-          lights.push({
-            x: trap.x,
-            y: trap.y,
-            radius: 120 + Math.sin(nowSec * 9) * 12,
-            color: '#ffb070',
-            flicker: 0.16,
-          });
+          this.pushFrameLight(
+            trap.x,
+            trap.y,
+            120 + Math.sin(nowSec * 9) * 12,
+            '#ffb070',
+            0.16,
+            false
+          );
         }
       }
     }
 
-    const activeBoss = this.enemies.find((e) => e.koTimer === 0 && isBossKind(e.kind));
+    let activeBoss: EnemyEntity | undefined;
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i];
+      if (e.koTimer === 0 && isBossKind(e.kind)) {
+        activeBoss = e;
+        break;
+      }
+    }
     if (activeBoss) {
       const bossColor =
         activeBoss.kind === 'treantBoss'
@@ -6170,13 +6550,7 @@ export class PixelSwarmEngine {
                     : activeBoss.kind === 'loiVuong'
                       ? '#fde047'
                       : '#b45cff';
-      lights.push({
-        x: activeBoss.x,
-        y: activeBoss.y,
-        radius: 210,
-        color: bossColor,
-        flicker: 0.07,
-      });
+      this.pushFrameLight(activeBoss.x, activeBoss.y, 210, bossColor, 0.07, false);
     }
 
     if (
@@ -6184,13 +6558,14 @@ export class PixelSwarmEngine {
       Math.abs(this.fieldBonfire.x - this.camX) <= halfW &&
       Math.abs(this.fieldBonfire.y - this.camY) <= halfH
     ) {
-      lights.push({
-        x: this.fieldBonfire.x,
-        y: this.fieldBonfire.y,
-        radius: 215,
-        color: '#ff8a2a',
-        flicker: 0.14,
-      });
+      this.pushFrameLight(
+        this.fieldBonfire.x,
+        this.fieldBonfire.y,
+        215,
+        '#ff8a2a',
+        0.14,
+        true
+      );
     }
 
     return lights;
@@ -8033,6 +8408,13 @@ export class PixelSwarmEngine {
         ctx.arc(-6, 0, p.radius - 2, -0.85, 0.85);
         ctx.stroke();
         ctx.restore();
+      } else if (p.kind === 'saw_boomerang') {
+        const spr = getSprite(p.evolved ? 'bloodsaw' : 'saw', 2);
+        ctx.save();
+        ctx.translate(Math.round(p.x), Math.round(p.y));
+        ctx.rotate(p.boomerang?.spin ?? 0);
+        ctx.drawImage(spr, Math.round(-spr.width / 2), Math.round(-spr.height / 2));
+        ctx.restore();
       } else if (p.kind === 'enemy_orb') {
         const spr = p.orbSprite === 'orbDark' ? orbDarkSprite : orbRedSprite;
         ctx.drawImage(spr, Math.round(p.x - spr.width / 2), Math.round(p.y - spr.height / 2));
@@ -8144,7 +8526,13 @@ export class PixelSwarmEngine {
   }
 
   private getCurrentSkillWaveMult(): number {
-    return computeWaveDifficulty(this.elapsedSeconds, this.mapId, this.campaignStage, this.difficulty).hpMultiplier;
+    return computeWaveDifficulty(
+      this.elapsedSeconds,
+      this.mapId,
+      this.campaignStage,
+      this.difficulty,
+      this.mode
+    ).hpMultiplier;
   }
 
   private findPrioritySkillTarget(maxRange: number): EnemyEntity | null {

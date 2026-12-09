@@ -57,12 +57,23 @@ export type WeaponBranches = Partial<Record<WeaponId, WeaponBranchChoice>>;
 export interface WeaponBranchEffect {
   pierceAdd?: number;
   countAdd?: number;
+  countMult?: number;
+  countOverride?: number;
   minCount?: number;
+  damageMult?: number;
+  rangeMult?: number;
   replacePierceWithBounce?: {
     bounces: number;
     range: number;
     damageMult: number;
   };
+  throwSawEverySec?: number;
+  throwSawDistance?: number;
+  novaFrostSlowStrengthMult?: number;
+  novaFrostDurationMult?: number;
+  novaBurnDurationMult?: number;
+  seekerExplodeRadius?: number;
+  seekerExplodeDamageMult?: number;
 }
 
 export interface WeaponBranchOptionDef {
@@ -110,10 +121,15 @@ export type MetaUpgradeId =
 
 export type MetaUpgrades = Record<MetaUpgradeId, number>;
 
+export type UnlockId = SigilId | 'blazing30s';
+
+export type MetaUnlocks = Record<UnlockId, boolean>;
+
 export interface MetaSaveData {
   gold: number;
   bestScore: number;
   upgrades: MetaUpgrades;
+  unlocks: MetaUnlocks;
 }
 
 export type BossVariant =
@@ -185,6 +201,13 @@ export interface WeaponComputedStats {
   bounces?: number;
   bounceRange?: number;
   bounceDamageMult?: number;
+  throwSawEverySec?: number;
+  throwSawDistance?: number;
+  frostSlowFactor?: number;
+  frostDurationMult?: number;
+  burnDurationMult?: number;
+  explodeRadius?: number;
+  explodeDamageMult?: number;
 }
 
 export interface WaveDifficulty {
@@ -303,6 +326,7 @@ export interface HudSnapshot {
   sprintExhausted: boolean;
   flame: number;
   flameTier: FlameTier;
+  flameCharging: boolean;
   mode: GameMode;
   difficulty: DifficultyId;
   mapId: MapId;
@@ -365,4 +389,5 @@ export interface RunSummary {
   }>;
   skillDamageDealt?: number;
   bossHpRemainingRatio: number;
+  newlyUnlocked?: UnlockId[];
 }

@@ -346,6 +346,8 @@ export interface RunSnapshot {
   fangKillCounter: number;
   skillDamageDealt: number;
   flame: number;
+  flameExact?: number;
+  runProgressFloor?: number;
 
   level: number;
   xp: number;
@@ -379,6 +381,8 @@ export interface RunSnapshot {
   bonfireSpawnIndex?: number;
   vigilStandTimer?: number;
   vigilCooldown?: number;
+  usedFlameActionThisRun?: boolean;
+  blazingStreakSec?: number;
 
   spawnTimer: number;
   eliteTimer: number;
@@ -1019,10 +1023,17 @@ function sanitizeSnapshotObject(rawObj: Record<string, unknown>): RunSnapshot | 
     fangKillCounter: clampInt(rawObj.fangKillCounter, 0, 1000000, 0),
     skillDamageDealt: clampFinite(rawObj.skillDamageDealt, 0, 1e12, 0),
     flame: clampInt(rawObj.flame, FLAME_MIN, FLAME_MAX, FLAME_START),
+    flameExact: clampFinite(
+      rawObj.flameExact,
+      FLAME_MIN,
+      FLAME_MAX,
+      clampInt(rawObj.flame, FLAME_MIN, FLAME_MAX, FLAME_START)
+    ),
+    runProgressFloor: clampFinite(rawObj.runProgressFloor, 0, 1, 0),
 
     level,
     xp: clampFinite(rawObj.xp, 0, 1e9, 0),
-    xpToNext: clampFinite(rawObj.xpToNext, 1, 1e9, xpRequiredForLevel(level)),
+    xpToNext: clampFinite(rawObj.xpToNext, 1, 1e9, xpRequiredForLevel(level, mode)),
     elapsedSeconds,
     totalElapsedSeconds,
     kills: clampInt(rawObj.kills, 0, 1e9, 0),
@@ -1051,6 +1062,8 @@ function sanitizeSnapshotObject(rawObj: Record<string, unknown>): RunSnapshot | 
     bonfireSpawnIndex,
     vigilStandTimer,
     vigilCooldown,
+    usedFlameActionThisRun: Boolean(rawObj.usedFlameActionThisRun),
+    blazingStreakSec: clampFinite(rawObj.blazingStreakSec, 0, 3600, 0),
 
     spawnTimer: clampFinite(rawObj.spawnTimer, 0, 3600, 0),
     eliteTimer: clampFinite(rawObj.eliteTimer, 0, 3600, 0),
