@@ -10,6 +10,7 @@ import {
   PauseModal,
   SettingsModal,
   StageClearModal,
+  WeaponBranchModal,
 } from './components/Modals';
 import { PixelSprite } from './components/PixelSprite';
 import { SaveIndicator } from './components/SaveIndicator';
@@ -41,10 +42,14 @@ import {
   ALL_META_UPGRADE_IDS,
   CAMPAIGN_STAGE_ORDER,
   DEFAULT_META_SAVE,
+  FLAME_FORGE_COST,
+  FLAME_START,
   MAP_CONFIGS,
   MAX_META_RANK,
   RUN_TARGET_SECONDS,
+  canForgeUpgradeOption,
   createDefaultMetaUpgrades,
+  getFlameTier,
   getMetaUpgradeCost,
   xpRequiredForLevel,
 } from './game/rules';
@@ -126,6 +131,8 @@ const INITIAL_HUD: HudSnapshot = {
   maxStamina: 100,
   isSprinting: false,
   sprintExhausted: false,
+  flame: FLAME_START,
+  flameTier: getFlameTier(FLAME_START),
   mode: 'standard',
   difficulty: 'medium',
   mapId: 'courtyard',
@@ -134,6 +141,9 @@ const INITIAL_HUD: HudSnapshot = {
   stageTransitionLabel: '',
   weapons: [],
   passives: [],
+  weaponBranches: {},
+  pendingBranchWeaponId: null,
+  bonusDamagePct: 0,
   killStreak: 0,
   bossActive: false,
   bossKind: 'boss',
@@ -227,6 +237,7 @@ export default function App() {
   const [selectedDifficulty, setSelectedDifficulty] = useState<DifficultyId>('medium');
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [draftOptions, setDraftOptions] = useState<UpgradeOption[]>([]);
+  const [forgeMode, setForgeMode] = useState(false);
   const [stageClearSummary, setStageClearSummary] = useState<StageClearSummary | null>(null);
   const [runSummary, setRunSummary] = useState<RunSummary | null>(null);
   const [muted, setMuted] = useState(false);
@@ -347,7 +358,14 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.lang = language;
+    engineRef.current?.setLanguage(language);
   }, [language]);
+
+  useEffect(() => {
+    if (gameState !== 'levelup') {
+      setForgeMode(false);
+    }
+  }, [gameState]);
 
   useEffect(() => {
     document.body.dataset.device = viewport.deviceKind;
@@ -490,6 +508,7 @@ export default function App() {
       },
     });
     engine.setMetaUpgrades(initialMeta.upgrades, initialMeta.bestScore);
+    engine.setLanguage(language);
     engineRef.current = engine;
 
     const params = new URLSearchParams(window.location.search);
@@ -662,7 +681,12 @@ export default function App() {
           engineRef.current?.cancelAllSkillAims();
           engineRef.current?.pauseGame();
           saveCurrentRunRef.current('pause', true);
-        } else if (st === 'paused' || st === 'levelup' || st === 'stage_clear') {
+        } else if (
+          st === 'paused' ||
+          st === 'levelup' ||
+          st === 'weapon_branch' ||
+          st === 'stage_clear'
+        ) {
           saveCurrentRunRef.current('pause', true);
         }
       } catch {
@@ -1150,6 +1174,11 @@ export default function App() {
           setHandbookOpen(false);
           return;
         }
+        if (gameState === 'levelup' && forgeMode) {
+          e.preventDefault();
+          setForgeMode(false);
+          return;
+        }
         if (gameState === 'title' && menuStep === 'deploy') {
           setMenuStep('home');
           return;
@@ -1242,16 +1271,47 @@ export default function App() {
       ) {
         e.preventDefault();
         startConfiguredRunDirect();
-      } else if (gameState === 'levelup') {
-        if (e.code === 'Digit1' && draftOptions[0]) {
+      } else if (gameState === 'levelup' && !e.repeat) {
+        if (e.code === 'KeyZ') {
           e.preventDefault();
-          engineRef.current?.selectUpgrade(draftOptions[0]);
-        } else if (e.code === 'Digit2' && draftOptions[1]) {
+          if (engineRef.current?.rerollUpgradeDraft()) {
+            retroAudio.playUiClick();
+            setForgeMode(false);
+          }
+          return;
+        }
+        if (e.code === 'KeyX') {
           e.preventDefault();
-          engineRef.current?.selectUpgrade(draftOptions[1]);
-        } else if (e.code === 'Digit3' && draftOptions[2]) {
+          if (forgeMode) {
+            retroAudio.playUiClick();
+            setForgeMode(false);
+          } else if (hud.flame >= FLAME_FORGE_COST && draftOptions.some(canForgeUpgradeOption)) {
+            retroAudio.playUiClick();
+            setForgeMode(true);
+          }
+          return;
+        }
+        const pickIdx =
+          e.code === 'Digit1' ? 0 : e.code === 'Digit2' ? 1 : e.code === 'Digit3' ? 2 : -1;
+        if (pickIdx >= 0 && draftOptions[pickIdx]) {
           e.preventDefault();
-          engineRef.current?.selectUpgrade(draftOptions[2]);
+          const opt = draftOptions[pickIdx];
+          if (forgeMode) {
+            if (canForgeUpgradeOption(opt) && engineRef.current?.selectUpgrade(opt, { forge: true })) {
+              retroAudio.playUiClick();
+              setForgeMode(false);
+            }
+          } else if (engineRef.current?.selectUpgrade(opt)) {
+            retroAudio.playUiClick();
+          }
+        }
+      } else if (gameState === 'weapon_branch' && !e.repeat && hud.pendingBranchWeaponId) {
+        const choice = e.code === 'Digit1' ? 'A' : e.code === 'Digit2' ? 'B' : null;
+        if (choice) {
+          e.preventDefault();
+          if (engineRef.current?.selectWeaponBranch(hud.pendingBranchWeaponId, choice)) {
+            retroAudio.playUiClick();
+          }
         }
       }
     };
@@ -1276,11 +1336,14 @@ export default function App() {
   }, [
     armoryOpen,
     draftOptions,
+    forgeMode,
     gameState,
     handleContinue,
     handleSelectHero,
     handleToggleMute,
     handbookOpen,
+    hud.flame,
+    hud.pendingBranchWeaponId,
     loadingTarget,
     menuStep,
     newRunConfirmOpen,
@@ -1340,6 +1403,7 @@ export default function App() {
 
       {(gameState === 'playing' ||
         gameState === 'levelup' ||
+        gameState === 'weapon_branch' ||
         gameState === 'paused' ||
         gameState === 'stage_clear') && (
         <GameHud
@@ -1373,7 +1437,32 @@ export default function App() {
           language={language}
           level={hud.level}
           options={draftOptions}
-          onPick={(option) => engineRef.current?.selectUpgrade(option)}
+          flame={hud.flame}
+          flameTier={hud.flameTier}
+          canReroll={engineRef.current?.canRerollUpgradeDraft() ?? false}
+          forgeMode={forgeMode}
+          onToggleForgeMode={() => setForgeMode((prev) => !prev)}
+          onReroll={() => {
+            if (engineRef.current?.rerollUpgradeDraft()) {
+              setForgeMode(false);
+            }
+          }}
+          onPick={(option, forge) => {
+            setForgeMode(false);
+            engineRef.current?.selectUpgrade(option, { forge });
+          }}
+        />
+      )}
+
+      {gameState === 'weapon_branch' && hud.pendingBranchWeaponId && (
+        <WeaponBranchModal
+          language={language}
+          weaponId={hud.pendingBranchWeaponId}
+          onPick={(choice) => {
+            if (hud.pendingBranchWeaponId) {
+              engineRef.current?.selectWeaponBranch(hud.pendingBranchWeaponId, choice);
+            }
+          }}
         />
       )}
 
@@ -1394,6 +1483,7 @@ export default function App() {
       {gameState === 'paused' && !settingsOpen && !exitingToTitle && (
         <PauseModal
           language={language}
+          weaponBranches={hud.weaponBranches}
           onResume={() => engineRef.current?.resumeGame()}
           onRestart={startConfiguredRunDirect}
           onOpenSettings={() => setSettingsOpen(true)}

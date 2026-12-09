@@ -11,11 +11,29 @@ import {
   type BossSkillKey,
 } from './bossSkills';
 import {
+  BOSS_CONTACT_DAMAGE_MULT,
+  BOSS_MELEE_CONE_DEG,
+  BOSS_MELEE_RADIUS,
+  BOSS_MELEE_WINDUP_SEC,
+  createBossCombatState,
+  stepBossCombat,
+  type BossAnimState,
+  type BossCombatState,
+} from './bossCombat';
+import { TRANSLATIONS } from './i18n';
+import {
   BOSS_SPAWN_SECONDS,
   CAMPAIGN_STAGE_ORDER,
   DASH_STAMINA_COST,
   DEFAULT_META_SAVE,
   DIFFICULTY_CONFIGS,
+  FLAME_DECAY_PER_SEC,
+  FLAME_FORGE_COST,
+  FLAME_GAIN_BOSS,
+  FLAME_GAIN_ELITE,
+  FLAME_LIGHT_LERP_SEC,
+  FLAME_REROLL_COST,
+  FLAME_START,
   HEROES,
   MAP_CONFIGS,
   MAX_STAMINA,
@@ -28,9 +46,13 @@ import {
   SPRINT_SPEED_MULT,
   STAMINA_REGEN_PER_SEC,
   WEAPON_COLORS,
+  applyNormalKillFlameWithCap,
+  applyUpgradeChoiceToLoadout,
+  canForgeUpgradeOption,
   canTriggerDash,
   checkRunOutcome,
   circlesOverlap,
+  clampFlame,
   computeHeroMaxHp,
   computeMoveSpeed,
   computePickupRadius,
@@ -38,12 +60,19 @@ import {
   computeWaveNumber,
   computeWeaponStats,
   createZeroPassives,
+  generateRerollUpgradeDraft,
   generateUpgradeDraft,
+  getBonusDamageMult,
   getCampaignBossForSequence,
   getCampaignBossHpMult,
   getEndlessBossForCycle,
+  getFlameEffects,
+  getFlameTier,
+  getPendingWeaponBranchWeapon,
+  getWeaponBranchConfig,
   isBossKind,
   normalizeArenaCoord,
+  resolveProjectileBounceStep,
   updateSprintExhausted,
   xpRequiredForLevel,
 } from './rules';
@@ -113,12 +142,14 @@ import type {
   BossVariant,
   DifficultyId,
   EnemyKind,
+  FlameTier,
   GameMode,
   GameState,
   HeroId,
   HeroSkillSlot,
   HudSnapshot,
   LandmarkKind,
+  Language,
   MapId,
   MetaUpgrades,
   MinimapBlip,
@@ -129,6 +160,8 @@ import type {
   SkillAimInput,
   StageClearSummary,
   UpgradeOption,
+  WeaponBranchChoice,
+  WeaponBranches,
   WeaponId,
   WeaponState,
 } from './types';
@@ -157,6 +190,58 @@ const MAX_GROUND_CHESTS = 2;
 const AIM_DASH_OUTER: number[] = [8, 6];
 const AIM_DASH_INNER: number[] = [5, 5];
 const AIM_DASH_NONE: number[] = [];
+
+const BOSS_CROWN_ROWS = [
+  '.y...Y...y.',
+  '.g...Y...g.',
+  '.yg.yYy.gy.',
+  'yggggYggggy',
+  'gggggRggggg',
+  'bbbbbbbbbbb',
+];
+const BOSS_CROWN_PAL: Record<string, string> = {
+  y: '#ffd24a',
+  Y: '#fff3a8',
+  g: '#f5b82e',
+  b: '#b87314',
+  R: '#ef4444',
+};
+const BOSS_CROWN_RECTS: Array<{ dx: number; dy: number; color: string }> = (() => {
+  const rows = BOSS_CROWN_ROWS;
+  const h = rows.length;
+  const w = rows[0].length;
+  const px = 2;
+  const grid: Array<Array<string | null>> = Array.from({ length: h + 2 }, () =>
+    Array.from({ length: w + 2 }, () => null)
+  );
+  for (let r = 0; r < h; r++) {
+    for (let c = 0; c < w; c++) {
+      const ch = rows[r][c];
+      if (BOSS_CROWN_PAL[ch]) {
+        grid[r + 1][c + 1] = BOSS_CROWN_PAL[ch];
+      }
+    }
+  }
+  const out: Array<{ dx: number; dy: number; color: string }> = [];
+  const offX = -((w + 2) * px) * 0.5;
+  const offY = -((h + 2) * px) * 0.5;
+  for (let r = 0; r < h + 2; r++) {
+    for (let c = 0; c < w + 2; c++) {
+      const col = grid[r][c];
+      if (col) {
+        out.push({ dx: Math.round(offX + c * px), dy: Math.round(offY + r * px), color: col });
+      } else if (
+        (r > 0 && grid[r - 1][c]) ||
+        (r + 1 < h + 2 && grid[r + 1][c]) ||
+        (c > 0 && grid[r][c - 1]) ||
+        (c + 1 < w + 2 && grid[r][c + 1])
+      ) {
+        out.push({ dx: Math.round(offX + c * px), dy: Math.round(offY + r * px), color: '#0c0d0b' });
+      }
+    }
+  }
+  return out;
+})();
 
 interface EnemyEntity {
   id: number;
@@ -189,6 +274,7 @@ interface EnemyEntity {
   bossSprite?: BossSpriteInstance;
   bossSkill?: BossSkillInstance;
   bossAttack?: 0 | 1;
+  bossCombat?: BossCombatState;
   skillDamageMult?: number;
   shockMarkTimer: number;
   judgeMarkTimer: number;
@@ -228,6 +314,9 @@ interface ProjectileEntity {
   radius: number;
   damage: number;
   pierce: number;
+  bouncesLeft?: number;
+  bounceRange?: number;
+  bounceDamageMult?: number;
   life: number;
   targetEnemyId: number;
   color: string;
@@ -363,6 +452,8 @@ export interface LiveFrameTelemetry {
   shield: number;
   energy: number;
   dashCooldownLeft: number;
+  flame: number;
+  flameTier: FlameTier;
   xp: number;
   xpNext: number;
   level: number;
@@ -663,8 +754,18 @@ export class PixelSwarmEngine {
   private pulseBurstRemaining = 0;
   private pulseBurstTimer = 0;
 
+  private language: Language = 'vi';
+  private flame = FLAME_START;
+  private flameTier: FlameTier = getFlameTier(FLAME_START);
+  private flameDecayAccum = 0;
+  private flameNormalKillTimes: number[] = [];
+  private flameLightMult = getFlameEffects(FLAME_START).lightMult;
+
   private weapons: WeaponState[] = [];
   private passives: PassiveLevels = createZeroPassives();
+  private weaponBranches: WeaponBranches = {};
+  private pendingBranchWeaponId: WeaponId | null = null;
+  private bonusDamagePct = 0;
 
   // World entities
   private nextEnemyId = 1;
@@ -733,6 +834,8 @@ export class PixelSwarmEngine {
     shield: 0,
     energy: 1,
     dashCooldownLeft: 0,
+    flame: FLAME_START,
+    flameTier: getFlameTier(FLAME_START),
     xp: 0,
     xpNext: 20,
     level: 1,
@@ -1810,6 +1913,10 @@ export class PixelSwarmEngine {
     this.difficulty = difficulty;
   }
 
+  public setLanguage(language: Language): void {
+    this.language = language;
+  }
+
   public setMetaUpgrades(upgrades: MetaUpgrades, bestScore: number): void {
     this.metaUpgrades = { ...upgrades };
     this.bestScore = bestScore;
@@ -1934,6 +2041,11 @@ export class PixelSwarmEngine {
     this.lampTickTimer = 0;
     this.pulseBurstRemaining = 0;
     this.pulseBurstTimer = 0;
+    this.flame = FLAME_START;
+    this.flameTier = getFlameTier(FLAME_START);
+    this.flameDecayAccum = 0;
+    this.flameNormalKillTimes = [];
+    this.flameLightMult = getFlameEffects(FLAME_START).lightMult;
 
     this.weapons = [
       {
@@ -1945,6 +2057,9 @@ export class PixelSwarmEngine {
       },
     ];
     this.passives = createZeroPassives();
+    this.weaponBranches = {};
+    this.pendingBranchWeaponId = null;
+    this.bonusDamagePct = 0;
 
     for (const enemy of this.enemies) {
       enemy.bossSkill?.reset();
@@ -1992,10 +2107,7 @@ export class PixelSwarmEngine {
       this.bossSpawned = true;
     }
 
-    this.syncBossBar(0);
-    this.setState('playing');
-    this.emitHudSnapshot();
-    this.emitFrameTelemetry();
+    this.enterPlayingOrBranch();
     this.canvas.focus();
   }
 
@@ -2021,8 +2133,7 @@ export class PixelSwarmEngine {
     this.lastStageClearSummary = null;
     this.advanceCampaignStage();
     this.clearInputs();
-    this.setState('playing');
-    this.emitHudSnapshot();
+    this.enterPlayingOrBranch();
     this.canvas.focus();
   }
 
@@ -2113,9 +2224,7 @@ export class PixelSwarmEngine {
     this.hp = Math.max(Math.round(this.maxHp * 0.5), this.hp);
     this.invulnTimer = 1.2;
     this.clearInputs();
-    this.setState('playing');
-    this.emitHudSnapshot();
-    this.emitFrameTelemetry();
+    this.enterPlayingOrBranch();
     this.canvas.focus();
   }
 
@@ -2128,9 +2237,7 @@ export class PixelSwarmEngine {
   public resumeGame(): void {
     if (this.state !== 'paused') return;
     this.clearInputs();
-    this.syncBossBar(0);
-    this.setState('playing');
-    this.emitFrameTelemetry();
+    this.enterPlayingOrBranch();
     this.canvas.focus();
   }
 
@@ -2146,49 +2253,131 @@ export class PixelSwarmEngine {
     this.setState('title');
   }
 
-  public selectUpgrade(option: UpgradeOption): void {
-    if (this.state !== 'levelup') return;
-    retroAudio.unlock();
-    this.applyUpgradeOption(option);
-    this.lastDraftOptions = [];
-    this.clearInputs();
-    this.syncBossBar(0);
-    this.setState('playing');
-    this.emitHudSnapshot();
-    this.emitFrameTelemetry();
-    this.callbacks.onAutosaveRequest?.('milestone');
-    this.canvas.focus();
+  private setFlameValue(nextFlame: number, announceTierChange = true): void {
+    const clamped = clampFlame(nextFlame);
+    const prevTier = this.flameTier;
+    const nextTier = getFlameTier(clamped);
+    this.flame = clamped;
+    this.flameTier = nextTier;
+    if (announceTierChange && nextTier !== prevTier && this.hp > 0 && this.state === 'playing') {
+      const label = TRANSLATIONS[this.language].flameTiers[nextTier];
+      const color =
+        nextTier === 'blazing'
+          ? '#fb923c'
+          : nextTier === 'burning'
+            ? '#f59e0b'
+            : '#94a3b8';
+      this.spawnDamageText(this.px, this.py - 30, label, color, true);
+    }
   }
 
-  private applyUpgradeOption(option: UpgradeOption): void {
-    if (option.kind === 'evolution') {
-      const id = option.targetId as WeaponId;
-      const existing = this.weapons.find((w) => w.id === id);
-      if (existing) {
-        existing.evolved = true;
-        existing.level = 5;
+  public canRerollUpgradeDraft(): boolean {
+    if (this.state !== 'levelup' || this.flame < FLAME_REROLL_COST) return false;
+    return generateRerollUpgradeDraft(this.lastDraftOptions, this.weapons, this.passives).hasAlternatives;
+  }
+
+  public rerollUpgradeDraft(): boolean {
+    if (this.state !== 'levelup' || this.flame < FLAME_REROLL_COST) return false;
+    const reroll = generateRerollUpgradeDraft(
+      this.lastDraftOptions,
+      this.weapons,
+      this.passives
+    );
+    if (!reroll.hasAlternatives) return false;
+    this.setFlameValue(this.flame - FLAME_REROLL_COST, false);
+    this.lastDraftOptions = reroll.options.map((o) => ({ ...o }));
+    this.emitHudSnapshot();
+    this.emitFrameTelemetry();
+    this.callbacks.onLevelUpDraft(reroll.options);
+    this.callbacks.onAutosaveRequest?.('milestone');
+    return true;
+  }
+
+  public selectUpgrade(option: UpgradeOption, opts?: { forge?: boolean }): boolean {
+    if (this.state !== 'levelup') return false;
+    const matched =
+      this.lastDraftOptions.length > 0
+        ? this.lastDraftOptions.find(
+            (o) => o.id === option.id && o.kind === option.kind && o.targetId === option.targetId
+          )
+        : option;
+    if (!matched) return false;
+    const useForge = Boolean(opts?.forge);
+    if (useForge) {
+      if (this.flame < FLAME_FORGE_COST || !canForgeUpgradeOption(matched)) {
+        return false;
       }
-    } else if (option.kind === 'weapon') {
-      const id = option.targetId as WeaponId;
-      const existing = this.weapons.find((w) => w.id === id);
-      if (existing) {
-        existing.level = Math.min(5, existing.level + 1);
-      } else {
-        this.weapons.push({ id, level: 1, evolved: false, cooldownTimer: 0.05, damageDealt: 0 });
-      }
-    } else {
-      const id = option.targetId as PassiveId;
-      if (this.passives[id] < 5) {
-        this.passives[id] += 1;
-        if (id === 'vitality') {
-          this.maxHp += 25;
-          this.hp = Math.min(this.maxHp, this.hp + 35);
-        }
-      } else {
-        this.hp = Math.min(this.maxHp, this.hp + 35);
-        this.score += 500;
-      }
+      this.setFlameValue(this.flame - FLAME_FORGE_COST, false);
     }
+    retroAudio.unlock();
+    this.applyUpgradeOption(matched, useForge);
+    this.lastDraftOptions = [];
+    this.clearInputs();
+    this.enterPlayingOrBranch();
+    this.callbacks.onAutosaveRequest?.('milestone');
+    this.canvas.focus();
+    return true;
+  }
+
+  public selectWeaponBranch(weaponId: WeaponId, choice: WeaponBranchChoice): boolean {
+    if (this.state !== 'weapon_branch') return false;
+    const targetId =
+      this.pendingBranchWeaponId ??
+      getPendingWeaponBranchWeapon(this.weapons, this.weaponBranches);
+    if (!targetId || targetId !== weaponId) return false;
+    const cfg = getWeaponBranchConfig(targetId);
+    if (!cfg || !cfg.branches[choice]) return false;
+
+    retroAudio.unlock();
+    this.weaponBranches = {
+      ...this.weaponBranches,
+      [targetId]: choice,
+    };
+    this.pendingBranchWeaponId = null;
+    this.clearInputs();
+    this.enterPlayingOrBranch();
+    this.callbacks.onAutosaveRequest?.('milestone');
+    this.canvas.focus();
+    return true;
+  }
+
+  private enterPlayingOrBranch(preferPauseIfNoBranch = false): void {
+    const pending = getPendingWeaponBranchWeapon(this.weapons, this.weaponBranches);
+    if (pending) {
+      this.pendingBranchWeaponId = pending;
+      this.clearInputs();
+      this.syncBossBar(0);
+      this.setState('weapon_branch');
+      this.emitHudSnapshot();
+      this.emitFrameTelemetry();
+      return;
+    }
+    this.pendingBranchWeaponId = null;
+    this.syncBossBar(0);
+    this.setState(preferPauseIfNoBranch ? 'paused' : 'playing');
+    this.emitHudSnapshot();
+    this.emitFrameTelemetry();
+  }
+
+  private applyUpgradeOption(option: UpgradeOption, forge = false): void {
+    const updated = applyUpgradeChoiceToLoadout({
+      option,
+      weapons: this.weapons,
+      passives: this.passives,
+      hp: this.hp,
+      maxHp: this.maxHp,
+      score: this.score,
+      goldEarned: this.goldEarned,
+      bonusDamagePct: this.bonusDamagePct,
+      forge,
+    });
+    this.weapons = updated.weapons;
+    this.passives = updated.passives;
+    this.hp = updated.hp;
+    this.maxHp = updated.maxHp;
+    this.score = updated.score;
+    this.goldEarned = updated.goldEarned;
+    this.bonusDamagePct = updated.bonusDamagePct;
   }
 
   private setState(next: GameState): void {
@@ -2197,7 +2386,8 @@ export class PixelSwarmEngine {
     if (next !== 'playing') {
       this.cancelAllSkillAims();
     }
-    document.body.dataset.state = next === 'levelup' ? 'playing' : next;
+    document.body.dataset.state =
+      next === 'levelup' || next === 'weapon_branch' ? 'playing' : next;
     if (this.suppressRestoreCallbacks) {
       return;
     }
@@ -2356,6 +2546,7 @@ export class PixelSwarmEngine {
         regenAccum: this.regenAccum,
         fangKillCounter: this.fangKillCounter,
         skillDamageDealt: this.skillDamageDealt,
+        flame: this.flame,
 
         level: this.level,
         xp: this.xp,
@@ -2380,6 +2571,8 @@ export class PixelSwarmEngine {
         weapons: this.weapons.map((w) => ({ ...w })),
         passives: { ...this.passives },
         metaUpgrades: { ...this.metaUpgrades },
+        weaponBranches: { ...this.weaponBranches },
+        bonusDamagePct: this.bonusDamagePct,
 
         spawnTimer: this.spawnTimer,
         eliteTimer: this.eliteTimer,
@@ -2405,6 +2598,9 @@ export class PixelSwarmEngine {
 
       if (saveState === 'levelup' && this.lastDraftOptions.length > 0) {
         snapshot.pendingDraft = this.lastDraftOptions.map((o) => ({ ...o }));
+      }
+      if (saveState === 'weapon_branch' && this.pendingBranchWeaponId) {
+        snapshot.pendingBranchWeaponId = this.pendingBranchWeaponId;
       }
       if (saveState === 'stage_clear' && this.lastStageClearSummary) {
         snapshot.stageClearSummary = {
@@ -2487,6 +2683,11 @@ export class PixelSwarmEngine {
       this.regenAccum = snapshot.regenAccum;
       this.fangKillCounter = snapshot.fangKillCounter;
       this.skillDamageDealt = snapshot.skillDamageDealt;
+      this.flame = clampFlame(snapshot.flame);
+      this.flameTier = getFlameTier(this.flame);
+      this.flameDecayAccum = 0;
+      this.flameNormalKillTimes = [];
+      this.flameLightMult = getFlameEffects(this.flame).lightMult;
 
       this.level = snapshot.level;
       this.xp = snapshot.xp;
@@ -2508,6 +2709,9 @@ export class PixelSwarmEngine {
       this.weapons = snapshot.weapons.map((w) => ({ ...w }));
       this.passives = { ...snapshot.passives };
       this.metaUpgrades = { ...snapshot.metaUpgrades };
+      this.weaponBranches = { ...(snapshot.weaponBranches ?? {}) };
+      this.bonusDamagePct = Math.max(0, Math.round(snapshot.bonusDamagePct ?? 0));
+      this.pendingBranchWeaponId = snapshot.pendingBranchWeaponId ?? null;
 
       this.spawnTimer = snapshot.spawnTimer;
       this.eliteTimer = snapshot.eliteTimer;
@@ -2627,7 +2831,7 @@ export class PixelSwarmEngine {
         };
         this.setState('stage_clear');
       } else {
-        this.setState('paused');
+        this.enterPlayingOrBranch(true);
       }
 
       this.emitHudSnapshot();
@@ -2719,6 +2923,24 @@ export class PixelSwarmEngine {
 
     this.elapsedSeconds += dt;
     this.totalElapsedSeconds += dt;
+    this.flameDecayAccum += dt * FLAME_DECAY_PER_SEC;
+    if (this.flameDecayAccum >= 1) {
+      const drop = Math.floor(this.flameDecayAccum);
+      this.flameDecayAccum -= drop;
+      if (this.flame > 0) {
+        this.setFlameValue(this.flame - drop, true);
+      }
+    }
+    const targetLightMult = getFlameEffects(this.flame).lightMult;
+    if (Math.abs(targetLightMult - this.flameLightMult) > 0.0005) {
+      const lightAlpha = 1 - Math.exp((-3 * dt) / FLAME_LIGHT_LERP_SEC);
+      this.flameLightMult += (targetLightMult - this.flameLightMult) * lightAlpha;
+      if (Math.abs(targetLightMult - this.flameLightMult) <= 0.001) {
+        this.flameLightMult = targetLightMult;
+      }
+    } else {
+      this.flameLightMult = targetLightMult;
+    }
     this.stageTransitionTimer = Math.max(0, this.stageTransitionTimer - dt);
     if (this.stageTransitionTimer <= 0) {
       this.stageTransitionLabel = '';
@@ -3555,6 +3777,7 @@ export class PixelSwarmEngine {
       bossSprite: bossKey ? createBossSprite(bossKey) : undefined,
       bossSkill: bossKey ? createBossSkill(bossKey) : undefined,
       bossAttack: 0,
+      bossCombat: bossKey ? createBossCombatState() : undefined,
       skillDamageMult,
       shockMarkTimer: 0,
       judgeMarkTimer: 0,
@@ -3642,6 +3865,9 @@ export class PixelSwarmEngine {
         radius: weapon.evolved ? 7 : 5,
         damage: stats.damage,
         pierce: stats.pierce,
+        bouncesLeft: stats.bounces ?? 0,
+        bounceRange: stats.bounceRange ?? 0,
+        bounceDamageMult: stats.bounceDamageMult ?? 1,
         life: 1.08,
         targetEnemyId: -1,
         color: weapon.evolved ? '#f2cf7e' : WEAPON_COLORS.pulse,
@@ -3661,7 +3887,8 @@ export class PixelSwarmEngine {
       this.metaUpgrades.edge,
       HEROES[this.heroId].damageMult,
       this.metaUpgrades.crown,
-      this.metaUpgrades.hourglass
+      this.metaUpgrades.hourglass,
+      this.weaponBranches
     );
   }
 
@@ -4093,8 +4320,9 @@ export class PixelSwarmEngine {
         }
 
         let removed = false;
+        let consumedStep = false;
         this.forEachEnemyNear(p.x, p.y, p.radius + 36, (enemy) => {
-          if (removed || p.hitIds.has(enemy.id)) return;
+          if (removed || consumedStep || p.hitIds.has(enemy.id)) return;
           if (this.enemyHitsCircle(enemy, p.x, p.y, p.radius)) {
             p.hitIds.add(enemy.id);
             this.damageEnemy(
@@ -4106,10 +4334,39 @@ export class PixelSwarmEngine {
               p.sourceWeaponId,
               p.kind
             );
-            p.pierce -= 1;
-            if (p.pierce <= 0) {
-              this.projectiles.splice(i, 1);
-              removed = true;
+            if ((p.bouncesLeft ?? 0) > 0 && (p.bounceRange ?? 0) > 0) {
+              const bounceCandidates: EnemyEntity[] = [];
+              this.forEachEnemyNear(p.x, p.y, p.bounceRange!, (cand) => {
+                if (!p.hitIds.has(cand.id)) bounceCandidates.push(cand);
+              });
+              const step = resolveProjectileBounceStep({
+                x: p.x,
+                y: p.y,
+                speed: Math.hypot(p.vx, p.vy),
+                damage: p.damage,
+                bouncesLeft: p.bouncesLeft!,
+                bounceRange: p.bounceRange!,
+                bounceDamageMult: p.bounceDamageMult ?? 0.7,
+                hitIds: p.hitIds,
+                candidates: bounceCandidates,
+              });
+              if (step.bounced) {
+                p.vx = step.vx;
+                p.vy = step.vy;
+                p.damage = step.nextDamage;
+                p.bouncesLeft = step.nextBouncesLeft;
+                p.life = Math.max(p.life, 0.45);
+                consumedStep = true;
+              } else {
+                this.projectiles.splice(i, 1);
+                removed = true;
+              }
+            } else {
+              p.pierce -= 1;
+              if (p.pierce <= 0) {
+                this.projectiles.splice(i, 1);
+                removed = true;
+              }
             }
           }
         });
@@ -4391,17 +4648,41 @@ export class PixelSwarmEngine {
               );
             }
           }
-          if (!res.busy) {
-            e.x += nx * e.speed * rageSpeedMult * slowFactor * dt;
-            e.y += ny * e.speed * rageSpeedMult * slowFactor * dt;
-            e.aimX = nx;
-            e.aimY = ny;
-            e.stridePhase += e.speed * dt * 0.1;
+          const combat = (e.bossCombat ??= createBossCombatState());
+          const step = stepBossCombat(combat, dt, {
+            dist,
+            angleToPlayer: Math.atan2(dy, dx),
+            dx,
+            dy,
+            speed: e.speed,
+            rageSpeedMult,
+            slowFactor,
+            enraged,
+            specialBusy: res.busy,
+            playerX: this.px,
+            playerY: this.py,
+            bossX: e.x,
+            bossY: e.y,
+          });
+          if (step.moveDx !== 0 || step.moveDy !== 0) {
+            e.x += step.moveDx;
+            e.y += step.moveDy;
+          }
+          e.aimX = Math.cos(step.aimAngle);
+          e.aimY = Math.sin(step.aimAngle);
+          e.stridePhase += Math.hypot(step.moveDx, step.moveDy) * 0.1;
+          if (step.dealMeleeDamageMult > 0 && this.invulnTimer <= 0) {
+            this.damagePlayer(Math.max(1, Math.round(e.damage * step.dealMeleeDamageMult)));
           }
         }
       }
 
-      if (!(isBossKind(e.kind) && e.aiState === 'dash')) {
+      const bossSkipSep =
+        isBossKind(e.kind) &&
+        (e.aiState === 'dash' ||
+          e.bossCombat?.meleePhase === 'windup' ||
+          e.bossCombat?.meleePhase === 'slash');
+      if (!bossSkipSep) {
         const cx = (Math.floor(e.x / 72) + 1024) | 0;
         const cy = (Math.floor(e.y / 72) + 1024) | 0;
         for (let ox = cx - 1; ox <= cx + 1; ox++) {
@@ -4438,7 +4719,14 @@ export class PixelSwarmEngine {
         ? hitsBoss(toBossKey(e.kind), e, this.px, this.py, 12)
         : circlesOverlap(this.px, this.py, 13, e.x, e.y, e.radius - 2);
       if (this.invulnTimer <= 0 && touchedPlayer) {
-        this.damagePlayer(e.damage);
+        if (isBossKind(e.kind)) {
+          const meleePhase = e.bossCombat?.meleePhase ?? 'none';
+          if (meleePhase !== 'windup' && meleePhase !== 'slash') {
+            this.damagePlayer(Math.max(1, Math.round(e.damage * BOSS_CONTACT_DAMAGE_MULT)));
+          }
+        } else {
+          this.damagePlayer(e.damage);
+        }
       }
     }
   }
@@ -4482,6 +4770,14 @@ export class PixelSwarmEngine {
 
     if (enemy.bloodMarkTimer > 0 && enemy.bloodMarkRank > 0) {
       finalAmount = applyBloodMarkDamageAmplifier(finalAmount, true, enemy.bloodMarkRank);
+    }
+
+    if (sourceWeaponId || skillOpts?.isSkill) {
+      const { damageMult } = getFlameEffects(this.flame);
+      const totalMult = damageMult * getBonusDamageMult(this.bonusDamagePct);
+      if (totalMult !== 1) {
+        finalAmount = Math.round(finalAmount * totalMult);
+      }
     }
 
     if (skillOpts?.castTracker && isBossKind(enemy.kind)) {
@@ -4603,6 +4899,21 @@ export class PixelSwarmEngine {
       enemy.koTimer = 0.24;
       enemy.bossSkill?.reset();
       this.kills += 1;
+      if (bossUnit) {
+        this.setFlameValue(this.flame + FLAME_GAIN_BOSS, true);
+      } else if (enemy.isElite) {
+        this.setFlameValue(this.flame + FLAME_GAIN_ELITE, true);
+      } else {
+        const flameRes = applyNormalKillFlameWithCap(
+          this.flame,
+          this.flameNormalKillTimes,
+          this.totalElapsedSeconds
+        );
+        this.flameNormalKillTimes = flameRes.recentKillTimes;
+        if (flameRes.gained > 0) {
+          this.setFlameValue(flameRes.flame, true);
+        }
+      }
       this.killStreak += 1;
       this.killStreakTimer = 3.8;
 
@@ -5154,6 +5465,8 @@ export class PixelSwarmEngine {
       maxStamina: maxStam,
       isSprinting: this.isSprinting,
       sprintExhausted: this.sprintExhausted,
+      flame: this.flame,
+      flameTier: this.flameTier,
       mode: this.mode,
       difficulty: this.difficulty,
       mapId: this.mapId,
@@ -5167,6 +5480,9 @@ export class PixelSwarmEngine {
         color: w.evolved ? '#f2cf7e' : WEAPON_COLORS[w.id],
       })),
       passives: activePassives,
+      weaponBranches: { ...this.weaponBranches },
+      pendingBranchWeaponId: this.pendingBranchWeaponId,
+      bonusDamagePct: this.bonusDamagePct,
       killStreak: this.killStreak,
       bossActive: Boolean(boss),
       bossKind,
@@ -5259,6 +5575,8 @@ export class PixelSwarmEngine {
       this.dashCooldownTimer > 0
         ? Math.max(0, Math.min(1, this.dashCooldownTimer / DASH_COOLDOWN))
         : 0;
+    t.flame = this.flame;
+    t.flameTier = this.flameTier;
     t.xp = this.xp;
     t.xpNext = Math.max(1, this.xpToNext);
     t.level = this.level;
@@ -5382,8 +5700,9 @@ export class PixelSwarmEngine {
     lights.length = 0;
 
     if (this.state !== 'title') {
-      const playerLightRadius =
+      const basePlayerLightRadius =
         195 + this.passives.eye * 18 + this.metaUpgrades.soulLamp * 18;
+      const playerLightRadius = basePlayerLightRadius * this.flameLightMult;
       lights.push({
         x: this.px,
         y: this.py,
@@ -5732,7 +6051,6 @@ export class PixelSwarmEngine {
     this.renderMines(ctx, nowSec);
     this.renderNovaRings(ctx);
     this.renderSkillAimPreview(ctx, nowSec);
-    this.renderTelegraphs(ctx);
     this.renderStormfallGround(ctx);
     this.renderWildHuntGround(ctx);
     this.renderHellfireTelegraph(ctx);
@@ -5765,6 +6083,12 @@ export class PixelSwarmEngine {
 
     // Darkness pass + colored blooms + additive glowing enemy eyes
     this.renderLightingAndEyes(ctx, effectiveCamX, effectiveCamY, nowSec);
+
+    // Enemy and boss attack telegraphs stay clearly visible even at Tàn (low light)
+    this.renderTelegraphs(ctx);
+
+    // Boss crown floats crisply above all enemies, status icons, and lighting
+    this.renderBossCrowns(ctx, this.totalElapsedSeconds);
 
     // Damage numbers sit sharply above darkness
     this.renderDamageTexts(ctx);
@@ -6752,8 +7076,41 @@ export class PixelSwarmEngine {
 
   private renderTelegraphs(ctx: CanvasRenderingContext2D): void {
     const nowSec = performance.now() * 0.001;
+    const halfArc = ((BOSS_MELEE_CONE_DEG * Math.PI) / 180) * 0.5;
     for (const e of this.enemies) {
-      if (e.koTimer > 0 || e.aiState !== 'windup') continue;
+      if (e.koTimer > 0) continue;
+      if (isBossKind(e.kind) && e.bossCombat?.meleePhase === 'windup') {
+        const progress = Math.max(
+          0,
+          Math.min(1, 1 - e.bossCombat.meleeTimer / BOSS_MELEE_WINDUP_SEC)
+        );
+        const startA = e.bossCombat.meleeAngle - halfArc;
+        const endA = e.bossCombat.meleeAngle + halfArc;
+        ctx.save();
+        ctx.fillStyle = `rgba(220, 48, 48, ${0.15 + 0.14 * progress})`;
+        ctx.beginPath();
+        ctx.moveTo(e.x, e.y);
+        ctx.arc(e.x, e.y, BOSS_MELEE_RADIUS, startA, endA);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = `rgba(255, 90, 74, ${0.2 + 0.25 * progress})`;
+        ctx.beginPath();
+        ctx.moveTo(e.x, e.y);
+        ctx.arc(e.x, e.y, Math.max(10, BOSS_MELEE_RADIUS * progress), startA, endA);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.strokeStyle = 'rgba(255, 130, 120, 0.88)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(e.x, e.y);
+        ctx.arc(e.x, e.y, BOSS_MELEE_RADIUS, startA, endA);
+        ctx.closePath();
+        ctx.stroke();
+        ctx.restore();
+      }
+      if (e.aiState !== 'windup') continue;
       if (e.kind === 'wasp') {
         ctx.save();
         ctx.strokeStyle = '#d95b5b';
@@ -6790,16 +7147,34 @@ export class PixelSwarmEngine {
     if (isBossKind(e.kind)) {
       const bossKey = toBossKey(e.kind);
       const bossScale = BOSS_CONFIG[bossKey].scale;
+      const combat = e.bossCombat;
+      const anim: BossAnimState = e.koTimer > 0 ? 'idle' : (combat?.lastAnim ?? 'idle');
+      const phase = e.koTimer > 0 ? 0 : (combat?.lastAnimPhase ?? 0);
+      const facing = combat?.facing ?? (e.aimX >= 0 ? 1 : -1);
+      const aimAngle =
+        combat && (combat.meleePhase !== 'none' || combat.meleeRecoverTimer > 0)
+          ? combat.meleeAngle
+          : Math.atan2(e.aimY, e.aimX);
       ctx.save();
       if (e.koTimer > 0) {
         const ratio = Math.max(0, e.koTimer / 0.24);
         ctx.globalAlpha = ratio;
       }
-      e.bossSprite?.draw(ctx, Math.round(e.x), Math.round(e.y), bossScale, {
-        t: nowSec,
-        attack: e.koTimer === 0 ? (e.bossAttack ?? 0) : 0,
-        hit: e.hitFlashTimer > 0,
-      });
+      e.bossSprite?.draw(
+        ctx,
+        Math.round(e.x),
+        Math.round(e.y),
+        bossScale,
+        {
+          t: this.totalElapsedSeconds,
+          attack: e.koTimer === 0 ? (e.bossAttack ?? 0) : 0,
+          hit: e.hitFlashTimer > 0,
+          facing,
+          aimAngle,
+        },
+        anim,
+        phase
+      );
       ctx.restore();
       if (e.koTimer === 0 && (e.frostTimer > 0 || e.burnTimer > 0)) {
         const statusSprite = getSprite(e.burnTimer > 0 ? 'burn' : 'frost', 2);
@@ -9488,7 +9863,11 @@ export class PixelSwarmEngine {
         continue;
       }
       if (Math.abs(e.x - this.camX) > halfW || Math.abs(e.y - this.camY) > halfH) continue;
-      let cursorY = e.y - (isBossKind(e.kind) ? 54 : e.radius + 20);
+      let cursorY = e.y - (
+        isBossKind(e.kind)
+          ? 16 * BOSS_CONFIG[toBossKey(e.kind)].scale + ((e.frostTimer > 0 || e.burnTimer > 0) ? 24 : 10)
+          : e.radius + 20 + ((e.frostTimer > 0 || e.burnTimer > 0) ? 14 : 0)
+      );
       if (e.shockMarkTimer > 0) {
         const bob = Math.sin(nowSec * 14 + e.id) * 1.5;
         ctx.fillStyle = '#080a08';
@@ -9528,6 +9907,36 @@ export class PixelSwarmEngine {
         ctx.fillStyle = pulse;
         ctx.fillRect(Math.round(e.x - 1), Math.round(cursorY - 4), 2, 8);
         ctx.fillRect(Math.round(e.x - 4), Math.round(cursorY - 1), 8, 2);
+      }
+    }
+  }
+
+  private renderBossCrowns(ctx: CanvasRenderingContext2D, animTimeSec: number): void {
+    const halfW = this.viewW * 0.5 + 100;
+    const halfH = this.viewH * 0.5 + 100;
+    for (const e of this.enemies) {
+      if (!isBossKind(e.kind) || e.koTimer > 0) continue;
+      if (Math.abs(e.x - this.camX) > halfW || Math.abs(e.y - this.camY) > halfH) continue;
+      const bossScale = BOSS_CONFIG[toBossKey(e.kind)].scale;
+      const hasStatus = e.frostTimer > 0 || e.burnTimer > 0;
+      let topEdge = e.y - 16 * bossScale - (hasStatus ? 18 : 6);
+      const activeMarks =
+        (e.shockMarkTimer > 0 ? 1 : 0) +
+        (e.judgeMarkTimer > 0 ? 1 : 0) +
+        (e.rootMarkTimer > 0 ? 1 : 0) +
+        (e.bloodMarkTimer > 0 ? 1 : 0);
+      if (activeMarks > 0) {
+        const markStartCenter = e.y - 16 * bossScale - (hasStatus ? 22 : 10);
+        const highestMarkTop = markStartCenter - (activeMarks - 1) * 12 - 5;
+        topEdge = Math.min(topEdge, highestMarkTop - 2);
+      }
+      const bob = Math.sin(animTimeSec * 3.5 + e.id) * 2.5;
+      const cx = Math.round(e.x);
+      const cy = Math.round(topEdge - 10 + bob);
+      for (let i = 0; i < BOSS_CROWN_RECTS.length; i++) {
+        const rect = BOSS_CROWN_RECTS[i];
+        ctx.fillStyle = rect.color;
+        ctx.fillRect(cx + rect.dx, cy + rect.dy, 2, 2);
       }
     }
   }

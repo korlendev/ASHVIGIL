@@ -82,7 +82,7 @@ export function GameHud({
   onTouchDashRef.current = onTouchDash;
   onTouchSprintRef.current = onTouchSprint;
 
-  const [topHeightPx, setTopHeightPx] = useState(76);
+  const [topHeightPx, setTopHeightPx] = useState(96);
   const [rightReservePx, setRightReservePx] = useState(112);
   const [botReservePx, setBotReservePx] = useState(34);
 
@@ -116,7 +116,7 @@ export function GameHud({
     const hBars = new HudBars(host, {
       dashCost: dashCostRatio,
       difficulty: difficultyBadge,
-      labels: { hp: t.hpLabel, xp: 'XP' },
+      labels: { hp: t.hpLabel, xp: 'XP', flameTiers: t.flameTiers },
     });
     const mMap = new Minimap(host, {
       world: {
@@ -133,6 +133,8 @@ export function GameHud({
       maxHp: Math.max(1, hud.maxHp),
       shield: hud.playerShield,
       energy: hud.stamina / Math.max(1, hud.maxStamina),
+      flame: hud.flame,
+      flameTier: hud.flameTier,
       xp: hud.xp,
       xpNext: Math.max(1, hud.xpToNext),
       level: hud.level,
@@ -208,7 +210,7 @@ export function GameHud({
     const hBars = hudBarsRef.current;
     if (hBars) {
       hBars.setDashCost(dashCostRatio);
-      hBars.setLabels({ hp: t.hpLabel, xp: 'XP' });
+      hBars.setLabels({ hp: t.hpLabel, xp: 'XP', flameTiers: t.flameTiers });
       hBars.setDifficulty(difficultyBadge);
       syncAnchorOffsets();
     }
@@ -226,6 +228,7 @@ export function GameHud({
     difficultyBadge,
     syncAnchorOffsets,
     t.dashBtnLabel,
+    t.flameTiers,
     t.hpLabel,
     t.sprintActive,
     t.sprintHoldHint,
@@ -259,6 +262,8 @@ export function GameHud({
         maxHp: frame.maxHp,
         shield: frame.shield,
         energy: frame.energy,
+        flame: frame.flame,
+        flameTier: frame.flameTier,
         xp: frame.xp,
         xpNext: frame.xpNext,
         level: frame.level,

@@ -86,13 +86,24 @@ export const BOSS_SPRITES = {
   },
 };
 
-// thân + viền, trả về mảng màu SW*SH. step = 0 | 1 (nhịp thở)
-export function buildSprite(def, step) {
+// thân + viền, trả về mảng màu SW*SH. step = 0 | 1 (nhịp thở) hoặc opts dịch thân/chân theo legRow
+export function buildSprite(def, step, opts = null) {
   const px = new Array(SW * SH).fill(null);
+  const torsoX = opts ? (opts.torsoX || 0) : 0;
+  const torsoY = opts ? (opts.torsoY || 0) : (step ? 1 : 0);
+  const liftLeft = opts ? (opts.liftLeft || 0) : 0;
+  const liftRight = opts ? (opts.liftRight || 0) : 0;
   def.rows.forEach((half, r) => {
     const row = half + [...half].reverse().join('');
-    const y = r + 5 + (step && r < def.legRow ? 1 : 0);
-    [...row].forEach((ch, c) => { if (def.pal[ch]) px[y * SW + c + 4] = def.pal[ch]; });
+    const isTorso = r < def.legRow;
+    [...row].forEach((ch, c) => {
+      if (!def.pal[ch]) return;
+      const dx = isTorso ? torsoX : 0;
+      const dy = isTorso ? torsoY : (c < 12 ? -liftLeft : -liftRight);
+      const x = c + 4 + dx;
+      const y = r + 5 + dy;
+      if (x >= 0 && x < SW && y >= 0 && y < SH) px[y * SW + x] = def.pal[ch];
+    });
   });
   const src = px.slice(), on = (x, y) => x >= 0 && y >= 0 && x < SW && y < SH && src[y * SW + x];
   for (let y = 0; y < SH; y++) for (let x = 0; x < SW; x++)
@@ -100,13 +111,81 @@ export function buildSprite(def, step) {
   return px;
 }
 
-// s = { t: giây, attack: 0..1, hit: true/false }
-export function paintSprite(fill, def, s, drawBody) {
-  const atk = s.attack || 0, step = Math.floor(s.t * (atk ? 8 : 2.5)) % 2;
+export function resolveBossPose(anim, phase, facing, t, atk) {
+  const dir = facing < 0 ? -1 : 1;
+  const mode = anim || 'idle';
+  if (mode === 'walk') {
+    const f = Math.floor((phase !== undefined ? phase : t * 4) % 4 + 4) % 4;
+    if (f === 1) return { pose: 'walk_1', torsoX: 0, torsoY: -1, liftLeft: 1, liftRight: 0, legScale: 1.6, dir, slashAlpha: 0, dustFrame: -1 };
+    if (f === 2) return { pose: 'walk_2', torsoX: 0, torsoY: 1, liftLeft: 0, liftRight: 0, legScale: 1.6, dir, slashAlpha: 0, dustFrame: -1 };
+    if (f === 3) return { pose: 'walk_3', torsoX: 0, torsoY: -1, liftLeft: 0, liftRight: 1, legScale: 1.6, dir, slashAlpha: 0, dustFrame: -1 };
+    return { pose: 'idle_0', torsoX: 0, torsoY: 0, liftLeft: 0, liftRight: 0, legScale: 1.6, dir, slashAlpha: 0, dustFrame: -1 };
+  }
+  if (mode === 'run') {
+    const f = Math.floor((phase !== undefined ? phase : t * 8) % 4 + 4) % 4;
+    if (f === 1) return { pose: `run_${dir}_1`, torsoX: dir * 2, torsoY: -1, liftLeft: 1, liftRight: 0, legScale: 3.2, dir, slashAlpha: 0, dustFrame: f };
+    if (f === 2) return { pose: `run_${dir}_2`, torsoX: dir * 1, torsoY: 1, liftLeft: 0, liftRight: 0, legScale: 3.2, dir, slashAlpha: 0, dustFrame: f };
+    if (f === 3) return { pose: `run_${dir}_3`, torsoX: dir * 2, torsoY: -1, liftLeft: 0, liftRight: 1, legScale: 3.2, dir, slashAlpha: 0, dustFrame: f };
+    return { pose: `run_${dir}_0`, torsoX: dir * 1, torsoY: 0, liftLeft: 0, liftRight: 0, legScale: 3.2, dir, slashAlpha: 0, dustFrame: f };
+  }
+  if (mode === 'melee') {
+    const p = Math.max(0, Math.min(1, phase !== undefined ? phase : (t % 1)));
+    if (p < 0.15) return { pose: `melee_${dir}_back1`, torsoX: -dir, torsoY: 0, liftLeft: 0, liftRight: 0, legScale: 1, dir, slashAlpha: 0, slashK: 0, dustFrame: -1 };
+    if (p < 0.45) return { pose: `melee_${dir}_back2`, torsoX: -dir * 2, torsoY: 1, liftLeft: 0, liftRight: 0, legScale: 1, dir, slashAlpha: 0, slashK: 0, dustFrame: -1 };
+    if (p < 0.78) {
+      const k = (p - 0.45) / 0.33;
+      return { pose: `melee_${dir}_lunge`, torsoX: dir * 3, torsoY: 0, liftLeft: 0, liftRight: 0, legScale: 1, dir, slashAlpha: 0.95, slashK: k, dustFrame: -1 };
+    }
+    if (p < 0.9) return { pose: `melee_${dir}_rec1`, torsoX: dir, torsoY: 0, liftLeft: 0, liftRight: 0, legScale: 1, dir, slashAlpha: 0.45, slashK: 1, dustFrame: -1 };
+    return { pose: 'idle_0', torsoX: 0, torsoY: 0, liftLeft: 0, liftRight: 0, legScale: 1, dir, slashAlpha: 0.15, slashK: 1, dustFrame: -1 };
+  }
+  const step = Math.floor(t * (atk ? 8 : 2.5)) % 2;
+  return { pose: step ? 'idle_1' : 'idle_0', torsoX: 0, torsoY: step ? 1 : 0, liftLeft: 0, liftRight: 0, legScale: 1, dir, slashAlpha: 0, slashK: 0, dustFrame: -1 };
+}
+
+function drawRunDust(fill, dir, dustFrame) {
+  const trail = -dir;
+  const bx = 15 + trail * (4 + (dustFrame % 2) * 3);
+  const bx2 = 15 + trail * (8 + ((dustFrame + 1) % 2) * 2);
+  fill(bx, 29, 2, 2, '#d6ccb4', 0.55);
+  fill(bx + trail, 28, 1, 1, '#f3ebd8', 0.45);
+  fill(bx2, 28 - (dustFrame % 2), 2, 1, '#9c927d', 0.42);
+}
+
+function drawMeleeSlash(fill, def, angle, slashAlpha, slashK) {
+  const span = 1.65;
+  const centerR = 12;
+  const steps = 16;
+  const startA = angle - span * 0.5;
+  const endA = angle - span * 0.5 + span * Math.max(0.25, Math.min(1, slashK * 1.15));
+  for (let i = 0; i <= steps; i++) {
+    const u = i / steps;
+    const a = startA + (endA - startA) * u;
+    const ox = Math.round(15.5 + Math.cos(a) * centerR);
+    const oy = Math.round(16 + Math.sin(a) * centerR);
+    const ix = Math.round(15.5 + Math.cos(a) * (centerR - 1.5));
+    const iy = Math.round(16 + Math.sin(a) * (centerR - 1.5));
+    if (ox >= 0 && ox < SW && oy >= 0 && oy < SH) fill(ox, oy, 2, 2, def.aura, slashAlpha);
+    if (ix >= 0 && ix < SW && iy >= 0 && iy < SH) fill(ix, iy, 1, 1, '#ffffff', slashAlpha * 0.9);
+  }
+}
+
+// s = { t: giây, attack: 0..1, hit: true/false, anim?, phase?, facing?, aimAngle? }
+export function paintSprite(fill, def, s, drawBody, anim, phase) {
+  const opts = s || { t: 0 };
+  const t = opts.t || 0;
+  const atk = opts.attack || 0;
+  const resolvedAnim = anim !== undefined ? anim : opts.anim;
+  const resolvedPhase = phase !== undefined ? phase : opts.phase;
+  const pose = resolveBossPose(resolvedAnim, resolvedPhase, opts.facing ?? 1, t, atk);
+
   // bóng dưới chân
   fill(8, 29, 16, 2, '#000000', 0.35);
-  if (atk) { // vòng báo hiệu sắp đánh
-    const r = 12 + ((s.t * 14) % 4);
+  if (pose.dustFrame >= 0) {
+    drawRunDust(fill, pose.dir, pose.dustFrame);
+  }
+  if (atk) { // vòng báo hiệu sắp đánh (chiêu đặc biệt)
+    const r = 12 + ((t * 14) % 4);
     for (let i = 0; i < 40; i++) {
       const a = i / 40 * Math.PI * 2;
       fill(Math.round(15.5 + Math.cos(a) * r), Math.round(27 + Math.sin(a) * r * 0.32), 1, 1, def.aura, atk);
@@ -120,10 +199,20 @@ export function paintSprite(fill, def, s, drawBody) {
         fill(x, y + 1, 1, 1, def.ink, 1); fill(x, y, 1, 1, c, 1);
       }
     };
-    def.legs(line, s.t, atk);
+    const legAtk = resolvedAnim === 'melee' && pose.slashAlpha > 0.5 ? Math.max(atk, 0.85) : atk;
+    def.legs(line, t * pose.legScale, legAtk);
   }
-  drawBody(step, !!s.hit);
-  def.fx(fill, s.t, atk);
+  if (resolvedAnim || resolvedPhase !== undefined) {
+    drawBody(pose.pose, !!opts.hit);
+  } else {
+    const legacyStep = pose.pose === 'idle_1' ? 1 : 0;
+    drawBody(legacyStep, !!opts.hit);
+  }
+  if (pose.slashAlpha > 0) {
+    const slashAngle = opts.aimAngle !== undefined ? opts.aimAngle : (pose.dir < 0 ? Math.PI : 0);
+    drawMeleeSlash(fill, def, slashAngle, pose.slashAlpha, pose.slashK || 1);
+  }
+  def.fx(fill, t, atk);
 }
 
 export function createBossSprite(key) {
@@ -134,15 +223,40 @@ export function createBossSprite(key) {
     px.forEach((color, i) => { if (color) { g.fillStyle = white ? '#ffffff' : color; g.fillRect(i % SW, (i / SW) | 0, 1, 1); } });
     return c;
   };
-  const frames = [0, 1].map((step) => { const px = buildSprite(def, step); return [bake(px, false), bake(px, true)]; });
+  const bakePair = (opts) => {
+    const px = buildSprite(def, 0, opts);
+    return [bake(px, false), bake(px, true)];
+  };
+  const poseMap = {
+    idle_0: bakePair({ torsoX: 0, torsoY: 0, liftLeft: 0, liftRight: 0 }),
+    idle_1: bakePair({ torsoX: 0, torsoY: 1, liftLeft: 0, liftRight: 0 }),
+    walk_1: bakePair({ torsoX: 0, torsoY: -1, liftLeft: 1, liftRight: 0 }),
+    walk_2: bakePair({ torsoX: 0, torsoY: 1, liftLeft: 0, liftRight: 0 }),
+    walk_3: bakePair({ torsoX: 0, torsoY: -1, liftLeft: 0, liftRight: 1 }),
+  };
+  for (const dir of [1, -1]) {
+    poseMap[`run_${dir}_0`] = bakePair({ torsoX: dir, torsoY: 0, liftLeft: 0, liftRight: 0 });
+    poseMap[`run_${dir}_1`] = bakePair({ torsoX: dir * 2, torsoY: -1, liftLeft: 1, liftRight: 0 });
+    poseMap[`run_${dir}_2`] = bakePair({ torsoX: dir, torsoY: 1, liftLeft: 0, liftRight: 0 });
+    poseMap[`run_${dir}_3`] = bakePair({ torsoX: dir * 2, torsoY: -1, liftLeft: 0, liftRight: 1 });
+    poseMap[`melee_${dir}_back1`] = bakePair({ torsoX: -dir, torsoY: 0, liftLeft: 0, liftRight: 0 });
+    poseMap[`melee_${dir}_back2`] = bakePair({ torsoX: -dir * 2, torsoY: 1, liftLeft: 0, liftRight: 0 });
+    poseMap[`melee_${dir}_lunge`] = bakePair({ torsoX: dir * 3, torsoY: 0, liftLeft: 0, liftRight: 0 });
+    poseMap[`melee_${dir}_rec1`] = bakePair({ torsoX: dir, torsoY: 0, liftLeft: 0, liftRight: 0 });
+  }
   const buf = make(), g = buf.getContext('2d');
   const fill = (x, y, w, h, c, a) => { g.globalAlpha = Math.max(0, Math.min(1, a)); g.fillStyle = c; g.fillRect(x, y, w, h); };
-  const drawBody = (step, hit) => { g.globalAlpha = 1; g.drawImage(frames[step][hit ? 1 : 0], 0, 0); };
+  const drawBody = (poseKeyOrStep, hit) => {
+    const keyName = typeof poseKeyOrStep === 'number' ? (poseKeyOrStep ? 'idle_1' : 'idle_0') : poseKeyOrStep;
+    const pair = poseMap[keyName] || poseMap.idle_0;
+    g.globalAlpha = 1;
+    g.drawImage(pair[hit ? 1 : 0], 0, 0);
+  };
   return {
     // (x, y) = tâm sprite trên màn hình
-    draw(ctx, x, y, scale = 3, state = { t: 0 }) {
+    draw(ctx, x, y, scale = 3, state = { t: 0 }, anim, phase) {
       g.clearRect(0, 0, SW, SH);
-      paintSprite(fill, def, state, drawBody);
+      paintSprite(fill, def, state, drawBody, anim, phase);
       ctx.save();
       ctx.imageSmoothingEnabled = false;
       ctx.drawImage(buf, Math.round(x - SW * scale / 2), Math.round(y - SH * scale / 2), SW * scale, SH * scale);

@@ -9,16 +9,18 @@
  *
  * Toàn bộ HUD là pointer-events: none nên không chặn thao tác chạm.
  */
+import { FLAME_START, getFlameTier } from './rules';
+import type { FlameTier } from './types';
 import { computeSafeCornerCss, computeSafeEdgeCss, type SafeAreaSide, type SafeCorner } from './viewport';
 
 export interface HudState {
-  hp: number; maxHp: number; shield?: number; energy: number; xp: number; xpNext: number; level: number;
+  hp: number; maxHp: number; shield?: number; energy: number; flame?: number; flameTier?: FlameTier; xp: number; xpNext: number; level: number;
 }
 
 export interface HudBarsOptions {
   dashCost?: number;
   difficulty?: string;
-  labels?: { hp: string; xp: string };
+  labels?: { hp: string; xp: string; flameTiers?: Record<FlameTier, string> };
   isRotated?: () => boolean;
 }
 
@@ -28,11 +30,15 @@ const H = {
   hp: ['#ef6a5e', '#b93838', '#7d2329'], hpTrail: '#f2cf7e', heal: '#8fe08a',
   shield: ['#e0f2fe', '#7dd3fc', '#38bdf8'],
   en: ['#ffe08a', '#e3a62f', '#99661b'], enLow: ['#b08b62', '#7a5a3c', '#523a27'],
+  flameEmber: ['#c2785c', '#8a4b38', '#4a251b'],
+  flameBurn: ['#fbbf24', '#ea580c', '#9a3412'],
+  flameBlaze: ['#fef08a', '#f97316', '#dc2626'],
   xp: ['#c4f27a', '#74b843', '#44752c'],
 };
 
 const HEART = ['.##...##.', '#++#.####', '#+#######', '#########', '.#######.', '..#####..', '...###...', '....#....'];
 const BOLT = ['....+++', '...++#.', '..++#..', '.+++++#', '...+#..', '..+#...', '.+#....', '.#.....'];
+const FLAME_ART = ['....+....', '...+#+...', '..+##++..', '.+####+..', '.######+.', '########.', '.######..', '..####...'];
 
 const lim = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 const ease = (from: number, to: number, rate: number, dt: number) => to + (from - to) * Math.exp(-rate * dt);
@@ -51,12 +57,13 @@ export class HudBars {
   private dpr = 1; private s = 1;
   private topW = 0; private topH = 0; private botW = 0; private botH = 0;
 
-  private state: HudState = { hp: 1, maxHp: 1, shield: 0, energy: 1, xp: 0, xpNext: 1, level: 1 };
+  private state: HudState = { hp: 1, maxHp: 1, shield: 0, energy: 1, flame: FLAME_START, flameTier: getFlameTier(FLAME_START), xp: 0, xpNext: 1, level: 1 };
   private started = false;
   private hpFill = 1; private hpTrail = 1; private hpWait = 0;
   private shieldFill = 0;
   private hurt = 0; private healed = 0;
   private enFill = 1; private enTrail = 1; private enReady = 0;
+  private flameFill = FLAME_START / 100; private flameTierFlash = 0;
   private xpFill = 0; private level = 1; private gain = 0; private levelUp = 0;
 
   constructor(container: HTMLElement, options: HudBarsOptions = {}) {
@@ -86,12 +93,15 @@ export class HudBars {
     this.state = { ...next };
     const hp = lim(next.hp / next.maxHp, 0, 1);
     const sh = lim((next.shield ?? 0) / Math.max(1, next.maxHp), 0, 1);
+    const fl = lim((next.flame ?? FLAME_START) / 100, 0, 1);
     if (!this.started || next.level < this.level) {
       // Lần đầu hoặc chơi lại: nhảy thẳng tới giá trị, không phát hiệu ứng.
       this.started = true;
       this.hpFill = this.hpTrail = hp;
       this.shieldFill = sh;
       this.enFill = this.enTrail = next.energy;
+      this.flameFill = fl;
+      this.flameTierFlash = 0;
       this.level = next.level;
       this.xpFill = lim(next.xp / next.xpNext, 0, 1);
       this.hurt = this.healed = this.gain = this.levelUp = 0;
@@ -100,6 +110,7 @@ export class HudBars {
     if (next.hp < prev.hp - 0.01) { this.hurt = 1; this.hpWait = 0.4; this.hpFill = hp; }
     else if (next.hp > prev.hp + 0.5) this.healed = 1;
     if (prev.energy < this.opt.dashCost && next.energy >= this.opt.dashCost) this.enReady = 1;
+    if (next.flameTier && prev.flameTier && next.flameTier !== prev.flameTier) this.flameTierFlash = 1;
     if (next.xp > prev.xp || next.level > prev.level) this.gain = 1;
   }
 
@@ -109,7 +120,7 @@ export class HudBars {
     this.layout();
   }
 
-  setLabels(labels: { hp: string; xp: string }) {
+  setLabels(labels: { hp: string; xp: string; flameTiers?: Record<FlameTier, string> }) {
     this.opt.labels = labels;
   }
 
@@ -176,7 +187,9 @@ export class HudBars {
     this.topW = this.compact
       ? Math.round(lim(Math.min(w * 0.24, maxLeftForBoss), 124, 210))
       : Math.round(lim(w * 0.3, 160, 330));
-    this.topH = Math.round((this.opt.difficulty ? (this.compact ? 66 : 62) : 48) * this.s);
+    this.topH = Math.round(
+      (this.opt.difficulty ? (this.compact ? 87 : 82) : (this.compact ? 69 : 68)) * this.s
+    );
     this.botW = Math.round(w - pl - pr);
     this.botH = Math.round(26 * this.s);
     this.fit(this.top, this.topW, this.topH, topPl, pt);
@@ -215,6 +228,7 @@ export class HudBars {
     else if (this.hpWait <= 0) this.hpTrail = ease(this.hpTrail, this.hpFill, 6, dt);
     this.enFill = ease(this.enFill, lim(st.energy, 0, 1), 22, dt);
     this.enTrail = this.enTrail < this.enFill ? this.enFill : ease(this.enTrail, this.enFill, 5, dt);
+    this.flameFill = ease(this.flameFill, lim((st.flame ?? FLAME_START) / 100, 0, 1), 16, dt);
     if (st.level > this.level) {
       // Đổ đầy thanh trước rồi mới sang cấp mới.
       this.xpFill = ease(this.xpFill, 1, 16, dt);
@@ -225,6 +239,7 @@ export class HudBars {
     this.hurt = Math.max(0, this.hurt - dt * 3);
     this.healed = Math.max(0, this.healed - dt * 1.8);
     this.enReady = Math.max(0, this.enReady - dt * 2.4);
+    this.flameTierFlash = Math.max(0, this.flameTierFlash - dt * 1.8);
     this.gain = Math.max(0, this.gain - dt * 3);
     this.levelUp = Math.max(0, this.levelUp - dt * 1.1);
   }
@@ -375,6 +390,56 @@ export class HudBars {
     g.fillStyle = H.white; g.fillRect(b.x + b.w * this.opt.dashCost - 1, ey, 2, eh);
     if (this.enReady > 0) { g.globalAlpha = this.enReady * 0.55; g.fillStyle = H.white; g.fillRect(b.x, b.y, b.w * this.enFill, b.h); g.globalAlpha = 1; }
     this.label(g, `${Math.round(st.energy * 100)}%`, b.x + b.w / 2, b.y + b.h / 2, 9.5 * s, H.white, 'center', Math.max(20, b.w - 4));
+
+    // ── LỬA ──
+    const fy = ey + eh + 3 * s;
+    const fh = (this.compact ? 18 : 17) * s;
+    const flameVal = Math.max(0, Math.min(100, Math.round(st.flame ?? FLAME_START)));
+    const tier: FlameTier = st.flameTier ?? getFlameTier(flameVal);
+    const flameColors =
+      tier === 'blazing' ? H.flameBlaze : tier === 'burning' ? H.flameBurn : H.flameEmber;
+    const flameRim =
+      this.flameTierFlash > 0.35
+        ? H.white
+        : tier === 'blazing'
+          ? H.gold
+          : tier === 'burning'
+            ? H.bronze
+            : H.edge;
+    this.frameBox(g, 0, fy, box, fh, flameRim);
+    this.icon(g, FLAME_ART, box / 2, fy + fh / 2, 1.3 * s, flameColors[1], flameColors[0]);
+    const fBox = this.frameBox(g, barX, fy, barW, fh, flameRim);
+    this.fillBar(
+      g,
+      fBox.x,
+      fBox.y,
+      fBox.w * this.flameFill,
+      fBox.h,
+      flameColors,
+      tier === 'blazing' ? 95 : 55
+    );
+    g.fillStyle = 'rgba(255,246,220,0.45)';
+    g.fillRect(Math.round(fBox.x + fBox.w * 0.335), fBox.y, 1.5, fBox.h);
+    g.fillRect(Math.round(fBox.x + fBox.w * 0.665), fBox.y, 1.5, fBox.h);
+    if (this.flameTierFlash > 0) {
+      g.globalAlpha = this.flameTierFlash * 0.45;
+      g.fillStyle = H.white;
+      g.fillRect(fBox.x, fBox.y, fBox.w * this.flameFill, fBox.h);
+      g.globalAlpha = 1;
+    }
+    const tierLabel =
+      this.opt.labels.flameTiers?.[tier] ??
+      (tier === 'blazing' ? 'Bùng' : tier === 'burning' ? 'Cháy' : 'Tàn');
+    this.label(
+      g,
+      `${tierLabel} ${flameVal}`,
+      fBox.x + fBox.w / 2,
+      fBox.y + fBox.h / 2,
+      9.5 * s,
+      H.white,
+      'center',
+      Math.max(20, fBox.w - 4)
+    );
   }
 
   private drawBottom() {

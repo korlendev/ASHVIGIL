@@ -3,14 +3,23 @@ import assert from 'node:assert/strict';
 import { TRANSLATIONS } from './i18n';
 import {
   ALL_META_UPGRADE_IDS,
+  BONUS_DAMAGE_PCT_PER_PICK,
+  BONUS_GOLD_AMOUNT,
+  BONUS_HEAL_AMOUNT,
+  BONUS_UPGRADE_OPTIONS,
   CAMPAIGN_STAGE_ORDER,
   DASH_STAMINA_COST,
   DEFAULT_META_SAVE,
+  FLAME_START,
   MAX_PASSIVE_LEVEL,
   MAX_STAMINA,
   MAX_WEAPON_LEVEL,
   RUN_TARGET_SECONDS,
   SPRINT_UNLOCK_THRESHOLD,
+  WEAPON_BRANCH_TABLE,
+  applyNormalKillFlameWithCap,
+  applyUpgradeChoiceToLoadout,
+  canForgeUpgradeOption,
   canTriggerDash,
   canWeaponEvolve,
   checkRunOutcome,
@@ -21,13 +30,20 @@ import {
   computeWaveDifficulty,
   computeWeaponStats,
   createZeroPassives,
+  generateRerollUpgradeDraft,
   generateUpgradeDraft,
+  getBonusDamageMult,
   getCampaignBossForSequence,
   getCampaignBossHpMult,
   getEndlessBossForCycle,
+  getFlameEffects,
+  getFlameTier,
+  getForgedTargetLevel,
   getMetaUpgradeCost,
+  getPendingWeaponBranchWeapon,
   isBossKind,
   normalizeArenaCoord,
+  resolveProjectileBounceStep,
   updateSprintExhausted,
   xpRequiredForLevel,
   MAP_CONFIGS,
@@ -506,3 +522,365 @@ test('safe-area edge helpers enforce >= 12px floor and combine native CSS vars w
   );
   assert.equal(isNativeAppPlatform(), false);
 });
+
+test('flame tiers enforce exact threshold boundaries 33/34 and 66/67 with light and damage effects', () => {
+  assert.equal(FLAME_START, 40);
+
+  assert.equal(getFlameTier(0), 'ember');
+  assert.equal(getFlameTier(33), 'ember');
+  assert.deepEqual(getFlameEffects(33), { tier: 'ember', lightMult: 0.7, damageMult: 1.0 });
+
+  assert.equal(getFlameTier(34), 'burning');
+  assert.equal(getFlameTier(66), 'burning');
+  assert.deepEqual(getFlameEffects(34), { tier: 'burning', lightMult: 1.0, damageMult: 1.1 });
+  assert.deepEqual(getFlameEffects(66), { tier: 'burning', lightMult: 1.0, damageMult: 1.1 });
+
+  assert.equal(getFlameTier(67), 'blazing');
+  assert.equal(getFlameTier(100), 'blazing');
+  assert.deepEqual(getFlameEffects(67), { tier: 'blazing', lightMult: 1.3, damageMult: 1.2 });
+});
+
+test('regular kill flame gain is capped at +2 per game second and resets after 1s', () => {
+  let flame = 40;
+  let times: number[] = [];
+
+  const r1 = applyNormalKillFlameWithCap(flame, times, 10.0);
+  assert.equal(r1.gained, 1);
+  flame = r1.flame;
+  times = r1.recentKillTimes;
+
+  const r2 = applyNormalKillFlameWithCap(flame, times, 10.2);
+  assert.equal(r2.gained, 1);
+  flame = r2.flame;
+  times = r2.recentKillTimes;
+
+  // Third regular kill within 1s game window yields 0
+  const r3 = applyNormalKillFlameWithCap(flame, times, 10.8);
+  assert.equal(r3.gained, 0);
+  assert.equal(r3.flame, 42);
+  times = r3.recentKillTimes;
+
+  // At 11.05s, 10.0s has aged out (> 1s ago), so +1 is allowed again
+  const r4 = applyNormalKillFlameWithCap(flame, times, 11.05);
+  assert.equal(r4.gained, 1);
+  assert.equal(r4.flame, 43);
+});
+
+test('forge eligibility and +2 level application work for weapons, passives, vitality, and disallow evo/max/tonic', () => {
+  const newWeapon = { id: 'weapon:arc', kind: 'weapon' as const, targetId: 'arc' as const, nextLevel: 1, isNew: true, accentColor: '#fff' };
+  const lv3Weapon = { id: 'weapon:pulse', kind: 'weapon' as const, targetId: 'pulse' as const, nextLevel: 4, isNew: false, accentColor: '#fff' };
+  const lv4Weapon = { id: 'weapon:pulse', kind: 'weapon' as const, targetId: 'pulse' as const, nextLevel: 5, isNew: false, accentColor: '#fff' };
+  const evoCard = { id: 'evolve:pulse', kind: 'evolution' as const, targetId: 'pulse' as const, nextLevel: 6, isNew: false, accentColor: '#f2cf7e' };
+  const vitalityCard = { id: 'passive:vitality', kind: 'passive' as const, targetId: 'vitality' as const, nextLevel: 2, isNew: false, accentColor: '#fff' };
+  const tonicCard = { id: 'passive:vitality', kind: 'passive' as const, targetId: 'vitality' as const, nextLevel: 6, isNew: false, accentColor: '#fff' };
+
+  assert.equal(canForgeUpgradeOption(newWeapon), true);
+  assert.equal(getForgedTargetLevel(newWeapon), 2);
+  assert.equal(canForgeUpgradeOption(lv3Weapon), true);
+  assert.equal(getForgedTargetLevel(lv3Weapon), 5);
+  assert.equal(canForgeUpgradeOption(lv4Weapon), false);
+  assert.equal(canForgeUpgradeOption(evoCard), false);
+  assert.equal(canForgeUpgradeOption(vitalityCard), true);
+  assert.equal(getForgedTargetLevel(vitalityCard), 3);
+  assert.equal(canForgeUpgradeOption(tonicCard), false);
+
+  // Forging a new weapon grants it at Lv.2
+  const basePassives = createZeroPassives();
+  const resNew = applyUpgradeChoiceToLoadout({
+    option: newWeapon,
+    weapons: [],
+    passives: basePassives,
+    hp: 100,
+    maxHp: 100,
+    score: 0,
+    forge: true,
+  });
+  assert.equal(resNew.weapons[0].level, 2);
+
+  // Forging Heartwood Core (vitality) grants 2x +25 maxHp (+50) and 2x +35 hp heal
+  const resVit = applyUpgradeChoiceToLoadout({
+    option: vitalityCard,
+    weapons: [],
+    passives: { ...basePassives, vitality: 1 },
+    hp: 50,
+    maxHp: 125,
+    score: 0,
+    forge: true,
+  });
+  assert.equal(resVit.passives.vitality, 3);
+  assert.equal(resVit.maxHp, 175);
+  assert.equal(resVit.hp, 120);
+});
+
+test('reroll prioritizes non-current options, preserves evolution cards, and detects exhausted alternatives', () => {
+  const weapons: WeaponState[] = [
+    { id: 'pulse', level: MAX_WEAPON_LEVEL, evolved: false, cooldownTimer: 0, damageDealt: 0 },
+    { id: 'blades', level: 2, evolved: false, cooldownTimer: 0, damageDealt: 0 },
+  ];
+  const passives: PassiveLevels = { ...createZeroPassives(), haste: 1 };
+  const current = [
+    { id: 'evolve:pulse', kind: 'evolution' as const, targetId: 'pulse' as const, nextLevel: 6, isNew: false, accentColor: '#f2cf7e', pairedPassive: 'haste' as const },
+    { id: 'weapon:blades', kind: 'weapon' as const, targetId: 'blades' as const, nextLevel: 3, isNew: false, accentColor: '#fff' },
+    { id: 'passive:haste', kind: 'passive' as const, targetId: 'haste' as const, nextLevel: 2, isNew: false, accentColor: '#fff' },
+  ];
+
+  const rerolled = generateRerollUpgradeDraft(current, weapons, passives, () => 0.3);
+  assert.equal(rerolled.hasAlternatives, true);
+  assert.equal(rerolled.options.length, 3);
+  assert.equal(rerolled.options[0].id, 'evolve:pulse');
+  assert.ok(!rerolled.options.some((o) => o.id === 'weapon:blades'));
+  assert.ok(!rerolled.options.some((o) => o.id === 'passive:haste'));
+
+  // Exhausted pool: 5 maxed/near-maxed weapons and 5 passives with only 3 remaining candidates
+  const fullWeapons: WeaponState[] = [
+    { id: 'pulse', level: 5, evolved: true, cooldownTimer: 0, damageDealt: 0 },
+    { id: 'blades', level: 5, evolved: true, cooldownTimer: 0, damageDealt: 0 },
+    { id: 'arc', level: 5, evolved: true, cooldownTimer: 0, damageDealt: 0 },
+    { id: 'nova', level: 5, evolved: true, cooldownTimer: 0, damageDealt: 0 },
+    { id: 'seeker', level: 4, evolved: false, cooldownTimer: 0, damageDealt: 0 },
+  ];
+  const fullPassives: PassiveLevels = {
+    ...createZeroPassives(),
+    haste: 5,
+    magnet: 5,
+    might: 5,
+    vitality: 4,
+    ward: 4,
+  };
+  const onlyThreeLeft = generateUpgradeDraft(fullWeapons, fullPassives);
+  assert.equal(onlyThreeLeft.length, 3);
+  const noAlt = generateRerollUpgradeDraft(onlyThreeLeft, fullWeapons, fullPassives);
+  assert.equal(noAlt.hasAlternatives, false);
+});
+
+test('pulse branch triggers at Lv >= 3 including 2->4 Nung jump, persists across evolution, and modifies stats cleanly', () => {
+  assert.ok(WEAPON_BRANCH_TABLE.pulse);
+  assert.equal(WEAPON_BRANCH_TABLE.pulse?.unlockLevel, 3);
+
+  const zeroPassives = createZeroPassives();
+  const pulseLv2: WeaponState[] = [
+    { id: 'pulse', level: 2, evolved: false, cooldownTimer: 0, damageDealt: 0 },
+  ];
+  assert.equal(getPendingWeaponBranchWeapon(pulseLv2, {}), null);
+
+  // Nung (forge) jumps pulse 2 -> 4; single pending check catches it immediately
+  const pulseUpgradeCard = {
+    id: 'weapon:pulse',
+    kind: 'weapon' as const,
+    targetId: 'pulse' as const,
+    nextLevel: 3,
+    isNew: false,
+    accentColor: '#8dbb74',
+  };
+  const afterForge = applyUpgradeChoiceToLoadout({
+    option: pulseUpgradeCard,
+    weapons: pulseLv2,
+    passives: zeroPassives,
+    hp: 100,
+    maxHp: 100,
+    score: 0,
+    forge: true,
+  });
+  assert.equal(afterForge.weapons[0].level, 4);
+  assert.equal(getPendingWeaponBranchWeapon(afterForge.weapons, {}), 'pulse');
+  assert.equal(getPendingWeaponBranchWeapon(afterForge.weapons, { pulse: 'A' }), null);
+  assert.equal(getPendingWeaponBranchWeapon(afterForge.weapons, { pulse: 'B' }), null);
+
+  // Base Lv.3 stats without branch
+  const base3 = computeWeaponStats('pulse', 3, zeroPassives, false, 0, 1, 0, 0, {});
+  assert.equal(base3.pierce, 2);
+  assert.equal(base3.count, 4);
+  assert.equal(base3.bounces, undefined);
+
+  // Branch A ("Xuyên"): pierce +3, count -2 (min 1)
+  const branchA3 = computeWeaponStats('pulse', 3, zeroPassives, false, 0, 1, 0, 0, { pulse: 'A' });
+  assert.equal(branchA3.pierce, 5);
+  assert.equal(branchA3.count, 2);
+  assert.equal(branchA3.bounces, undefined);
+
+  const branchAEvo = computeWeaponStats('pulse', 5, zeroPassives, true, 0, 1, 0, 0, { pulse: 'A' });
+  assert.equal(branchAEvo.pierce, 3 + 3);
+  assert.equal(branchAEvo.count, 5 - 2);
+
+  // Branch B ("Nảy"): replaces pierce with bounce (2 bounces, 160px, 70% damage)
+  const branchB3 = computeWeaponStats('pulse', 3, zeroPassives, false, 0, 1, 0, 0, { pulse: 'B' });
+  assert.equal(branchB3.pierce, 1);
+  assert.equal(branchB3.count, 4);
+  assert.equal(branchB3.bounces, 2);
+  assert.equal(branchB3.bounceRange, 160);
+  assert.equal(branchB3.bounceDamageMult, 0.7);
+
+  const branchBEvo = computeWeaponStats('pulse', 5, zeroPassives, true, 0, 1, 0, 0, { pulse: 'B' });
+  assert.equal(branchBEvo.pierce, 1);
+  assert.equal(branchBEvo.bounces, 2);
+
+  // Other weapons unaffected by pulse branch choice
+  const lanceStats = computeWeaponStats('lance', 4, zeroPassives, false, 0, 1, 0, 0, { pulse: 'B' });
+  assert.equal(lanceStats.bounces, undefined);
+  assert.equal(lanceStats.pierce, 5);
+});
+
+test('resolveProjectileBounceStep bounces to nearest unhit enemy within 160px up to 2 times at 70% dmg and disappears otherwise', () => {
+  const enemies = [
+    { id: 1, x: 0, y: 0 },
+    { id: 2, x: 110, y: 0 },
+    { id: 3, x: 180, y: 0 }, // 70px from enemy 2
+    { id: 4, x: 400, y: 0 }, // out of 160px range from enemy 3
+  ];
+  const hitIds = new Set<number>([1]);
+
+  // First bounce from enemy 1 -> picks nearest unhit within 160px (enemy 2), damage 100 -> 70
+  const b1 = resolveProjectileBounceStep({
+    x: 0,
+    y: 0,
+    speed: 560,
+    damage: 100,
+    bouncesLeft: 2,
+    bounceRange: 160,
+    bounceDamageMult: 0.7,
+    hitIds,
+    candidates: enemies,
+  });
+  assert.equal(b1.bounced, true);
+  if (b1.bounced) {
+    assert.equal(b1.target.id, 2);
+    assert.equal(b1.nextDamage, 70);
+    assert.equal(b1.nextBouncesLeft, 1);
+    assert.ok(Math.abs(b1.vx - 560) < 1e-6);
+    assert.ok(Math.abs(b1.vy) < 1e-6);
+    hitIds.add(b1.target.id);
+  }
+
+  // Second bounce from enemy 2 -> picks enemy 3 (70px <= 160px), damage 70 -> 49
+  const b2 = resolveProjectileBounceStep({
+    x: 110,
+    y: 0,
+    speed: 560,
+    damage: 70,
+    bouncesLeft: 1,
+    bounceRange: 160,
+    bounceDamageMult: 0.7,
+    hitIds,
+    candidates: enemies,
+  });
+  assert.equal(b2.bounced, true);
+  if (b2.bounced) {
+    assert.equal(b2.target.id, 3);
+    assert.equal(b2.nextDamage, 49);
+    assert.equal(b2.nextBouncesLeft, 0);
+    hitIds.add(b2.target.id);
+  }
+
+  // After 2 bounces (bouncesLeft = 0), no further bounce
+  const b3 = resolveProjectileBounceStep({
+    x: 180,
+    y: 0,
+    speed: 560,
+    damage: 49,
+    bouncesLeft: 0,
+    bounceRange: 160,
+    bounceDamageMult: 0.7,
+    hitIds,
+    candidates: [{ id: 5, x: 200, y: 0 }],
+  });
+  assert.equal(b3.bounced, false);
+
+  // No unhit target within 160px -> bolt disappears (bounced: false)
+  const noTarget = resolveProjectileBounceStep({
+    x: 180,
+    y: 0,
+    speed: 560,
+    damage: 70,
+    bouncesLeft: 1,
+    bounceRange: 160,
+    bounceDamageMult: 0.7,
+    hitIds,
+    candidates: enemies,
+  });
+  assert.equal(noTarget.bounced, false);
+});
+
+test('exhausted upgrade pools pad with distinct bonus cards, forbid forging/rerolling when empty, and apply bonus effects', () => {
+  const maxedWeapons: WeaponState[] = [
+    { id: 'pulse', level: 5, evolved: true, cooldownTimer: 0, damageDealt: 0 },
+    { id: 'blades', level: 5, evolved: true, cooldownTimer: 0, damageDealt: 0 },
+    { id: 'arc', level: 5, evolved: true, cooldownTimer: 0, damageDealt: 0 },
+    { id: 'nova', level: 5, evolved: true, cooldownTimer: 0, damageDealt: 0 },
+    { id: 'seeker', level: 5, evolved: true, cooldownTimer: 0, damageDealt: 0 },
+  ];
+  const maxedPassives: PassiveLevels = {
+    ...createZeroPassives(),
+    haste: 5,
+    magnet: 5,
+    might: 5,
+    vitality: 5,
+    ward: 5,
+  };
+
+  // 0 real cards left -> 3 distinct bonus cards, no vitality lv6 tonic
+  const zeroReal = generateUpgradeDraft(maxedWeapons, maxedPassives, () => 0.25);
+  assert.equal(zeroReal.length, 3);
+  assert.equal(new Set(zeroReal.map((o) => o.id)).size, 3);
+  assert.ok(zeroReal.every((o) => o.kind === 'bonus'));
+  assert.ok(zeroReal.every((o) => !canForgeUpgradeOption(o)));
+  assert.equal(generateRerollUpgradeDraft(zeroReal, maxedWeapons, maxedPassives).hasAlternatives, false);
+
+  // 1 real card left -> 1 real + 2 bonus cards
+  const oneRealPassives: PassiveLevels = { ...maxedPassives, ward: 4 };
+  const oneReal = generateUpgradeDraft(maxedWeapons, oneRealPassives, () => 0.4);
+  assert.equal(oneReal.length, 3);
+  assert.equal(oneReal.filter((o) => o.kind === 'passive').length, 1);
+  assert.equal(oneReal.filter((o) => o.kind === 'bonus').length, 2);
+  assert.equal(generateRerollUpgradeDraft(oneReal, maxedWeapons, oneRealPassives).hasAlternatives, false);
+
+  // 2 real cards left -> 2 real + 1 bonus card
+  const twoRealPassives: PassiveLevels = { ...maxedPassives, vitality: 4, ward: 4 };
+  const twoReal = generateUpgradeDraft(maxedWeapons, twoRealPassives, () => 0.4);
+  assert.equal(twoReal.length, 3);
+  assert.equal(twoReal.filter((o) => o.kind === 'passive').length, 2);
+  assert.equal(twoReal.filter((o) => o.kind === 'bonus').length, 1);
+  assert.equal(generateRerollUpgradeDraft(twoReal, maxedWeapons, twoRealPassives).hasAlternatives, false);
+
+  // Applying bonus cards grants +3% damage, +35 HP, +25 gold without mutating passives
+  const [dmgOpt, healOpt, goldOpt] = BONUS_UPGRADE_OPTIONS;
+  const r1 = applyUpgradeChoiceToLoadout({
+    option: dmgOpt,
+    weapons: maxedWeapons,
+    passives: maxedPassives,
+    hp: 60,
+    maxHp: 200,
+    score: 100,
+    goldEarned: 10,
+    bonusDamagePct: 3,
+    forge: true, // must be ignored safely
+  });
+  assert.equal(r1.bonusDamagePct, 3 + BONUS_DAMAGE_PCT_PER_PICK);
+  assert.equal(getBonusDamageMult(r1.bonusDamagePct), 1.06);
+  assert.deepEqual(r1.passives, maxedPassives);
+
+  const r2 = applyUpgradeChoiceToLoadout({
+    option: healOpt,
+    weapons: maxedWeapons,
+    passives: maxedPassives,
+    hp: 180,
+    maxHp: 200,
+    score: 100,
+    goldEarned: 10,
+    bonusDamagePct: r1.bonusDamagePct,
+  });
+  assert.equal(r2.hp, Math.min(200, 180 + BONUS_HEAL_AMOUNT));
+
+  const r3 = applyUpgradeChoiceToLoadout({
+    option: goldOpt,
+    weapons: maxedWeapons,
+    passives: maxedPassives,
+    hp: 200,
+    maxHp: 200,
+    score: 100,
+    goldEarned: 10,
+    bonusDamagePct: r2.bonusDamagePct,
+  });
+  assert.equal(r3.goldEarned, 10 + BONUS_GOLD_AMOUNT);
+  assert.deepEqual(r3.passives, maxedPassives);
+});
+

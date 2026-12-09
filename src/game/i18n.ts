@@ -1,5 +1,7 @@
 import type {
+  BonusUpgradeId,
   DifficultyId,
+  FlameTier,
   GameMode,
   HeroId,
   HeroSkillId,
@@ -238,6 +240,28 @@ export interface TranslationDict {
   crashRecoverBody: string;
   crashRecoverButton: string;
   crashRecoverMenu: string;
+  flameLabel: string;
+  flameTiers: Record<FlameTier, string>;
+  flameStats: Record<FlameTier, string>;
+  rerollBtn: string;
+  forgeBtn: string;
+  forgeCancelBtn: string;
+  forgeModeHint: string;
+  forgeTargetBadge: string;
+  flameNoAlternatives: string;
+  flameNotEnough: string;
+  weaponBranchTitle: string;
+  weaponBranchSubtitle: string;
+  weaponBranchBadge: string;
+  pauseBranchLabel: string;
+  weaponBranches: Record<
+    'pulse',
+    {
+      A: { name: string; desc: string };
+      B: { name: string; desc: string };
+    }
+  >;
+  bonusCards: Record<BonusUpgradeId, { title: string; subtitle: string; tag: string }>;
 }
 
 export const TRANSLATIONS: Record<Language, TranslationDict> = {
@@ -611,6 +635,57 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
       'Đã xảy ra lỗi ngoài ý muốn. Bạn có thể tiếp tục từ bản lưu gần nhất hoặc quay về menu chính.',
     crashRecoverButton: 'TIẾP TỤC TỪ LẦN LƯU CUỐI',
     crashRecoverMenu: 'VỀ MENU',
+    flameLabel: 'Lửa',
+    flameTiers: {
+      ember: 'Tàn',
+      burning: 'Cháy',
+      blazing: 'Bùng',
+    },
+    flameStats: {
+      ember: 'Sáng 70% · ST x1.0',
+      burning: 'Sáng 100% · ST +10%',
+      blazing: 'Sáng 130% · ST +20%',
+    },
+    rerollBtn: 'ĐỔI',
+    forgeBtn: 'NUNG',
+    forgeCancelBtn: 'HỦY NUNG',
+    forgeModeHint: 'Chọn 1 thẻ bên trên để +2 cấp (Esc để hủy)',
+    forgeTargetBadge: '+2 Cấp',
+    flameNoAlternatives: 'Hết thẻ khác',
+    flameNotEnough: 'Thiếu lửa',
+    weaponBranchTitle: 'CHỌN NHÁNH VŨ KHÍ',
+    weaponBranchSubtitle: 'Chọn 1 hướng tiến hóa cố định cho cả trận (không tốn Lửa)',
+    weaponBranchBadge: 'RẼ NHÁNH',
+    pauseBranchLabel: 'Nhánh vũ khí',
+    weaponBranches: {
+      pulse: {
+        A: {
+          name: 'Nhánh A · Xuyên',
+          desc: '+3 xuyên mục tiêu, giảm 2 tên mỗi loạt (tối thiểu 1).',
+        },
+        B: {
+          name: 'Nhánh B · Nảy',
+          desc: 'Bỏ xuyên; tên nảy sang quái chưa trúng gần nhất trong 160px (tối đa 2 lần, 70% ST mỗi lần).',
+        },
+      },
+    },
+    bonusCards: {
+      bonus_damage: {
+        title: 'Tôi Lửa Chiến Ý',
+        subtitle: '+3% sát thương toàn bộ đòn đánh (cộng dồn)',
+        tag: '+3% ST',
+      },
+      bonus_heal: {
+        title: 'Suối Nguồn Tro Ấm',
+        subtitle: 'Hồi ngay +35 Máu',
+        tag: '+35 HP',
+      },
+      bonus_gold: {
+        title: 'Túi Vàng Chiến Lợi',
+        subtitle: 'Nhận ngay +25 Vàng',
+        tag: '+25 G',
+      },
+    },
   },
   en: {
     gameTitle: 'ASHVIGIL',
@@ -982,5 +1057,56 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
       'An unexpected error occurred. You can continue from your last save or return to the main menu.',
     crashRecoverButton: 'CONTINUE FROM LAST SAVE',
     crashRecoverMenu: 'RETURN TO MENU',
+    flameLabel: 'Flame',
+    flameTiers: {
+      ember: 'Ember',
+      burning: 'Burning',
+      blazing: 'Blazing',
+    },
+    flameStats: {
+      ember: 'Light 70% · DMG x1.0',
+      burning: 'Light 100% · DMG +10%',
+      blazing: 'Light 130% · DMG +20%',
+    },
+    rerollBtn: 'REROLL',
+    forgeBtn: 'FORGE',
+    forgeCancelBtn: 'CANCEL',
+    forgeModeHint: 'Pick a card above for +2 levels (Esc to cancel)',
+    forgeTargetBadge: '+2 Lv',
+    flameNoAlternatives: 'No other cards',
+    flameNotEnough: 'Low flame',
+    weaponBranchTitle: 'CHOOSE WEAPON BRANCH',
+    weaponBranchSubtitle: 'Pick 1 permanent specialization for this run (no Flame cost)',
+    weaponBranchBadge: 'BRANCH',
+    pauseBranchLabel: 'Weapon Branch',
+    weaponBranches: {
+      pulse: {
+        A: {
+          name: 'Branch A · Pierce',
+          desc: '+3 pierce, -2 bolts per volley (minimum 1).',
+        },
+        B: {
+          name: 'Branch B · Ricochet',
+          desc: 'Replaces pierce with bounce to nearest unhit foe within 160px (max 2 bounces, 70% DMG each).',
+        },
+      },
+    },
+    bonusCards: {
+      bonus_damage: {
+        title: 'Tempered Might',
+        subtitle: '+3% all damage dealt this run (stackable)',
+        tag: '+3% DMG',
+      },
+      bonus_heal: {
+        title: 'Warm Ember Draft',
+        subtitle: 'Restore +35 HP immediately',
+        tag: '+35 HP',
+      },
+      bonus_gold: {
+        title: 'Spoils Pouch',
+        subtitle: 'Gain +25 Gold immediately',
+        tag: '+25 G',
+      },
+    },
   },
 };

@@ -1,8 +1,12 @@
 import {
   ALL_BOSS_ORDER,
   ALL_META_UPGRADE_IDS,
+  BONUS_UPGRADE_OPTIONS,
   CAMPAIGN_STAGE_ORDER,
   DIFFICULTY_CONFIGS,
+  FLAME_MAX,
+  FLAME_MIN,
+  FLAME_START,
   HEROES,
   MAP_CONFIGS,
   MAX_META_RANK,
@@ -10,10 +14,12 @@ import {
   MAX_STAMINA,
   MAX_WEAPON_LEVEL,
   PASSIVE_COLORS,
+  WEAPON_BRANCH_TABLE,
   WEAPON_COLORS,
   computeHeroMaxHp,
   createDefaultMetaUpgrades,
   createZeroPassives,
+  getPendingWeaponBranchWeapon,
   isBossKind,
   xpRequiredForLevel,
 } from './rules';
@@ -26,6 +32,7 @@ import {
   resolveSlotRankForLevel,
 } from './heroSkills';
 import type {
+  BonusUpgradeId,
   DifficultyId,
   EnemyKind,
   GameMode,
@@ -40,6 +47,8 @@ import type {
   RegularEnemyKind,
   StageClearSummary,
   UpgradeOption,
+  WeaponBranchChoice,
+  WeaponBranches,
   WeaponId,
   WeaponState,
 } from './types';
@@ -70,7 +79,7 @@ const MAX_LEVEL = 200;
  * - camera trauma (screen shake)
  */
 
-export type RunSaveState = 'playing' | 'levelup' | 'stage_clear';
+export type RunSaveState = 'playing' | 'levelup' | 'weapon_branch' | 'stage_clear';
 export type SavedEnemyAiState = 'seek' | 'windup' | 'dash' | 'recover';
 export type SavedPickupKind =
   | 'xp_green'
@@ -128,6 +137,7 @@ export const VALID_GAME_MODES: readonly GameMode[] = Object.keys(GAME_MODE_MAP) 
 const RUN_SAVE_STATE_MAP: Record<RunSaveState, true> = {
   playing: true,
   levelup: true,
+  weapon_branch: true,
   stage_clear: true,
 };
 export const VALID_RUN_SAVE_STATES: readonly RunSaveState[] = Object.keys(
@@ -174,16 +184,22 @@ const UPGRADE_OPTION_KIND_MAP: Record<UpgradeOption['kind'], true> = {
   weapon: true,
   passive: true,
   evolution: true,
+  bonus: true,
 };
 export const VALID_UPGRADE_OPTION_KINDS: readonly UpgradeOption['kind'][] = Object.keys(
   UPGRADE_OPTION_KIND_MAP
 ) as UpgradeOption['kind'][];
+
+export const VALID_BONUS_UPGRADE_IDS: readonly BonusUpgradeId[] = BONUS_UPGRADE_OPTIONS.map(
+  (o) => o.targetId as BonusUpgradeId
+);
 
 const HERO_ID_SET = new Set<string>(VALID_HERO_IDS);
 const MAP_ID_SET = new Set<string>(VALID_MAP_IDS);
 const DIFFICULTY_ID_SET = new Set<string>(VALID_DIFFICULTY_IDS);
 const WEAPON_ID_SET = new Set<string>(VALID_WEAPON_IDS);
 const PASSIVE_ID_SET = new Set<string>(VALID_PASSIVE_IDS);
+const BONUS_ID_SET = new Set<string>(VALID_BONUS_UPGRADE_IDS);
 const ENEMY_KIND_SET = new Set<string>(VALID_ENEMY_KINDS);
 const GAME_MODE_SET = new Set<string>(VALID_GAME_MODES);
 const SAVE_STATE_SET = new Set<string>(VALID_RUN_SAVE_STATES);
@@ -306,6 +322,7 @@ export interface RunSnapshot {
   regenAccum: number;
   fangKillCounter: number;
   skillDamageDealt: number;
+  flame: number;
 
   level: number;
   xp: number;
@@ -330,6 +347,8 @@ export interface RunSnapshot {
   weapons: WeaponState[];
   passives: PassiveLevels;
   metaUpgrades: MetaUpgrades;
+  weaponBranches?: WeaponBranches;
+  bonusDamagePct?: number;
 
   spawnTimer: number;
   eliteTimer: number;
@@ -353,6 +372,7 @@ export interface RunSnapshot {
   traps: SavedTrapState[];
 
   pendingDraft?: UpgradeOption[];
+  pendingBranchWeaponId?: WeaponId;
   stageClearSummary?: StageClearSummary;
   goldAlreadyBanked?: boolean;
 }
@@ -446,11 +466,13 @@ function sanitizeUpgradeOption(raw: unknown): UpgradeOption | null {
 
   if (kind === 'passive') {
     if (!PASSIVE_ID_SET.has(raw.targetId)) return null;
+  } else if (kind === 'bonus') {
+    if (!BONUS_ID_SET.has(raw.targetId)) return null;
   } else {
     if (!WEAPON_ID_SET.has(raw.targetId)) return null;
   }
 
-  const targetId = raw.targetId as WeaponId | PassiveId;
+  const targetId = raw.targetId as WeaponId | PassiveId | BonusUpgradeId;
   const nextLevel = clampInt(raw.nextLevel, 1, 99, 1);
   const isNew = Boolean(raw.isNew);
   const defaultColor =
@@ -458,7 +480,9 @@ function sanitizeUpgradeOption(raw: unknown): UpgradeOption | null {
       ? '#f2cf7e'
       : kind === 'passive'
         ? PASSIVE_COLORS[targetId as PassiveId]
-        : WEAPON_COLORS[targetId as WeaponId];
+        : kind === 'bonus'
+          ? (BONUS_UPGRADE_OPTIONS.find((b) => b.targetId === targetId)?.accentColor ?? '#facc15')
+          : WEAPON_COLORS[targetId as WeaponId];
   const accentColor =
     typeof raw.accentColor === 'string' && raw.accentColor.length > 0
       ? raw.accentColor.slice(0, 32)
@@ -709,6 +733,18 @@ function sanitizeMetaUpgrades(raw: unknown): MetaUpgrades {
   return out;
 }
 
+function sanitizeWeaponBranches(raw: unknown): WeaponBranches {
+  const out: WeaponBranches = {};
+  if (!isPlainObject(raw)) return out;
+  for (const wid of Object.keys(WEAPON_BRANCH_TABLE) as WeaponId[]) {
+    const val = raw[wid];
+    if (val === 'A' || val === 'B') {
+      out[wid] = val as WeaponBranchChoice;
+    }
+  }
+  return out;
+}
+
 function sanitizeHeroSkills(
   raw: unknown,
   fallbackHeroId: HeroId,
@@ -785,6 +821,8 @@ function sanitizeSnapshotObject(rawObj: Record<string, unknown>): RunSnapshot | 
   const metaUpgrades = sanitizeMetaUpgrades(rawObj.metaUpgrades);
   const passives = sanitizePassives(rawObj.passives);
   const weapons = sanitizeWeapons(rawObj.weapons);
+  const weaponBranches = sanitizeWeaponBranches(rawObj.weaponBranches);
+  const bonusDamagePct = clampInt(rawObj.bonusDamagePct, 0, 10000, 0);
 
   const defaultMaxHp = computeHeroMaxHp(heroId, metaUpgrades);
   const maxHp = clampFinite(rawObj.maxHp, 1, 100000, defaultMaxHp);
@@ -912,6 +950,7 @@ function sanitizeSnapshotObject(rawObj: Record<string, unknown>): RunSnapshot | 
     regenAccum: clampFinite(rawObj.regenAccum, 0, 1000, 0),
     fangKillCounter: clampInt(rawObj.fangKillCounter, 0, 1000000, 0),
     skillDamageDealt: clampFinite(rawObj.skillDamageDealt, 0, 1e12, 0),
+    flame: clampInt(rawObj.flame, FLAME_MIN, FLAME_MAX, FLAME_START),
 
     level,
     xp: clampFinite(rawObj.xp, 0, 1e9, 0),
@@ -936,6 +975,8 @@ function sanitizeSnapshotObject(rawObj: Record<string, unknown>): RunSnapshot | 
     weapons,
     passives,
     metaUpgrades,
+    weaponBranches,
+    bonusDamagePct,
 
     spawnTimer: clampFinite(rawObj.spawnTimer, 0, 3600, 0),
     eliteTimer: clampFinite(rawObj.eliteTimer, 0, 3600, 0),
@@ -961,6 +1002,30 @@ function sanitizeSnapshotObject(rawObj: Record<string, unknown>): RunSnapshot | 
 
   if (state === 'levelup') {
     snapshot.pendingDraft = sanitizeDraftOptions(rawObj.pendingDraft);
+  }
+  if (state === 'weapon_branch') {
+    const rawPending = rawObj.pendingBranchWeaponId;
+    let resolvedPending: WeaponId | null = null;
+    if (
+      typeof rawPending === 'string' &&
+      WEAPON_ID_SET.has(rawPending) &&
+      WEAPON_BRANCH_TABLE[rawPending as WeaponId] &&
+      weaponBranches[rawPending as WeaponId] === undefined
+    ) {
+      const cfg = WEAPON_BRANCH_TABLE[rawPending as WeaponId]!;
+      const owned = weapons.find((w) => w.id === rawPending);
+      if (owned && owned.level >= cfg.unlockLevel) {
+        resolvedPending = rawPending as WeaponId;
+      }
+    }
+    if (!resolvedPending) {
+      resolvedPending = getPendingWeaponBranchWeapon(weapons, weaponBranches);
+    }
+    if (resolvedPending) {
+      snapshot.pendingBranchWeaponId = resolvedPending;
+    } else {
+      snapshot.state = 'playing';
+    }
   }
   if (state === 'stage_clear') {
     const summary = sanitizeStageClearSummary(
@@ -1204,6 +1269,7 @@ export function isRunSaveEnabledState(state: GameState): boolean {
     state === 'playing' ||
     state === 'paused' ||
     state === 'levelup' ||
+    state === 'weapon_branch' ||
     state === 'stage_clear'
   );
 }

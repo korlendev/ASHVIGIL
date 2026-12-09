@@ -11,8 +11,13 @@ import {
 import { TRANSLATIONS } from '../game/i18n';
 import {
   ALL_META_UPGRADE_IDS,
+  FLAME_FORGE_COST,
+  FLAME_REROLL_COST,
   HEROES,
   MAX_META_RANK,
+  WEAPON_BRANCH_TABLE,
+  canForgeUpgradeOption,
+  getForgedTargetLevel,
   getMetaUpgradeCost,
 } from '../game/rules';
 import {
@@ -25,7 +30,9 @@ import {
   type SpriteName,
 } from '../game/sprites';
 import type {
+  BonusUpgradeId,
   BossVariant,
+  FlameTier,
   HeroId,
   Language,
   MetaUpgradeId,
@@ -35,6 +42,8 @@ import type {
   StageClearSummary,
   TouchControlMode,
   UpgradeOption,
+  WeaponBranchChoice,
+  WeaponBranches,
   WeaponId,
 } from '../game/types';
 import { useViewportProfile } from '../game/viewport';
@@ -132,14 +141,53 @@ interface LevelUpModalProps {
   language: Language;
   level: number;
   options: UpgradeOption[];
-  onPick: (option: UpgradeOption) => void;
+  flame: number;
+  flameTier: FlameTier;
+  canReroll: boolean;
+  forgeMode: boolean;
+  onToggleForgeMode: () => void;
+  onReroll: () => void;
+  onPick: (option: UpgradeOption, forge?: boolean) => void;
 }
 
-export function LevelUpModal({ language, level, options, onPick }: LevelUpModalProps) {
+export function LevelUpModal({
+  language,
+  level,
+  options,
+  flame,
+  flameTier,
+  canReroll,
+  forgeMode,
+  onToggleForgeMode,
+  onReroll,
+  onPick,
+}: LevelUpModalProps) {
   const t = TRANSLATIONS[language];
   const { isCompact } = useViewportProfile();
   const { closing, trigger } = useAnimatedClose();
   const bannerUrl = useMemo(() => getModalBannerUrl('levelup'), []);
+  const rerollBusyRef = useRef(false);
+
+  useEffect(() => {
+    rerollBusyRef.current = false;
+  }, [options, flame]);
+
+  const hasForgeableCard = options.some((opt) => canForgeUpgradeOption(opt));
+  const rerollReady = canReroll && flame >= FLAME_REROLL_COST && !closing;
+  const forgeReady = (forgeMode || (flame >= FLAME_FORGE_COST && hasForgeableCard)) && !closing;
+
+  const flameFillClass =
+    flameTier === 'blazing'
+      ? 'from-[#fde047] via-[#f97316] to-[#dc2626]'
+      : flameTier === 'burning'
+        ? 'from-[#fbbf24] via-[#ea580c] to-[#9a3412]'
+        : 'from-[#c2785c] via-[#8a4b38] to-[#4a251b]';
+  const flameBadgeColor =
+    flameTier === 'blazing'
+      ? 'text-[#fde047]'
+      : flameTier === 'burning'
+        ? 'text-[#fbbf24]'
+        : 'text-[#cbd5e1]';
 
   return (
     <div
@@ -155,14 +203,14 @@ export function LevelUpModal({ language, level, options, onPick }: LevelUpModalP
           closing ? 'modal-panel-exit' : 'modal-panel-enter'
         } ${
           isCompact
-            ? 'max-w-[580px] max-h-[90dvh] p-2.5'
+            ? 'max-w-[590px] max-h-[90dvh] p-2'
             : 'max-w-2xl max-h-[90dvh] p-5 sm:p-6'
         }`}
       >
         {/* Atmospheric Pixel Banner behind Header */}
         <div
           className={`relative overflow-hidden border-b-2 border-[#2c3342] shrink-0 ${
-            isCompact ? '-mx-2.5 -mt-2.5 mb-2' : '-mx-5 -mt-5 sm:-mx-6 sm:-mt-6 mb-3 sm:mb-4'
+            isCompact ? '-mx-2 -mt-2 mb-1.5' : '-mx-5 -mt-5 sm:-mx-6 sm:-mt-6 mb-2.5 sm:mb-3'
           }`}
         >
           <img
@@ -172,21 +220,56 @@ export function LevelUpModal({ language, level, options, onPick }: LevelUpModalP
             className="absolute inset-0 w-full h-full object-cover opacity-80 pointer-events-none"
             style={{ imageRendering: 'pixelated' }}
           />
-          <div className={`relative z-10 text-center ${isCompact ? 'py-1.5 px-3' : 'py-3.5 px-5'}`}>
-            <div className={`font-pixel text-[#86efac] hud-text-stroke ${isCompact ? 'text-[11px]' : 'text-xs mb-1'}`}>
+          <div className={`relative z-10 text-center ${isCompact ? 'py-1 px-3' : 'py-3 px-5'}`}>
+            <div className={`font-pixel text-[#86efac] hud-text-stroke ${isCompact ? 'text-[10.5px]' : 'text-xs mb-0.5'}`}>
               ✦ {t.levelReached} {level} ✦
             </div>
-            <h2 className={`font-pixel text-[#ffcb57] hud-text-stroke ${isCompact ? 'text-sm' : 'text-xl sm:text-2xl'}`}>
+            <h2 className={`font-pixel text-[#ffcb57] hud-text-stroke ${isCompact ? 'text-xs' : 'text-xl sm:text-2xl'}`}>
               {t.chooseUpgrade}
             </h2>
           </div>
         </div>
 
+        {/* Flame Meter inside LevelUpModal */}
+        <div
+          data-testid="levelup-flame-bar"
+          className={`shrink-0 border border-[#595241] bg-[#0f1312]/90 flex items-center gap-2 ${
+            isCompact ? 'px-2 py-1 mb-1.5' : 'px-3 py-1.5 mb-2.5'
+          }`}
+        >
+          <span className={`font-pixel shrink-0 ${flameBadgeColor} ${isCompact ? 'text-[10px]' : 'text-[11px]'}`}>
+            🔥 {t.flameLabel}: {t.flameTiers[flameTier]}
+          </span>
+          <div className="relative flex-1 h-2.5 bg-[#151915] border border-[#595241] overflow-hidden">
+            <div
+              className={`h-full bg-gradient-to-r ${flameFillClass} transition-[width] duration-200`}
+              style={{ width: `${Math.max(0, Math.min(100, flame))}%` }}
+            />
+            <span className="absolute inset-y-0 left-[33.5%] w-[1.5px] bg-[#fff6dc]/45 pointer-events-none" />
+            <span className="absolute inset-y-0 left-[66.5%] w-[1.5px] bg-[#fff6dc]/45 pointer-events-none" />
+          </div>
+          <span className={`font-mono-num font-bold text-[#fff6dc] shrink-0 ${isCompact ? 'text-[10.5px]' : 'text-xs'}`}>
+            {flame}/100
+          </span>
+          <span className={`text-[#cbd5e1] shrink-0 hidden sm:inline ${isCompact ? 'text-[10px]' : 'text-[11px]'}`}>
+            {t.flameStats[flameTier]}
+          </span>
+        </div>
+
         <div className={`grid grid-cols-3 overflow-y-auto flex-1 min-h-0 ${isCompact ? 'gap-1.5' : 'gap-2.5 sm:gap-3'}`}>
           {options.map((opt, idx) => {
+            const isForgeable = canForgeUpgradeOption(opt);
+            const isForgingThis = forgeMode && isForgeable;
+            const isDimmedByForge = forgeMode && !isForgeable;
+            const displayLevel = isForgingThis ? getForgedTargetLevel(opt) : opt.nextLevel;
+
             let title = '';
             let subtitle = '';
-            let tagLabel = opt.isNew ? t.newTag : `${t.lvShortPrefix}${opt.nextLevel}`;
+            let tagLabel = isForgingThis
+              ? `${t.lvShortPrefix}${displayLevel} (${t.forgeTargetBadge})`
+              : opt.isNew
+                ? t.newTag
+                : `${t.lvShortPrefix}${opt.nextLevel}`;
             let synergyLine = '';
             let spriteName: SpriteName = 'xbow';
 
@@ -205,12 +288,22 @@ export function LevelUpModal({ language, level, options, onPick }: LevelUpModalP
               const w = t.weapons[wid];
               spriteName = WEAPON_SPRITES[wid];
               title = w.name;
-              subtitle = opt.isNew
-                ? `${t.newWeaponPrefix} · ${w.role}`
-                : `${t.lvShortPrefix}${opt.nextLevel} · ${t.upgradeBoostLabel}`;
+              subtitle = isForgingThis
+                ? `${t.lvShortPrefix}${displayLevel} · ${w.role}`
+                : opt.isNew
+                  ? `${t.newWeaponPrefix} · ${w.role}`
+                  : `${t.lvShortPrefix}${opt.nextLevel} · ${t.upgradeBoostLabel}`;
               if (opt.pairedPassive) {
                 synergyLine = `${t.evolveHintPrefix}: ${t.passives[opt.pairedPassive].name}`;
               }
+            } else if (opt.kind === 'bonus') {
+              const bid = opt.targetId as BonusUpgradeId;
+              const bonusInfo = t.bonusCards[bid];
+              title = bonusInfo.title;
+              subtitle = bonusInfo.subtitle;
+              tagLabel = bonusInfo.tag;
+              spriteName =
+                bid === 'bonus_damage' ? 'edge' : bid === 'bonus_heal' ? 'heart' : 'coin';
             } else {
               const pid = opt.targetId as PassiveId;
               const p = t.passives[pid];
@@ -221,7 +314,7 @@ export function LevelUpModal({ language, level, options, onPick }: LevelUpModalP
                 spriteName = 'heart';
               } else {
                 title = p.name;
-                subtitle = `${p.role} (${t.lvShortPrefix}${opt.nextLevel})`;
+                subtitle = `${p.role} (${t.lvShortPrefix}${displayLevel})`;
               }
             }
 
@@ -231,17 +324,28 @@ export function LevelUpModal({ language, level, options, onPick }: LevelUpModalP
               <button
                 key={opt.id}
                 type="button"
-                onMouseEnter={() => retroAudio.playUiHover()}
-                onClick={() => {
-                  retroAudio.playUiClick();
-                  trigger(() => onPick(opt));
+                disabled={isDimmedByForge || closing}
+                onMouseEnter={() => {
+                  if (!isDimmedByForge) retroAudio.playUiHover();
                 }}
-                className={`glass-hover text-left cursor-pointer flex flex-col justify-between transition-transform hover:-translate-y-0.5 ${
-                  isCompact ? 'p-2 gap-1 min-h-[44px]' : 'p-3.5 sm:p-4 gap-2'
-                } ${isEvolution ? 'ornate-gold' : 'btn-iron-nav'}`}
+                onClick={() => {
+                  if (isDimmedByForge || closing) return;
+                  retroAudio.playUiClick();
+                  const useForge = isForgingThis;
+                  trigger(() => onPick(opt, useForge));
+                }}
+                className={`text-left flex flex-col justify-between transition-all ${
+                  isCompact ? 'p-1.5 gap-0.5 min-h-[44px]' : 'p-3 sm:p-3.5 gap-2'
+                } ${isEvolution ? 'ornate-gold' : 'btn-iron-nav'} ${
+                  isDimmedByForge
+                    ? 'opacity-35 grayscale cursor-not-allowed'
+                    : isForgingThis
+                      ? 'cursor-pointer ring-2 ring-[#fb923c] border-[#fdba74] bg-[#2a170e]/95 -translate-y-0.5 shadow-[0_0_16px_rgba(249,115,22,0.35)]'
+                      : 'glass-hover cursor-pointer hover:-translate-y-0.5'
+                }`}
               >
                 <div>
-                  <div className={`flex items-center justify-between gap-1 ${isCompact ? 'mb-1' : 'mb-2'}`}>
+                  <div className={`flex items-center justify-between gap-1 ${isCompact ? 'mb-0.5' : 'mb-1.5'}`}>
                     <div
                       className={`icon-recess flex items-center justify-center shrink-0 ${
                         isCompact ? 'w-7 h-7' : 'w-9 h-9 sm:w-10 sm:h-10'
@@ -250,23 +354,29 @@ export function LevelUpModal({ language, level, options, onPick }: LevelUpModalP
                       <PixelSprite name={spriteName} scale={isCompact ? 2 : 3} />
                     </div>
                     <span
-                      className={`font-mono-num font-bold ${
-                        isCompact ? 'text-[11px]' : 'text-[10px] sm:text-[11px]'
-                      } ${isEvolution ? 'text-[#fef08a]' : 'text-[#ffcb57]'}`}
+                      className={`font-mono-num font-bold text-right ${
+                        isCompact ? 'text-[10px]' : 'text-[10px] sm:text-[11px]'
+                      } ${
+                        isForgingThis
+                          ? 'text-[#fb923c]'
+                          : isEvolution
+                            ? 'text-[#fef08a]'
+                            : 'text-[#ffcb57]'
+                      }`}
                     >
                       [{idx + 1}] {tagLabel}
                     </span>
                   </div>
                   <div
                     className={`font-pixel text-white leading-snug ${
-                      isCompact ? 'text-[11.5px] mb-0.5' : 'text-xs sm:text-sm mb-1'
+                      isCompact ? 'text-[11px] mb-0.5' : 'text-xs sm:text-sm mb-1'
                     }`}
                   >
                     {title}
                   </div>
                   <p
                     className={`text-[#cbd5e1] leading-snug ${
-                      isCompact ? 'text-[11px] line-clamp-2' : 'text-[11px] sm:text-xs'
+                      isCompact ? 'text-[10px] line-clamp-2' : 'text-[11px] sm:text-xs'
                     }`}
                   >
                     {subtitle}
@@ -277,19 +387,219 @@ export function LevelUpModal({ language, level, options, onPick }: LevelUpModalP
                   {synergyLine && (
                     <div
                       className={`text-[#94a3b8] truncate ${
-                        isCompact ? 'text-[11px] mb-0.5' : 'text-[10px] mb-1'
+                        isCompact ? 'text-[9.5px] mb-0.5' : 'text-[10px] mb-1'
                       }`}
                     >
                       {synergyLine}
                     </div>
                   )}
                   <div
-                    className={`font-pixel text-[#86efac] ${
-                      isCompact ? 'text-[11px]' : 'text-[10px] sm:text-[11px]'
-                    }`}
+                    className={`font-pixel ${
+                      isForgingThis ? 'text-[#fb923c]' : 'text-[#86efac]'
+                    } ${isCompact ? 'text-[10px]' : 'text-[10px] sm:text-[11px]'}`}
                   >
-                    {t.selectAction}
+                    {isForgingThis
+                      ? `${t.forgeBtn} → ${t.lvShortPrefix}${displayLevel}`
+                      : t.selectAction}
                   </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Flame Burn Actions: Đổi (Reroll) & Nung (Forge) */}
+        <div className={`shrink-0 ${isCompact ? 'mt-1.5' : 'mt-2.5 sm:mt-3'}`}>
+          {forgeMode && (
+            <div
+              className={`text-center font-pixel text-[#fdba74] ${
+                isCompact ? 'text-[10px] mb-1' : 'text-xs mb-1.5'
+              }`}
+            >
+              {t.forgeModeHint}
+            </div>
+          )}
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              data-testid="levelup-reroll-btn"
+              disabled={!rerollReady}
+              onClick={() => {
+                if (!rerollReady || rerollBusyRef.current) return;
+                rerollBusyRef.current = true;
+                retroAudio.playUiClick();
+                onReroll();
+              }}
+              className={`min-h-[44px] px-2.5 py-1.5 border-2 flex items-center justify-between gap-1.5 transition-all ${
+                rerollReady
+                  ? 'btn-iron-nav cursor-pointer border-[#d97706] hover:border-[#fbbf24] text-[#fff6dc]'
+                  : 'bg-[#141716]/80 border-[#333936] text-[#64748b] opacity-55 cursor-not-allowed'
+              }`}
+            >
+              <span className={`font-pixel truncate ${isCompact ? 'text-[10.5px]' : 'text-xs'}`}>
+                {t.rerollBtn} <span className="text-[#94a3b8] font-mono-num">[Z]</span>
+              </span>
+              <span className="font-mono-num font-bold text-[#fbbf24] shrink-0 text-[11px]">
+                {!canReroll && flame >= FLAME_REROLL_COST
+                  ? t.flameNoAlternatives
+                  : `${FLAME_REROLL_COST} 🔥`}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="levelup-forge-btn"
+              disabled={!forgeReady}
+              onClick={() => {
+                if (!forgeReady) return;
+                retroAudio.playUiClick();
+                onToggleForgeMode();
+              }}
+              className={`min-h-[44px] px-2.5 py-1.5 border-2 flex items-center justify-between gap-1.5 transition-all ${
+                forgeMode
+                  ? 'cursor-pointer bg-[#3b1c0e] border-[#fb923c] text-[#fff6dc] shadow-[0_0_12px_rgba(249,115,22,0.4)]'
+                  : forgeReady
+                    ? 'btn-iron-nav cursor-pointer border-[#ea580c] hover:border-[#fb923c] text-[#fff6dc]'
+                    : 'bg-[#141716]/80 border-[#333936] text-[#64748b] opacity-55 cursor-not-allowed'
+              }`}
+            >
+              <span className={`font-pixel truncate ${isCompact ? 'text-[10.5px]' : 'text-xs'}`}>
+                {forgeMode ? t.forgeCancelBtn : t.forgeBtn}{' '}
+                <span className="text-[#94a3b8] font-mono-num">
+                  {forgeMode ? '[X/Esc]' : '[X]'}
+                </span>
+              </span>
+              <span className="font-mono-num font-bold text-[#fb923c] shrink-0 text-[11px]">
+                {`${FLAME_FORGE_COST} 🔥`}
+              </span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface WeaponBranchModalProps {
+  language: Language;
+  weaponId: WeaponId;
+  onPick: (choice: WeaponBranchChoice) => void;
+}
+
+export function WeaponBranchModal({
+  language,
+  weaponId,
+  onPick,
+}: WeaponBranchModalProps) {
+  const t = TRANSLATIONS[language];
+  const { isCompact } = useViewportProfile();
+  const { closing, trigger } = useAnimatedClose();
+  const bannerUrl = useMemo(() => getModalBannerUrl('levelup'), []);
+  const cfg = WEAPON_BRANCH_TABLE[weaponId];
+  const weaponName = t.weapons[weaponId].name;
+  const branchTextMap = (
+    t.weaponBranches as Partial<
+      Record<WeaponId, { A: { name: string; desc: string }; B: { name: string; desc: string } }>
+    >
+  )[weaponId];
+
+  if (!cfg || !branchTextMap) return null;
+
+  const choices: WeaponBranchChoice[] = ['A', 'B'];
+
+  return (
+    <div
+      data-testid="weapon-branch-modal"
+      className={`fixed inset-0 z-30 flex items-center justify-center bg-black/82 ${
+        closing ? 'modal-backdrop-exit' : 'modal-backdrop-enter'
+      } ${isCompact ? 'safe-modal-pad' : 'safe-modal-pad-lg'}`}
+      role="dialog"
+      aria-modal="true"
+      aria-label={t.weaponBranchTitle}
+    >
+      <div
+        className={`forge-panel-gold rivets relative overflow-hidden w-full flex flex-col ${
+          closing ? 'modal-panel-exit' : 'modal-panel-enter'
+        } ${
+          isCompact
+            ? 'max-w-[560px] max-h-[90dvh] p-2.5'
+            : 'max-w-xl max-h-[90dvh] p-5 sm:p-6'
+        }`}
+      >
+        <div
+          className={`relative overflow-hidden border-b-2 border-[#2c3342] shrink-0 ${
+            isCompact ? '-mx-2.5 -mt-2.5 mb-2' : '-mx-5 -mt-5 sm:-mx-6 sm:-mt-6 mb-3 sm:mb-4'
+          }`}
+        >
+          <img
+            src={bannerUrl}
+            alt=""
+            aria-hidden="true"
+            className="absolute inset-0 w-full h-full object-cover opacity-80 pointer-events-none"
+            style={{ imageRendering: 'pixelated' }}
+          />
+          <div className={`relative z-10 text-center ${isCompact ? 'py-1.5 px-3' : 'py-3 px-5'}`}>
+            <div className={`font-pixel text-[#86efac] hud-text-stroke ${isCompact ? 'text-[10.5px]' : 'text-xs mb-0.5'}`}>
+              ✦ {weaponName} · {t.lvShortPrefix}{cfg.unlockLevel} ✦
+            </div>
+            <h2 className={`font-pixel text-[#ffcb57] hud-text-stroke ${isCompact ? 'text-xs' : 'text-xl sm:text-2xl'}`}>
+              {t.weaponBranchTitle}
+            </h2>
+            <p className={`text-[#cbd5e1] hud-text-stroke ${isCompact ? 'text-[10px]' : 'text-xs mt-1'}`}>
+              {t.weaponBranchSubtitle}
+            </p>
+          </div>
+        </div>
+
+        <div className={`grid grid-cols-2 overflow-y-auto flex-1 min-h-0 ${isCompact ? 'gap-2' : 'gap-3 sm:gap-4'}`}>
+          {choices.map((choice, idx) => {
+            const def = cfg.branches[choice];
+            const copy = branchTextMap[choice];
+            return (
+              <button
+                key={choice}
+                type="button"
+                data-testid={`weapon-branch-card-${choice}`}
+                disabled={closing}
+                onMouseEnter={() => retroAudio.playUiHover()}
+                onClick={() => {
+                  if (closing) return;
+                  retroAudio.playUiClick();
+                  trigger(() => onPick(choice));
+                }}
+                className={`btn-iron-nav glass-hover cursor-pointer text-left flex flex-col justify-between transition-all hover:-translate-y-0.5 ${
+                  isCompact ? 'p-2.5 gap-1.5 min-h-[44px]' : 'p-4 gap-3'
+                }`}
+              >
+                <div>
+                  <div className={`flex items-center justify-between gap-2 ${isCompact ? 'mb-1.5' : 'mb-2.5'}`}>
+                    <div
+                      className={`icon-recess flex items-center justify-center shrink-0 ${
+                        isCompact ? 'w-8 h-8' : 'w-10 h-10'
+                      }`}
+                      style={{ borderColor: def.accentColor }}
+                    >
+                      <PixelSprite name={WEAPON_SPRITES[weaponId]} scale={isCompact ? 2 : 3} />
+                    </div>
+                    <span className="font-mono-num font-bold text-[#ffcb57] text-[11px]">
+                      [{idx + 1}] {t.weaponBranchBadge} {choice}
+                    </span>
+                  </div>
+                  <div
+                    className={`font-pixel leading-snug ${
+                      isCompact ? 'text-xs mb-1' : 'text-sm sm:text-base mb-1.5'
+                    }`}
+                    style={{ color: def.accentColor }}
+                  >
+                    {copy.name}
+                  </div>
+                  <p className={`text-[#e2e8f0] leading-relaxed ${isCompact ? 'text-[10.5px]' : 'text-xs sm:text-sm'}`}>
+                    {copy.desc}
+                  </p>
+                </div>
+
+                <div className={`font-pixel text-[#86efac] ${isCompact ? 'text-[10px]' : 'text-[11px]'}`}>
+                  {t.selectAction}
                 </div>
               </button>
             );
@@ -885,6 +1195,14 @@ export function StageClearModal({
                 subtitle = opt.isNew
                   ? `${t.newWeaponPrefix} · ${t.weapons[wid].role}`
                   : `${t.lvShortPrefix}${opt.nextLevel} · ${t.upgradeBoostLabel}`;
+              } else if (opt.kind === 'bonus') {
+                const bid = opt.targetId as BonusUpgradeId;
+                const bonusInfo = t.bonusCards[bid];
+                title = bonusInfo.title;
+                subtitle = bonusInfo.subtitle;
+                tagLabel = bonusInfo.tag;
+                spriteName =
+                  bid === 'bonus_damage' ? 'edge' : bid === 'bonus_heal' ? 'heart' : 'coin';
               } else {
                 const pid = opt.targetId as PassiveId;
                 spriteName = PASSIVE_SPRITES[pid];
@@ -1458,6 +1776,7 @@ export function HandbookModal({ language, onClose }: HandbookModalProps) {
 
 interface PauseModalProps {
   language: Language;
+  weaponBranches?: WeaponBranches;
   onResume: () => void;
   onRestart: () => void;
   onOpenSettings: () => void;
@@ -1466,6 +1785,7 @@ interface PauseModalProps {
 
 export function PauseModal({
   language,
+  weaponBranches,
   onResume,
   onRestart,
   onOpenSettings,
@@ -1475,6 +1795,12 @@ export function PauseModal({
   const { isCompact, isMobile } = useViewportProfile();
   const { closing, trigger } = useAnimatedClose();
   const bannerUrl = useMemo(() => getModalBannerUrl('pause'), []);
+  const branchEntries = (
+    Object.entries(weaponBranches ?? {}) as Array<[WeaponId, WeaponBranchChoice]>
+  ).filter(([, choice]) => choice === 'A' || choice === 'B');
+  const branchTextDict = t.weaponBranches as Partial<
+    Record<WeaponId, { A: { name: string; desc: string }; B: { name: string; desc: string } }>
+  >;
 
   return (
     <div
@@ -1529,6 +1855,20 @@ export function PauseModal({
               <div className="text-[#cbd5e1] font-sans">
                 {isMobile ? t.skillsUi.aimControlHintMobile : t.skillsUi.aimControlHintPc}
               </div>
+              {branchEntries.length > 0 && (
+                <div
+                  data-testid="pause-weapon-branches"
+                  className="mt-0.5 pt-0.5 border-t border-[#595241]/60 text-[#86efac] font-sans"
+                >
+                  {t.pauseBranchLabel}:{' '}
+                  {branchEntries
+                    .map(([wid, choice]) => {
+                      const bName = branchTextDict[wid]?.[choice]?.name ?? `${choice}`;
+                      return `${t.weapons[wid].name} (${bName})`;
+                    })
+                    .join(' · ')}
+                </div>
+              )}
             </div>
           </div>
         </div>

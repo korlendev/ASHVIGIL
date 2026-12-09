@@ -1,9 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  BONUS_UPGRADE_OPTIONS,
   CAMPAIGN_STAGE_ORDER,
+  FLAME_START,
   createDefaultMetaUpgrades,
   createZeroPassives,
+  getPendingWeaponBranchWeapon,
   xpRequiredForLevel,
 } from './rules';
 import {
@@ -120,6 +123,7 @@ function makeSnapshot(overrides: Partial<RunSnapshot> = {}): RunSnapshot {
     regenAccum: 0.4,
     fangKillCounter: 7,
     skillDamageDealt: 1840,
+    flame: 40,
 
     level: 7,
     xp: 45,
@@ -736,3 +740,79 @@ test('12. saveIndicatorState handles auto hold/coalesce, toggle off, pause->save
   p = stepSaveIndicator(p, 5000 + SAVE_PROGRESS_MIN_HOLD_MS + SAVE_SAVED_HOLD_MS + SAVE_FADE_OUT_MS);
   assert.equal(p.phase, 'idle');
 });
+
+test('13. legacy snapshot missing flame defaults to 40 while saved flame value persists cleanly', () => {
+  const legacyObj = JSON.parse(serializeSnapshot(makeSnapshot())) as Record<string, unknown>;
+  delete legacyObj.flame;
+  const restoredLegacy = parseSnapshot(JSON.stringify(legacyObj));
+  assert.ok(restoredLegacy);
+  assert.equal(restoredLegacy.flame, FLAME_START);
+  assert.equal(restoredLegacy.version, RUN_SAVE_VERSION);
+
+  const customFlame = parseSnapshot(serializeSnapshot(makeSnapshot({ flame: 82 })));
+  assert.ok(customFlame);
+  assert.equal(customFlame.flame, 82);
+
+  const clampedHigh = parseSnapshot(
+    JSON.stringify({ ...legacyObj, flame: 250 })
+  );
+  assert.ok(clampedHigh);
+  assert.equal(clampedHigh.flame, 100);
+});
+
+test('14. weaponBranches, bonusDamagePct, weapon_branch state, bonus options, and legacy defaults roundtrip cleanly', () => {
+  assert.equal(RUN_SAVE_VERSION, 1);
+  assert.equal(isRunSaveEnabledState('weapon_branch'), true);
+
+  // Legacy snapshot missing weaponBranches / bonusDamagePct defaults safely to {} / 0
+  const legacyRaw = JSON.parse(
+    serializeSnapshot(
+      makeSnapshot({
+        weapons: [
+          { id: 'pulse', level: 3, evolved: false, cooldownTimer: 0.1, damageDealt: 120 },
+        ],
+      })
+    )
+  ) as Record<string, unknown>;
+  delete legacyRaw.weaponBranches;
+  delete legacyRaw.bonusDamagePct;
+
+  const parsedLegacy = parseSnapshot(JSON.stringify(legacyRaw));
+  assert.ok(parsedLegacy);
+  assert.deepEqual(parsedLegacy.weaponBranches, {});
+  assert.equal(parsedLegacy.bonusDamagePct, 0);
+  // Resuming legacy save with pulse >= 3 triggers branch modal via single check
+  assert.equal(
+    getPendingWeaponBranchWeapon(parsedLegacy.weapons, parsedLegacy.weaponBranches ?? {}),
+    'pulse'
+  );
+
+  // Full roundtrip with weaponBranches, bonusDamagePct, weapon_branch state, and bonus draft cards
+  const snapWithBranch = makeSnapshot({
+    state: 'weapon_branch',
+    weapons: [{ id: 'pulse', level: 4, evolved: false, cooldownTimer: 0.1, damageDealt: 200 }],
+    weaponBranches: {},
+    pendingBranchWeaponId: 'pulse',
+    bonusDamagePct: 9,
+  });
+  const parsedBranch = parseSnapshot(serializeSnapshot(snapWithBranch));
+  assert.ok(parsedBranch);
+  assert.equal(parsedBranch.state, 'weapon_branch');
+  assert.equal(parsedBranch.pendingBranchWeaponId, 'pulse');
+  assert.equal(parsedBranch.bonusDamagePct, 9);
+
+  const snapLevelupBonus = makeSnapshot({
+    state: 'levelup',
+    weaponBranches: { pulse: 'B' },
+    bonusDamagePct: 6,
+    pendingDraft: [...BONUS_UPGRADE_OPTIONS],
+  });
+  const parsedBonus = parseSnapshot(serializeSnapshot(snapLevelupBonus));
+  assert.ok(parsedBonus);
+  assert.deepEqual(parsedBonus.weaponBranches, { pulse: 'B' });
+  assert.equal(parsedBonus.bonusDamagePct, 6);
+  assert.equal(parsedBonus.pendingDraft?.length, 3);
+  assert.equal(parsedBonus.pendingDraft?.[0].kind, 'bonus');
+  assert.equal(parsedBonus.pendingDraft?.[0].targetId, 'bonus_damage');
+});
+

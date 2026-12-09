@@ -1,6 +1,13 @@
 export type Language = 'vi' | 'en';
 
-export type GameState = 'title' | 'playing' | 'paused' | 'levelup' | 'stage_clear' | 'gameover';
+export type GameState =
+  | 'title'
+  | 'playing'
+  | 'paused'
+  | 'levelup'
+  | 'weapon_branch'
+  | 'stage_clear'
+  | 'gameover';
 
 export type HeroId = 'ranger' | 'pyro' | 'volt' | 'reaper' | 'paladin';
 
@@ -40,6 +47,35 @@ export type PassiveId =
   | 'horn'
   | 'regen'
   | 'clover';
+
+export type WeaponBranchChoice = 'A' | 'B';
+
+export type WeaponBranches = Partial<Record<WeaponId, WeaponBranchChoice>>;
+
+export interface WeaponBranchEffect {
+  pierceAdd?: number;
+  countAdd?: number;
+  minCount?: number;
+  replacePierceWithBounce?: {
+    bounces: number;
+    range: number;
+    damageMult: number;
+  };
+}
+
+export interface WeaponBranchOptionDef {
+  choice: WeaponBranchChoice;
+  accentColor: string;
+  effect: WeaponBranchEffect;
+}
+
+export interface WeaponBranchConfig {
+  weaponId: WeaponId;
+  unlockLevel: number;
+  branches: Record<WeaponBranchChoice, WeaponBranchOptionDef>;
+}
+
+export type BonusUpgradeId = 'bonus_damage' | 'bonus_heal' | 'bonus_gold';
 
 export type MapId = 'courtyard' | 'cathedral' | 'caverns' | 'foundry' | 'tundra';
 
@@ -120,8 +156,8 @@ export type PassiveLevels = Record<PassiveId, number>;
 
 export interface UpgradeOption {
   id: string;
-  kind: 'weapon' | 'passive' | 'evolution';
-  targetId: WeaponId | PassiveId;
+  kind: 'weapon' | 'passive' | 'evolution' | 'bonus';
+  targetId: WeaponId | PassiveId | BonusUpgradeId;
   nextLevel: number;
   isNew: boolean;
   accentColor: string;
@@ -135,6 +171,9 @@ export interface WeaponComputedStats {
   range: number;
   pierce: number;
   burstCount?: number;
+  bounces?: number;
+  bounceRange?: number;
+  bounceDamageMult?: number;
 }
 
 export interface WaveDifficulty {
@@ -229,6 +268,8 @@ export interface SkillAimPreviewState {
   cancelling?: boolean;
 }
 
+export type FlameTier = 'ember' | 'burning' | 'blazing';
+
 export interface HudSnapshot {
   hp: number;
   maxHp: number;
@@ -249,6 +290,8 @@ export interface HudSnapshot {
   maxStamina: number;
   isSprinting: boolean;
   sprintExhausted: boolean;
+  flame: number;
+  flameTier: FlameTier;
   mode: GameMode;
   difficulty: DifficultyId;
   mapId: MapId;
@@ -257,6 +300,9 @@ export interface HudSnapshot {
   stageTransitionLabel: string;
   weapons: Array<{ id: WeaponId; level: number; evolved: boolean; color: string }>;
   passives: Array<{ id: PassiveId; level: number; color: string }>;
+  weaponBranches: WeaponBranches;
+  pendingBranchWeaponId: WeaponId | null;
+  bonusDamagePct: number;
   killStreak: number;
   bossActive: boolean;
   bossKind: BossVariant;
